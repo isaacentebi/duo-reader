@@ -12,35 +12,40 @@ struct MarkSlip: View {
         let answers = commonplace.answers(to: held.mark.id)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(answers.prefix(2), id: \.0.id) { passage, why in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(passage.item.title).font(.book(14, .medium).lowercaseSmallCaps()).tracking(0.8).foregroundStyle(desk.look.faint.color)
-                    Text(why).font(.small).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                }.padding(.horizontal, 18).padding(.vertical, 13)
-                Rule()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(passage.item.title).font(.book(14).smallCaps()).tracking(1).foregroundStyle(desk.look.faint.color)
+                    Text(why).font(.small).lineSpacing(1).fixedSize(horizontal: false, vertical: true)
+                }.padding(.horizontal, 20).padding(.vertical, 12)
+                Rule().padding(.horizontal, 20)
             }
             TextField("", text: $thought, prompt: Text("Write a note").foregroundStyle(desk.look.faint.color), axis: .vertical)
-                .font(.book(16, italic: true)).lineLimit(1...6).focused($writing).padding(.horizontal, 18).padding(.vertical, 14)
+                .font(.book(17, italic: true)).lineLimit(1...6).focused($writing).padding(.horizontal, 20).padding(.top, 15).padding(.bottom, 13)
                 .submitLabel(.done).onSubmit { writing = false }
-            Rule()
+            Rule().padding(.horizontal, 20)
             HStack(spacing: 0) {
-                act("Ask", "text.bubble") { reader.unmark(held.mark.id); reader.act(.ask, on: passage) }
-                act("Copy", "doc.on.doc") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
-                ShareLink(item: "“\(held.mark.text)”\n\n\(reader.item.author.isEmpty ? "" : reader.item.author + ", ")\(reader.item.title)") { face("Share", "square.and.arrow.up") }.buttonStyle(Press())
-                act("Remove", "eraser") { let id = held.mark.id; drop(); reader.unmark(id) }
-            }.padding(.horizontal, 6)
+                act("Ask") { reader.unmark(held.mark.id); reader.act(.ask, on: passage) }
+                Spacer()
+                act("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
+                Spacer()
+                ShareLink(item: "“\(held.mark.text)”\n\n\(reader.item.author.isEmpty ? "" : reader.item.author + ", ")\(reader.item.title)") { face("Share") }.buttonStyle(Press())
+                Spacer()
+                act("Remove") { let id = held.mark.id; drop(); reader.unmark(id) }
+            }.padding(.horizontal, 10)
         }
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.ink.color).frame(width: 332)
-        .background { RoundedRectangle(cornerRadius: 18).fill(desk.look.leaf.color).stroke(desk.look.hair.color, lineWidth: 0.5).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.13), radius: 26, y: 10) }
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.pen.color).frame(width: 316)
+        .background {
+            RoundedRectangle(cornerRadius: 12).fill(desk.look.leaf.color)
+                .shadow(color: .black.opacity(desk.look.night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.1), radius: 30, y: 14)
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(desk.look.hair.color.opacity(0.7), lineWidth: 0.5) }
+        }
         .onAppear { thought = held.mark.thought ?? "" }
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }
 
     private var passage: Passage { .init(section: held.mark.section, start: held.mark.start, end: held.mark.end, text: held.mark.text) }
     private func drop() { withAnimation(Motion.touch) { reader.held = nil } }
-    private func act(_ name: String, _ symbol: String, _ go: @escaping () -> Void) -> some View { Button(action: go) { face(name, symbol) }.buttonStyle(Press()) }
-    private func face(_ name: String, _ symbol: String) -> some View {
-        VStack(spacing: 5) { Image(systemName: symbol).font(.system(size: 17)).frame(height: 20); Text(name).font(.fine) }.frame(maxWidth: .infinity, minHeight: 62).contentShape(.rect)
-    }
+    private func act(_ name: String, _ go: @escaping () -> Void) -> some View { Button(action: go) { face(name) }.buttonStyle(Press()) }
+    private func face(_ name: String) -> some View { Text(name).font(.small).padding(.horizontal, 10).frame(minHeight: 48).contentShape(.rect) }
 }
 
 /// What you can do with the words you've chosen. It keeps off them, and off the lines around them where it can.

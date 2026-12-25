@@ -212,14 +212,14 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     }
 
     private var style: [String: Any] {
-        let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), literata = look.face == .literata
-        return ["night": look.night, "pages": sheet.pages, "even": look.justify, "literata": literata, "vars": [
-            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--mark": look.wash.css, "--select": look.select.css, "--pen": look.pen.css,
+        let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), face = look.face, literata = face == .literata
+        return ["night": look.night, "pages": sheet.pages, "even": look.justify, "complete": face.complete, "vars": [
+            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--mark": look.wash.css, "--pool": look.pool.css, "--select": look.select.css, "--pen": look.pen.css,
             "--grain": sheet.matte || look.night ? "0" : "0.34",
-            "--size": "\(look.size)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
+            "--size": "\(look.size * face.scale)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
             // Literata can really change weight; other faces get a hair more ink around each letter, as e-ink does.
             // Light letters on dark look heavier than they are, so they're cut a little finer.
-            "--weight": "\(literata ? 340 + Int(look.boldness * 240) - (look.night ? 20 : 0) : 400)", "--stroke": literata ? "0" : "\(look.boldness * 0.03)", "--optical": "\(look.size * 0.6)",
+            "--weight": "\(face == .garamond ? 400 + Int(look.boldness * 200) - (look.night ? 15 : 0) : literata ? 340 + Int(look.boldness * 240) - (look.night ? 20 : 0) : 400)", "--stroke": face.complete ? "0" : "\(look.boldness * 0.03)", "--optical": "\(look.size * 0.6)",
             "--l": "\(sheet.left)px", "--w": "\(sheet.width)px", "--gap": "\(sheet.gap)px", "--top": "\(sheet.top + ((sheet.height - rows * line) / 2).rounded())px", "--h": "\(rows * line)px",
         ]]
     }

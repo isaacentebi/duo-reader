@@ -19,7 +19,8 @@ struct Head: View {
         .padding(.leading, sheet.left).frame(maxWidth: .infinity, alignment: .leading)
     }
     private func words(_ s: String) -> some View {
-        Text(s).font(.book(14, .medium).lowercaseSmallCaps()).tracking(0.8).lineLimit(1).truncationMode(.tail).foregroundStyle(desk.look.faint.color)
+        // "I: Prejudices" is how a file says it. A page would put a point between them.
+        Text(s.replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " }).font(.book(14).smallCaps()).tracking(1.1).lineLimit(1).truncationMode(.tail).foregroundStyle(desk.look.faint.color)
     }
 }
 

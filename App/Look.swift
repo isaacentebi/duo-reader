@@ -3,15 +3,19 @@ import SwiftUI
 /// How the page looks. One set of choices, used by the page, the library and the conversation alike.
 nonisolated struct Look: Codable, Equatable {
     enum Stock: String, Codable, CaseIterable { case book = "Book", white = "White", ink = "E-ink", dusk = "Dusk", night = "Night" }
-    enum Face: String, Codable, CaseIterable { case literata = "Literata", charter = "Charter", iowan = "Iowan", palatino = "Palatino", newYork = "New York", athelas = "Athelas"
-        var css: String { switch self { case .literata: "Literata"; case .charter: "Charter"; case .iowan: "'Iowan Old Style'"; case .palatino: "Palatino"; case .newYork: "ui-serif"; case .athelas: "Athelas" } }
-        var name: String { switch self { case .literata: "Literata"; case .charter: "Charter-Roman"; case .iowan: "IowanOldStyle-Roman"; case .palatino: "Palatino-Roman"; case .newYork: ".AppleSystemUIFontSerif"; case .athelas: "Athelas-Regular" } }
+    enum Face: String, Codable, CaseIterable { case garamond = "Garamond", literata = "Literata", charter = "Charter", iowan = "Iowan", palatino = "Palatino", newYork = "New York", athelas = "Athelas"
+        var css: String { switch self { case .garamond: "'EB Garamond'"; case .literata: "Literata"; case .charter: "Charter"; case .iowan: "'Iowan Old Style'"; case .palatino: "Palatino"; case .newYork: "ui-serif"; case .athelas: "Athelas" } }
+        var name: String { switch self { case .garamond: "EB Garamond"; case .literata: "Literata"; case .charter: "Charter-Roman"; case .iowan: "IowanOldStyle-Roman"; case .palatino: "Palatino-Roman"; case .newYork: ".AppleSystemUIFontSerif"; case .athelas: "Athelas-Regular" } }
+        /// Faces drawn small on the body look smaller at the same size. This makes 18 look like 18 in all of them.
+        var scale: Double { switch self { case .garamond: 1.19; case .literata: 1; case .charter: 1.02; case .iowan: 1.02; case .palatino: 1.03; case .newYork: 1.02; case .athelas: 1.12 } }
+        /// Has real small capitals and raised figures, drawn rather than shrunk.
+        var complete: Bool { self == .garamond || self == .literata }
     }
 
     var stock = Stock.book
     var light: Double?              // nil follows the iPhone
     var warmth = 0.0
-    var face = Face.literata
+    var face = Face.garamond
     var size = 18.0
     var boldness = 0.25
     var lead = 1.4
@@ -46,7 +50,9 @@ nonisolated struct Look: Codable, Equatable {
     var ink: RGB { RGB(palette.1).lit(warmth) }
     var faint: RGB { RGB(palette.2).lit(warmth) }
     var hair: RGB { RGB(palette.3).lit(warmth) }
-    var wash: RGB { RGB(palette.4).lit(warmth) }
+    /// The highlighter, laid on thin, and where it pools at the ends of a stroke.
+    var wash: RGB { night ? RGB(palette.4).lit(warmth) : RGB(palette.4).mix(RGB(palette.0), 0.24).lit(warmth) }
+    var pool: RGB { night ? RGB(palette.4).mix(RGB(0xC79A3C), 0.14).lit(warmth) : RGB(palette.4).mix(RGB(0xE9B93F), 0.22).lit(warmth) }
     var select: RGB { RGB(palette.5).lit(warmth) }
     /// The highlighter itself, strong enough for a line or a handle.
     var pen: RGB { night ? RGB(0xC79A3C).lit(warmth) : RGB(0xC08A1E).lit(warmth) }
@@ -133,14 +139,15 @@ final class Lamp {
 }
 
 extension Font {
-    /// Literata, cut for the size it is really seen at: a phone's 18 points is a book's 9 or so, which wants sturdier letters.
+    /// The voice of the app, matching the page: EB Garamond, after the type Claude Garamont cut in the 1540s. Sizes are
+    /// given as they look; the letters themselves are set a little larger, because Garamond is drawn small on the body.
     static func book(_ size: CGFloat, _ weight: Font.Weight = .regular, italic: Bool = false) -> Font {
-        let w: Double = switch weight { case .regular: size < 16 ? 420 : 400; case .medium: 480; case .semibold: 560; case .bold: 640; default: 400 }
+        let w: Double = switch weight { case .regular: size < 17 ? 440 : 420; case .medium: 500; case .semibold: 580; case .bold: 660; default: 420 }
         let key = "\(size) \(w) \(italic)"
         if let known = cut[key] { return known }
-        let axes: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: w), 0x6F70737A: NSNumber(value: min(72, max(7, size * 0.6)))]
-        let face = UIFontDescriptor(fontAttributes: [.family: "Literata", .face: italic ? "Italic" : "Regular", UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes])
-        let made = Font(UIFont(descriptor: face, size: size))
+        let axes: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: w)]
+        let face = UIFontDescriptor(fontAttributes: [.family: "EB Garamond", .face: italic ? "Italic" : "Regular", UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes])
+        let made = Font(UIFont(descriptor: face, size: size * Look.Face.garamond.scale))
         cut[key] = made
         return made
     }

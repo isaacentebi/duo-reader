@@ -6,8 +6,8 @@ extension Font {
     /// One scale for everything. 14 is the floor: smaller letters slow a reader down.
     static let display = Font.book(35, .medium), title = Font.book(28, .medium), heading = Font.book(22, .semibold)
     static let text = Font.book(18), small = Font.book(16), fine = Font.book(14)
-    /// Labels that sit above things, in true small capitals. Give them `tracking(0.9)`, or use `Heading`.
-    static let label = Font.book(16, .medium).lowercaseSmallCaps()
+    /// Labels that sit above things, in true small capitals. Give them `tracking(1.2)`, or use `Heading`.
+    static let label = Font.book(15).smallCaps()
 }
 
 /// Distances, on the same four-point grid everywhere.
@@ -93,5 +93,5 @@ struct Heading: View {
     @Environment(Desk.self) private var desk
     let words: String
     init(_ words: String) { self.words = words }
-    var body: some View { Text(words).font(.label).tracking(0.9).foregroundStyle(desk.look.faint.color) }
+    var body: some View { Text(words).font(.label).tracking(1.2).foregroundStyle(desk.look.faint.color) }
 }

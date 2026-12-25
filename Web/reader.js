@@ -169,13 +169,20 @@ function open(s) {
   if (!p || p.textContent.trim().length < 160) return
   p.classList.add('lead')
   const first = walk(p).nodes.find(n => n.node.data.trim())?.node
-  if (!first || !root.classList.contains('literata') || first.parentElement !== p) return
+  if (!first || !root.classList.contains('complete') || first.parentElement !== p) return
   const text = first.data, phrase = text.match(/^\s*[^\s]+(?:\s+[^\s,;:.!?—]+){1,4}/)?.[0]
   if (!phrase || phrase.length < 8 || phrase.length > 40) return
   const caps = document.createElement('span')
   caps.className = 'caps'
   first.splitText(phrase.length)
   first.before(caps); caps.append(first)
+  // In a book, justified, with room for it: a capital three lines deep.
+  if (book.web || !justify || !/^\p{Lu}/u.test(first.data) || p.textContent.trim().length < 260) return
+  const drop = document.createElement('span')
+  drop.className = 'drop'
+  first.splitText(1)
+  caps.before(drop); drop.append(first)
+  p.classList.add('initial')
 }
 
 // Publishers size body text differently. Scale each section so its main text is exactly the size the reader chose.
@@ -322,6 +329,17 @@ function breather(i) {
   }
 }
 
+// Sizes a chapter's first letter from the letters themselves: as tall as three lines, less the space above the first.
+const rule = document.createElement('canvas').getContext('2d')
+function initial(p) {
+  const drop = p.querySelector('.drop'), c = getComputedStyle(p), L = parseFloat(root.style.getPropertyValue('--line')), em = parseFloat(c.fontSize)
+  rule.font = `400 100px ${c.fontFamily}`
+  const H = rule.measureText('H'), m = rule.measureText(drop.textContent), up = m.fontBoundingBoxAscent / 100, down = m.fontBoundingBoxDescent / 100, cap = H.actualBoundingBoxAscent / 100
+  const size = (2 * L + cap * em) / cap, foot = L / 2 + (up - down) / 2 * em + 2 * L     // the third line's baseline
+  drop.style.cssText = `font-size:${size}px;line-height:${2 * (foot - (up - down) / 2 * size)}px;left:${m.actualBoundingBoxLeft / 100 * size - 1.5}px`
+  return (m.actualBoundingBoxLeft + m.actualBoundingBoxRight) / 100 * size + em * .32
+}
+
 async function typeset(s) {
   const paragraphs = new Set()
   for (const { node } of s.nodes) {
@@ -335,10 +353,10 @@ async function typeset(s) {
     await breathe()
     if (p.closest('table, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
     const c = getComputedStyle(p)
-    if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg')) return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
+    if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg') || e.className === 'drop') return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
     const box = p.getBoundingClientRect(), measure = box.width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth)
     if (measure < 120) continue
-    jobs.push({ p, measure, indent: parseFloat(c.textIndent) || 0, em: parseFloat(c.fontSize), items: itemize(p, ruler) })
+    jobs.push({ p, measure, indent: parseFloat(c.textIndent) || 0, em: parseFloat(c.fontSize), drop: p.classList.contains('initial') ? initial(p) : 0, items: itemize(p, ruler) })
   }
   const words = new Set()
   for (const j of jobs) for (const t of j.items) if (t.word) words.add(t.word)
@@ -382,7 +400,7 @@ class Ruler {
 
 function itemize(p, ruler) {
   const items = [], w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, n => {
-    if (n.nodeType === 3) return NodeFilter.FILTER_ACCEPT
+    if (n.nodeType === 3) return n.parentElement.className === 'drop' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
     return /^(math|img|svg)$/.test(n.localName) ? NodeFilter.FILTER_ACCEPT : getComputedStyle(n).display === 'none' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
   })
   let inside = null
@@ -402,7 +420,7 @@ function itemize(p, ruler) {
   return items
 }
 
-function build({ measure, indent, em, items }, ruler) {
+function build({ measure, indent, em, drop, items }, ruler) {
   // Total width, stretch and shrink up to each item, so any line can be weighed in one subtraction.
   const hyphen = ruler.hyphen ??= (() => { const t = document.createElement('span'); t.className = 'ruler'; t.textContent = '-'; items[0].node.parentElement.append(t); const w = t.getBoundingClientRect().width; t.remove(); return w })()
   const n = items.length, W = [0], Y = [0], Z = [0], breaks = []
@@ -435,7 +453,7 @@ function build({ measure, indent, em, items }, ruler) {
         if (b.i < a.next || (b.next === a.next && b.cut <= a.cut)) { keep.push(a); continue }
         const same = b.cut && a.cut && b.i === a.next
         const natural = same ? b.extra - a.part : W[b.i] - W[a.next] - a.part + b.extra
-        const room = measure - (a.line ? 0 : indent) + b.hang + a.hangLeft, spare = room - natural
+        const room = measure - (a.line ? 0 : indent) - (a.line < 3 ? drop : 0) + b.hang + a.hangLeft, spare = room - natural
         const y = Y[b.i] - Y[a.next], z = Z[b.i] - Z[a.next]
         const r = spare >= 0 ? (y ? spare / y : spare ? 99 : 0) : (z ? spare / z : -99)
         if (r >= -1) keep.push(a)
@@ -466,7 +484,7 @@ function build({ measure, indent, em, items }, ruler) {
 }
 
 // Give each line its own box, set to exactly the measure.
-function pour({ p, lines, indent, em, items }) {
+function pour({ p, lines, indent, em, drop, items }) {
   p.classList.add('set')
   const boxes = []
   for (let k = lines.length - 1; k >= 0; k--) {
@@ -489,6 +507,7 @@ function pour({ p, lines, indent, em, items }) {
     if (line.left) box.style.marginLeft = `${-line.left.toFixed(2)}px`
     if (line.b.hang) box.style.marginRight = `${-line.b.hang.toFixed(2)}px`
     if (k === 0 && indent) box.style.textIndent = `${indent}px`
+    if (drop && k < 3) box.style.paddingLeft = `${drop}px`
     boxes.unshift(box)
   }
   p.append(...boxes)
@@ -619,7 +638,7 @@ async function layout() {
 // ---------- called from the app ----------
 
 // Nothing is measured until the type is really here. (fonts.ready isn't enough: it says yes before anyone has asked.)
-const type = Promise.all(['400 18px Literata', 'italic 400 18px Literata'].map(f => document.fonts.load(f)))
+const type = Promise.all(["400 18px 'EB Garamond'", "italic 400 18px 'EB Garamond'", '400 18px Literata', 'italic 400 18px Literata'].map(f => document.fonts.load(f)))
 
 F.open = async (b, place, look, m) => {
   await type
@@ -630,10 +649,10 @@ F.open = async (b, place, look, m) => {
   return show(Math.min(place.section, b.spine.length - 1), { offset: place.offset })
 }
 
-function style({ vars, night, pages, even, literata }) {
+function style({ vars, night, pages, even, complete }) {
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   root.style.setProperty('--up', pages)
-  root.classList.toggle('night', night); root.classList.toggle('literata', !!literata)
+  root.classList.toggle('night', night); root.classList.toggle('complete', !!complete)
   up = pages; justify = even
 }
 

@@ -148,14 +148,25 @@ private struct PageHost: UIViewRepresentable {
     func updateUIView(_: UIView, context _: Context) { Task { pages.arrange(look, sheet) } }
 }
 
-/// The dip where two pages meet. It deepens, with your hands, as you close the phone.
+/// Where two pages meet. The left page rolls down into the spine and loses the light; the right one rises out of it and
+/// catches some. Closing the phone deepens it, with your hands.
 private struct Gutter: View {
     @Environment(Desk.self) private var desk
     @State private var bend = 0.0
     var body: some View {
-        let dark = (desk.look.night ? Color.white : Color(red: 0.2, green: 0.14, blue: 0.06)).opacity((desk.look.night ? 0.03 : 0.055) + 0.13 * bend)
-        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: dark.opacity(0.35), location: 0.34), .init(color: dark, location: 0.5), .init(color: dark.opacity(0.35), location: 0.66), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-            .frame(width: 64 + 56 * bend).frame(maxWidth: .infinity).allowsHitTesting(false)
-            .onHingeChange { _, now in bend = now.hinge.map { $0.status == .partiallyOpen ? 1 - min(1, abs($0.angle.degrees) / 180) : 0 } ?? 0 }
+        let depth = 1 + 2.2 * bend, reach = 74 + 60 * bend, night = desk.look.night
+        let shade = night ? Color.black : Color(red: 0.24, green: 0.17, blue: 0.08), light = night ? desk.look.ink.color : .white
+        HStack(spacing: 0) {
+            LinearGradient(stops: Self.fall(shade, peak: (night ? 0.42 : 0.135) * depth), startPoint: .leading, endPoint: .trailing).frame(width: reach)
+            ZStack {
+                LinearGradient(stops: Self.fall(shade, peak: (night ? 0.36 : 0.095) * depth), startPoint: .trailing, endPoint: .leading).frame(width: reach * 0.42).frame(maxWidth: .infinity, alignment: .leading)
+                LinearGradient(stops: [.init(color: light.opacity(0), location: 0.1), .init(color: light.opacity(night ? 0.03 : 0.42), location: 0.55), .init(color: light.opacity(0), location: 1)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 27).frame(maxWidth: .infinity, alignment: .leading)     // stops short of the words
+            }.frame(width: reach)
+        }
+        .frame(maxWidth: .infinity).allowsHitTesting(false)
+        .onHingeChange { _, now in bend = now.hinge.map { $0.status == .partiallyOpen ? 1 - min(1, abs($0.angle.degrees) / 180) : 0 } ?? 0 }
     }
+    /// Light doesn't fall off in a straight line across a curve; it goes slowly, then all at once.
+    private static func fall(_ c: Color, peak: Double) -> [Gradient.Stop] { (0...10).map { let t = Double($0) / 10; return .init(color: c.opacity(peak * pow(t, 3.2)), location: t) } }
 }

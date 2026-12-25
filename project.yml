@@ -50,7 +50,7 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         NSMicrophoneUsageDescription: So you can talk with your book.
         NSSpeechRecognitionUsageDescription: Your voice is turned into words on this iPhone.
-        UIAppFonts: [Web/Literata.ttf, Web/Literata-Italic.ttf]
+        UIAppFonts: [Web/Garamond.ttf, Web/Garamond-Italic.ttf, Web/Literata.ttf, Web/Literata-Italic.ttf]
         CFBundleURLTypes: [{ CFBundleURLSchemes: [folio] }]
         CFBundleDocumentTypes:
           - { CFBundleTypeName: Book, LSHandlerRank: Owner, CFBundleTypeRole: Viewer, LSItemContentTypes: [org.idpf.epub-container] }
