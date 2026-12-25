@@ -33,7 +33,6 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     private(set) var turns: [Turn] = []
     var attached: Passage?
     var showing: String?            // turn to scroll to
-    var marked: Item.Mark?          // plain highlight you tapped
     private(set) var busy = false
     private(set) var doing: String?
     @ObservationIgnored private var wire: [JSON] = []
@@ -60,7 +59,6 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     func showMark(_ id: String) {
         guard let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
         if mark.talk, let turn = turns.first(where: { $0.passage?.section == mark.section && $0.passage?.start == mark.start }) { showing = turn.id; reader.open() }
-        else { marked = mark }
     }
 
     func forget() {

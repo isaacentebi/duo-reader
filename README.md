@@ -12,4 +12,4 @@ A reader for iPhone Duo. Books, papers, Substacks and blogs, set like a printed 
 - `App/` is the app. `Companion.swift` is the conversation, `Brains.swift` connects ChatGPT and Claude.
 - `Share/` is the button in the share sheet.
 
-Literata is by TypeTogether (OFL). Article extraction is Mozilla's Readability (Apache 2.0). *Beyond Good and Evil* is the public-domain edition by Standard Ebooks.
+EB Garamond is by Georg Duffner and Octavio Pardo, Literata by TypeTogether (both OFL). Article extraction is Mozilla's Readability (Apache 2.0). *Beyond Good and Evil* is the public-domain edition by Standard Ebooks.
