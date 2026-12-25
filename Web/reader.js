@@ -37,6 +37,14 @@ async function parse(i) {
     img.setAttribute('src', new URL(pic.getAttribute('href') ?? pic.getAttribute('xlink:href'), url).href)
     svg.replaceWith(img)
   }
+  // "[1]" on the web is a raised 1 in a book, and it belongs to the end of the sentence, not a line of its own.
+  if (book.web) for (const n of body.querySelectorAll('a[data-note]')) {
+    const l = n.previousSibling, r = n.nextSibling
+    if (l?.nodeType !== 3 || r?.nodeType !== 3 || !/\[\s*$/.test(l.data) || !/^\s*\]/.test(r.data)) continue
+    l.data = l.data.replace(/\s*\[\s*$/, ''); r.data = r.data.replace(/^\s*\]/, '')
+    const p = n.closest('p'), before = p?.previousElementSibling
+    if (p && before?.localName === 'p' && p.textContent.trim() === n.textContent.trim()) { before.append(n); p.remove() }
+  }
   // Paragraphs are separated in the text as well as on the page, so nothing downstream runs them together.
   for (const el of body.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, div, section, blockquote, figure, figcaption, tr, td, th, dt, dd, pre, header')) if (el.nextSibling?.nodeType !== 3 && el.parentElement.localName !== 'math') el.after('\n')
   let before = ' '
