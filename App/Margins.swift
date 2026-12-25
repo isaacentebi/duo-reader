@@ -11,7 +11,7 @@ struct Head: View {
         HStack(alignment: .firstTextBaseline, spacing: sheet.gap) {
             if sheet.pages == 2 {
                 words(reader.item.title).opacity(reader.opens ? 0 : 1).frame(width: sheet.width, alignment: .leading)
-                words(reader.chapter).frame(width: sheet.width, alignment: .trailing)
+                words(reader.chapter).opacity(reader.col + 1 < reader.cols ? 1 : 0).frame(width: sheet.width, alignment: .trailing)     // a blank page is blank
             } else {
                 words(reader.chapter).opacity(reader.opens ? 0 : 1).frame(width: sheet.width - sheet.clear, alignment: .leading)
             }

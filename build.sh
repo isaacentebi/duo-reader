@@ -27,7 +27,9 @@ key() { python3 -c "import json,os,sys; print(os.path.expanduser(json.load(open(
 ~/.local/bin/signing-unlock
 auth=(-allowProvisioningUpdates -authenticationKeyPath $(key keyPath) -authenticationKeyID $(key keyId) -authenticationKeyIssuerID $(key issuerId))
 if [[ $1 == archive ]]; then
-  locked $build -configuration Release -destination 'generic/platform=iOS' -archivePath build/Folio.xcarchive $auth CURRENT_PROJECT_VERSION=$(date +%Y%m%d%H%M) archive
+  locked $build -configuration Release -destination 'generic/platform=iOS' -archivePath build/next.xcarchive $auth CURRENT_PROJECT_VERSION=$(date +%Y%m%d%H%M) archive
+  # Swapped in whole, so an upload never picks up half a build.
+  rm -rf build/Folio.xcarchive && mv build/next.xcarchive build/Folio.xcarchive
   exit
 fi
 if [[ $1 == upload ]]; then

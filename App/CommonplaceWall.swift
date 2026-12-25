@@ -102,7 +102,7 @@ private struct Slips<Title: View>: View {
                     HStack(alignment: .top, spacing: Self.gutter) {
                         ForEach(Array(dealt(one).enumerated()), id: \.offset) { _, column in
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(column) { p in Slip(passage: p, placed: placed, narrow: columns > 1) { volume.take(p.id) }.padding(.bottom, 54).id(p.id) }
+                                ForEach(column) { p in PassageSlip(passage: p, placed: placed, narrow: columns > 1) { volume.take(p.id) }.padding(.bottom, 54).id(p.id) }
                             }
                             .scrollTargetLayout().frame(width: one)
                         }
@@ -128,7 +128,7 @@ private struct Slips<Title: View>: View {
     }
 }
 
-struct Slip: View {
+struct PassageSlip: View {
     @Environment(Desk.self) private var desk
     @Environment(Volume.self) private var volume
     let passage: Commonplace.Passage

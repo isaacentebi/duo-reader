@@ -94,7 +94,7 @@ enum CommonplaceSample {
     ]
 
     static func fill(_ library: Library, _ book: Commonplace, upTo count: Int) async {
-        while library.items.isEmpty || !library.working.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+        while library.items.isEmpty || !library.shelf.arriving.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
         for name in Set(picks.map(\.book)) {
             guard let was = library.items.first(where: { $0.title.hasPrefix(name) }) else { print("marks: no \(name)"); continue }
             let reader = Reader(was, library: library)
