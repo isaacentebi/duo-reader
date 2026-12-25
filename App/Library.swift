@@ -50,10 +50,11 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }
 
 @Observable final class Library {
-    nonisolated static let root = Inbox.shared.appending(path: "Books")
+    nonisolated static let root = URL.applicationSupportDirectory.appending(path: "Books")
     private(set) var items: [Item] = []
     var working: [String] = []      // what's being brought in right now
     var problem: String?
+    var arrived: Item?              // a book just opened from another app
 
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
@@ -83,21 +84,13 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
     // MARK: Bringing things in
 
     func collect() async {
-        let waiting = (try? FileManager.default.contentsOfDirectory(at: Inbox.folder, includingPropertiesForKeys: nil)) ?? []
-        for file in waiting {
-            // Claim it first, so coming back to the app twice can't bring it in twice.
-            let mine = URL.temporaryDirectory.appending(path: file.lastPathComponent)
-            try? FileManager.default.removeItem(at: mine)
-            guard (try? FileManager.default.moveItem(at: file, to: mine)) != nil else { continue }
-            switch file.pathExtension {
-            case "link": if let s = try? String(contentsOf: mine, encoding: .utf8), let url = URL(string: s) { await add(link: url) }
-            case "page": if let data = try? Data(contentsOf: mine), let page = try? JSONDecoder().decode(Capture.self, from: data) { await add(page: page) }
-            default: await add(file: mine)
-            }
+        for note in Inbox.empty() {
+            if note.isLink { if let url = URL(string: note.body) { await add(link: url) } }
+            else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { await add(page: page) }
         }
     }
 
-    func add(file: URL) async {
+    @discardableResult func add(file: URL) async -> Item? {
         await bring(file.deletingPathExtension().lastPathComponent) {
             let open = file.startAccessingSecurityScopedResource()
             defer { if open { file.stopAccessingSecurityScopedResource() } }
@@ -118,14 +111,15 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
         }
     }
 
-    private func bring(_ name: String, _ make: () async throws -> Item) async {
+    @discardableResult private func bring(_ name: String, _ make: () async throws -> Item) async -> Item? {
         working.append(name)
         defer { working.removeAll { $0 == name } }
         do {
             let item = try await make()
             if let link = item.link, let old = items.first(where: { $0.link == link }) { remove(old) }
             withAnimation { save(item) }
-        } catch { problem = "Couldn't add \(name). \(error.localizedDescription)" }
+            return item
+        } catch { problem = "Couldn't add \(name). \(error.localizedDescription)"; return nil }
     }
 
     @concurrent nonisolated static func book(_ file: URL) async throws -> Item {

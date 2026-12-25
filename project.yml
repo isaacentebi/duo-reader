@@ -31,11 +31,12 @@ targets:
     entitlements:
       path: App/Folio.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.isaacentebi.folio]
+        keychain-access-groups: [$(AppIdentifierPrefix)com.isaacentebi.folio, $(AppIdentifierPrefix)com.isaacentebi.folio.shared]
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Folio
+        SharedKeychain: $(AppIdentifierPrefix)com.isaacentebi.folio.shared
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: { UIColorName: Paper }
@@ -72,11 +73,12 @@ targets:
     entitlements:
       path: Share/FolioShare.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.isaacentebi.folio]
+        keychain-access-groups: [$(AppIdentifierPrefix)com.isaacentebi.folio.shared]
     info:
       path: Share/Info.plist
       properties:
         CFBundleDisplayName: Folio
+        SharedKeychain: $(AppIdentifierPrefix)com.isaacentebi.folio.shared
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -87,7 +89,6 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
-              NSExtensionActivationSupportsFileWithMaxCount: 10
               NSExtensionActivationSupportsText: true
 schemes:
   Folio:

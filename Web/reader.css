@@ -18,8 +18,9 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 }
 
 .section { position: absolute; inset: 0; overflow: clip; visibility: hidden; contain: strict; }
-.section.on { visibility: visible; }
+.section.on { visibility: visible; background: var(--paper); }      /* pictures print onto this */
 .flow {
+  margin: 0; padding: 0; border: 0; background: none; max-width: none; min-width: 0; text-indent: 0;     /* whatever the book wanted its page to be */
   position: absolute; top: var(--top); left: var(--l);
   width: calc(var(--up) * var(--w) + (var(--up) - 1) * var(--gap)); height: var(--h);
   columns: var(--up) auto; column-gap: var(--gap); column-fill: auto;
@@ -51,7 +52,7 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .flow :is(*) { color: inherit; background-color: transparent; font-family: inherit; }
 .flow :is(p, li, dd, dt, div, section, article, main, blockquote, figure, td, th) { line-height: inherit; }
 .flow :is(code, kbd, samp, pre, tt) { font-family: ui-monospace, Menlo, monospace; font-size: .84em; -webkit-hyphens: none; hyphens: none; }
-.flow pre { white-space: pre-wrap; text-align: left; }
+.flow pre { white-space: pre-wrap; text-align: left; margin-inline: 0; padding: 0; overflow-wrap: anywhere; }
 .flow a { text-decoration: none; }
 .flow a[href]:not([data-note]) { text-decoration: underline; text-decoration-color: var(--faint); text-decoration-thickness: .5px; text-underline-offset: .18em; }
 .flow :is(h1, h2, h3, h4, h5, h6) { line-height: 1.2; text-wrap: balance; -webkit-hyphens: none; hyphens: none; break-after: avoid; break-inside: avoid; }

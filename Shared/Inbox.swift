@@ -1,27 +1,39 @@
 import Foundation
+import Security
 
-/// Where the share button leaves things for the app to pick up.
+/// Where the share button leaves links and pages for the app. It's a corner of the keychain both can open, which needs
+/// no setup on Apple's side. (Books and PDFs don't come this way: the share sheet opens them in the app directly.)
 nonisolated enum Inbox {
-    static let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.isaacentebi.folio")
-        ?? URL.applicationSupportDirectory
-    static var folder: URL {
-        let url = shared.appending(path: "Inbox")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
+    struct Note { var id: String, isLink: Bool, body: String }
 
-    static func leave(link: URL) throws {
-        try Data(link.absoluteString.utf8).write(to: folder.appending(path: "\(UUID().uuidString).link"), options: .atomic)
-    }
+    private static let base: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword, kSecAttrService: "folio-inbox",
+        kSecAttrAccessGroup: Bundle.main.object(forInfoDictionaryKey: "SharedKeychain") as! String,
+    ]
 
+    static func leave(link: URL) throws { try leave(link.absoluteString, "link") }
     /// `json` is what capture.js returns.
-    static func leave(page json: String) throws {
-        try Data(json.utf8).write(to: folder.appending(path: "\(UUID().uuidString).page"), options: .atomic)
+    static func leave(page json: String) throws { try leave(json, "page") }
+
+    private static func leave(_ body: String, _ kind: String) throws {
+        let item = base.merging([kSecAttrAccount: UUID().uuidString, kSecAttrLabel: kind, kSecValueData: Data(body.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock]) { a, _ in a }
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    static func leave(file: URL) throws {
-        let stage = shared.appending(path: UUID().uuidString)
-        try FileManager.default.copyItem(at: file, to: stage)
-        try FileManager.default.moveItem(at: stage, to: folder.appending(path: "\(UUID().uuidString.prefix(8))-\(file.lastPathComponent)"))
+    /// Takes everything out, oldest first.
+    static func empty() -> [Note] {
+        var found: CFTypeRef?
+        let ask = base.merging([kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true]) { a, _ in a }
+        guard SecItemCopyMatching(ask as CFDictionary, &found) == errSecSuccess, let list = found as? [[CFString: Any]] else { return [] }
+        return list.sorted { ($0[kSecAttrCreationDate] as? Date ?? .now) < ($1[kSecAttrCreationDate] as? Date ?? .now) }.compactMap { item in
+            guard let id = item[kSecAttrAccount] as? String else { return nil }
+            let one = base.merging([kSecAttrAccount: id]) { a, _ in a }
+            var body: CFTypeRef?
+            SecItemCopyMatching(one.merging([kSecReturnData: true]) { a, _ in a } as CFDictionary, &body)
+            // Taking it out before it's brought in means coming back twice can't add it twice.
+            guard SecItemDelete(one as CFDictionary) == errSecSuccess, let data = body as? Data else { return nil }
+            return Note(id: id, isLink: item[kSecAttrLabel] as? String == "link", body: String(decoding: data, as: UTF8.self))
+        }
     }
 }

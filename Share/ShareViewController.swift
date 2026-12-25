@@ -19,21 +19,14 @@ final class ShareViewController: UIViewController {
 
     private func save() async -> Bool {
         let given = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
-        var saved = false
         // Safari hands over the page itself, which beats fetching it again.
         for p in given where p.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) {
             if let d = try? await p.loadItem(forTypeIdentifier: UTType.propertyList.identifier) as? NSDictionary,
                let page = (d[NSExtensionJavaScriptPreprocessingResultsKey] as? NSDictionary)?["page"] as? String, (try? Inbox.leave(page: page)) != nil { return true }
         }
-        for p in given {
-            for type in [UTType.epub, .pdf] where p.hasItemConformingToTypeIdentifier(type.identifier) {
-                if let url = await file(p, type), (try? Inbox.leave(file: url)) != nil { saved = true }
-            }
-        }
-        if saved { return true }
         for p in given where p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
             if let url = try? await p.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL {
-                if (try? url.isFileURL ? Inbox.leave(file: url) : Inbox.leave(link: url)) != nil { return true }
+                if !url.isFileURL, (try? Inbox.leave(link: url)) != nil { return true }
             }
         }
         for p in given where p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
@@ -42,17 +35,6 @@ final class ShareViewController: UIViewController {
                (try? Inbox.leave(link: url)) != nil { return true }
         }
         return false
-    }
-
-    private func file(_ p: NSItemProvider, _ type: UTType) async -> URL? {
-        await withCheckedContinuation { done in
-            _ = p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
-                // The file disappears when this returns, so take a copy.
-                let keep = url.map { URL.temporaryDirectory.appending(path: $0.lastPathComponent) }
-                if let url, let keep { try? FileManager.default.removeItem(at: keep); try? FileManager.default.copyItem(at: url, to: keep) }
-                done.resume(returning: keep)
-            }
-        }
     }
 }
 

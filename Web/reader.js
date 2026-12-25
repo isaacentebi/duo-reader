@@ -30,6 +30,13 @@ async function parse(i) {
     }
   }
   const body = doc.body ?? doc.documentElement
+  // Many books wrap their cover in an SVG. It's just a picture.
+  for (const pic of body.querySelectorAll('svg image')) {
+    const svg = pic.closest('svg'), img = doc.createElementNS('http://www.w3.org/1999/xhtml', 'img')
+    if (svg.querySelectorAll('image, text, path').length > 1) continue
+    img.setAttribute('src', new URL(pic.getAttribute('href') ?? pic.getAttribute('xlink:href'), url).href)
+    svg.replaceWith(img)
+  }
   // Paragraphs are separated in the text as well as on the page, so nothing downstream runs them together.
   for (const el of body.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, div, section, blockquote, figure, figcaption, tr, td, th, dt, dd, pre, header')) if (el.nextSibling?.nodeType !== 3 && el.parentElement.localName !== 'math') el.after('\n')
   let before = ' '
@@ -161,6 +168,13 @@ function shrink(s) {
     }
   }
   for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.parentElement.closest('table, svg')) fit(el, .4)
+  // Verse and code keep their own lines if the type can shrink a little to fit them.
+  for (const el of s.flow.querySelectorAll('pre')) {
+    el.style.whiteSpace = 'pre'
+    const z = width / el.scrollWidth
+    if (z < .66) el.style.whiteSpace = ''
+    else if (z < 1) el.style.fontSize = `${.84 * z * .99}em`
+  }
   for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure')) fit(el, .5)
 }
 

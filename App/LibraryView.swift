@@ -72,6 +72,7 @@ struct LibraryView: View {
             var still = Transaction(); still.disablesAnimations = true
             withTransaction(still) { open(item) }
         }
+        .onChange(of: library.arrived) { if let item = library.arrived { library.arrived = nil; open(item) } }
         .onOpenURL { url in if url.scheme == "folio", url.host() == "open" { (library.item(url.lastPathComponent) ?? now).map(open) } }
     }
 

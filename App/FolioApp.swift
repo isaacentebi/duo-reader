@@ -14,7 +14,7 @@ import SwiftUI
                 .preferredColorScheme(desk.look.night ? .dark : .light)
                 .onOpenURL { url in
                     guard url.isFileURL else { return }
-                    Task { await library.add(file: url); try? FileManager.default.removeItem(at: url) }
+                    Task { library.arrived = await library.add(file: url); try? FileManager.default.removeItem(at: url) }
                 }
                 .onChange(of: phase, initial: true) { if phase == .active { Task { await library.collect() } } }
         }

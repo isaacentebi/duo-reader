@@ -1,16 +1,33 @@
 #!/bin/zsh
-# Build Folio. `./build.sh` makes it for the Simulator; `./build.sh phone` makes a signed copy for Isaac's iPhone.
+# ./build.sh          builds Folio for the Simulator
+# ./build.sh phone    builds it signed and installs it on Isaac's iPhone Duo, waiting for the phone if it's away
 # Shares the Mac's one-build-at-a-time lock with every other project here.
 set -e
 cd ${0:A:h}
 xcodegen generate -q
-[[ $1 == phone ]] && where='generic/platform=iOS' || where='generic/platform=iOS Simulator'
-python3 - "$where" <<'P'
+locked() { python3 - "$@" <<'P'
 import fcntl, os, sys
 from pathlib import Path
 lock = os.open(Path.home() / '.apple-build.lock', os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.flock(lock, fcntl.LOCK_EX)
 os.set_inheritable(lock, True)
-os.execvp('nice', ['nice', '-n', '5', 'xcodebuild', '-project', 'Folio.xcodeproj', '-scheme', 'Folio', '-destination', sys.argv[1],
-    '-derivedDataPath', 'build', '-jobs', '4', '-quiet', 'ONLY_ACTIVE_ARCH=YES', 'ARCHS=arm64', 'build'])
+os.execvp('nice', ['nice', '-n', '5', *sys.argv[1:]])
 P
+}
+build=(xcodebuild -project Folio.xcodeproj -scheme Folio -derivedDataPath build -jobs 4 -quiet ONLY_ACTIVE_ARCH=YES ARCHS=arm64)
+
+if [[ $1 != phone ]]; then
+  locked $build -destination 'generic/platform=iOS Simulator' build
+  exit
+fi
+
+duo=00008160-000819E80AE80036
+key() { python3 -c "import json,os,sys; print(os.path.expanduser(json.load(open(os.path.expanduser('~/.config/corollary-personal-agent/release.json')))[sys.argv[1]]))" $1 }
+~/.local/bin/signing-unlock
+locked $build -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+  -authenticationKeyPath $(key keyPath) -authenticationKeyID $(key keyId) -authenticationKeyIssuerID $(key issuerId) \
+  CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) build
+echo "Signed. Waiting for the phone (unlocked, on the same Wi-Fi as this Mac)."
+until xcrun devicectl device install app --device $duo build/Build/Products/Release-iphoneos/Folio.app --timeout 30 >/dev/null 2>&1; do sleep 20; done
+xcrun devicectl device process launch --device $duo com.isaacentebi.folio >/dev/null 2>&1 || true
+echo "Folio is on the phone."
