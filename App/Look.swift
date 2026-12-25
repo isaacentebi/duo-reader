@@ -79,6 +79,12 @@ struct Paper: View {
     }
 }
 
+/// A sheet laid over the page. At night it needs a little light of its own or its edge disappears.
+struct Leaf: View {
+    @Environment(Desk.self) private var desk
+    var body: some View { Paper().overlay { if desk.look.night { Color(white: 0.09).ignoresSafeArea() } } }
+}
+
 struct ScreenReader: UIViewRepresentable {
     @Binding var matte: Bool
     final class Probe: UIView {

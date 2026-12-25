@@ -36,7 +36,7 @@ struct SettingsView: View {
                 .listRowBackground(desk.look.ink.color.opacity(0.05))
             }
             .font(.book(17)).listRowSeparatorTint(desk.look.hair.color)
-            .scrollContentBackground(.hidden).background { Paper() }
+            .scrollContentBackground(.hidden).background { Leaf() }
             .foregroundStyle(desk.look.ink.color).tint(desk.look.ink.color)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }

@@ -30,10 +30,12 @@ async function parse(i) {
     }
   }
   const body = doc.body ?? doc.documentElement
+  // Paragraphs are separated in the text as well as on the page, so nothing downstream runs them together.
+  for (const el of body.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, div, section, blockquote, figure, figcaption, tr, td, th, dt, dd, pre, header')) if (el.nextSibling?.nodeType !== 3 && el.parentElement.localName !== 'math') el.after('\n')
   let before = ' '
   for (const { node } of walk(body).nodes) {
     if (node.parentElement.closest('pre, code, math')) { before = 'x'; continue }
-    node.data = node.data.trim() ? node.data.replace(/[ \t\r\n]+/g, ' ') : '\n'
+    node.data = node.data.trim() ? node.data.replace(/[ \t\r\n\u00a0]{2,}|[\t\r\n]/g, ' ') : '\n'
     // The web types straight quotes. Print doesn't.
     if (book.web) node.data = node.data.replace(/["']/g, (q, i, all) => {
       const opens = /[\s([{—–“‘]/.test(i ? all[i - 1] : before) && !(q === "'" && /\d/.test(all[i + 1] ?? ''))
@@ -64,6 +66,7 @@ function scope(css, url, i) {
     .replace(/@(font-face|page)[^{]*\{[^}]*\}/g, '')
     .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/g, (_, q, u) => `url("${new URL(u, url).href}")`)
     .replace(/(font-size\s*:\s*)([\d.]+)(px|pt)/g, (_, p, n, unit) => `${p}${n / (unit === 'px' ? 16 : 12)}em`)
+    .replace(/(page-)?break-(before|after|inside)\s*:[^;}]*/g, '')      // paginate() decides
     .replace(/text-align\s*:\s*(justify|left|start)/g, 'text-align: inherit')
     .replace(/(^|[},\s])(html|body|:root)(?=[\s,{.:>])/g, '$1:scope')
   return `@namespace epub "http://www.idpf.org/2007/ops";\n@layer pub { @scope ([data-section="${i}"] > .flow) {\n${css}\n} }`
@@ -219,11 +222,13 @@ function paginate(s) {
     return Math.max(0, ((r.getClientRects()[0]?.height ?? 0) - parseFloat(getComputedStyle(el).lineHeight)) / 2 - s.over / 2) || 0
   })
   breaks.forEach((el, k) => {
-    // Space below the last thing on a page would spill over and leave an empty page behind it.
-    let above = el
-    while (above !== s.flow && !above.previousElementSibling) above = above.parentElement
-    for (above = above.previousElementSibling; above && !above.closest('math, svg'); above = above.lastElementChild) above.style.marginBottom = '0px'
-    el.style.breakBefore = 'column'; el.style.marginTop = `${s.over / 2}px`
+    // The page breaks before the whole list or section that starts here, not inside it, or its margin would go first and
+    // take a page to itself. The same goes for space below the last thing on the page.
+    const outer = [el]
+    while (outer[0].parentElement !== s.flow && !outer[0].previousElementSibling) outer.unshift(outer[0].parentElement)
+    for (const o of outer) o.style.marginTop = '0px'
+    for (let above = outer[0].previousElementSibling; above && !above.closest('math, svg'); above = above.lastElementChild) above.style.marginBottom = '0px'
+    outer[0].style.breakBefore = 'column'; outer[0].style.marginTop = `${s.over / 2}px`
     if (pushes[k]) el.style.marginBottom = `${parseFloat(el.style.marginBottom) - pushes[k]}px`
   })
 }
@@ -561,15 +566,21 @@ async function paint() {
   const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), out = document.createDocumentFragment()
   const wash = (kind, start, end) => {
     const lines = new Map()
-    for (const b of range(s, start, end).getClientRects()) {
-      if (b.width < 1 || b.height > L * 2) continue
-      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / stride() - .3)}:${Math.round(y / 4)}`, at = lines.get(k)
-      if (at) { at.l = Math.min(at.l, b.left - f.left); at.r = Math.max(at.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left })
+    const r = document.createRange(), boxes = []
+    for (const { node, at } of s.nodes) {
+      if (at + node.length <= start || at >= end || !node.data.trim()) continue
+      r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
+      boxes.push(...r.getClientRects())
     }
-    for (const { y, l, r } of lines.values()) {
+    for (const b of boxes) {
+      if (b.width < 1) continue
+      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / stride() - .3)}:${Math.round(y / 4)}`, at = lines.get(k)
+      if (at) { at.l = Math.min(at.l, b.left - f.left); at.r = Math.max(at.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
+    }
+    for (const { y, l, r, h } of lines.values()) {
       const i = document.createElement('i')
       i.className = kind
-      const [top, tall, pad] = kind === 'talk' ? [y + L * .37, 1.5, 0] : [y - L / 2, L, 2]
+      const [top, tall, pad] = kind === 'talk' ? [y + h * .37, 1.5, 0] : [y - h / 2, h, 2]
       i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px`
       out.append(i)
     }
@@ -610,11 +621,20 @@ F.visible = async () => {
 }
 
 F.sentences = async (i, from) => {
-  const s = await section(i), text = words(s), out = []
-  for (const g of new Intl.Segmenter(s.flow.lang, { granularity: 'sentence' }).segment(text)) {
-    const end = g.index + g.segment.length
-    if (end > from && g.segment.trim()) out.push({ start: g.index, end, text: g.segment.replace(/\s+/g, ' ').trim() })
+  const s = await section(i), out = [], cut = new Intl.Segmenter(s.lang, { granularity: 'sentence' })
+  let block = null, text = '', at = 0
+  const flush = () => {
+    for (const g of cut.segment(text)) {
+      const end = at + g.index + g.segment.trimEnd().length
+      if (end > from && /[\p{L}\p{N}]/u.test(g.segment)) out.push({ start: at + g.index, end, text: g.segment.replace(/\s+/g, ' ').trim() })
+    }
   }
+  for (const n of s.nodes) {
+    const here = n.node.parentElement.closest('p, li, h1, h2, h3, h4, h5, h6, figcaption, td, th, dt, dd, pre, blockquote, div')
+    if (here !== block) { flush(); block = here; text = ''; at = n.at }
+    text += n.node.data
+  }
+  flush()
   return out
 }
 

@@ -137,9 +137,9 @@ private struct Now: View {
                 }
             }
             if big {
-                VStack(alignment: .leading, spacing: 26) { Cover(item: item).frame(maxHeight: 380, alignment: .bottomLeading); words }.frame(maxWidth: 380, alignment: .leading)
+                VStack(alignment: .leading, spacing: 26) { if item.cover != nil { Cover(item: item).frame(maxHeight: 380, alignment: .bottomLeading) }; words }.frame(maxWidth: 380, alignment: .leading)
             } else {
-                HStack(alignment: .bottom, spacing: 20) { Cover(item: item).frame(width: 118); words }
+                HStack(alignment: .bottom, spacing: 20) { if item.cover != nil { Cover(item: item).frame(width: 118) }; words }
             }
         }
         .buttonStyle(.plain)
@@ -171,12 +171,16 @@ struct Cover: View {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fit).grayscale(1).contrast(1.05)
                     .blendMode(desk.look.night ? .normal : .multiply).opacity(desk.look.night ? 0.75 : 1)
             } else {
-                VStack(alignment: .leading) {
-                    Text(item.title).font(.book(13, .semibold)).lineLimit(6).minimumScaleFactor(0.6)
-                    Spacer()
-                    Text(item.byline).font(.book(10)).italic().lineLimit(2)
+                Color.clear.aspectRatio(0.66, contentMode: .fit).overlay {
+                    GeometryReader { g in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(item.title).font(.book(g.size.width * 0.125, .medium)).lineHeight(.multiple(factor: 1.12)).lineLimit(7).minimumScaleFactor(0.6)
+                            Spacer()
+                            Text(item.byline).font(.book(g.size.width * 0.068)).italic().lineLimit(2)
+                        }
+                        .padding(g.size.width * 0.09).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading).aspectRatio(0.66, contentMode: .fit)
             }
         }
         .overlay { Rectangle().strokeBorder(desk.look.ink.color.opacity(0.3), lineWidth: 0.5) }

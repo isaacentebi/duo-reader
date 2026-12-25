@@ -49,7 +49,7 @@ struct ReaderScreen: View {
                         .transition(.opacity)
                 }
                 if reader.chrome || reader.narrator.on {
-                    Controls(reader: reader, panel: $panel, clear: inner ? 0 : 66, close: { reader.narrator.stop(); reader.companion.voice.stop(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() })
+                    Controls(reader: reader, panel: $panel, clear: inner ? 0 : 66, half: sheet.pages == 2 ? seam - 44 : nil, close: { reader.narrator.stop(); reader.companion.voice.stop(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() })
                         .padding(.top, max(edge.top, 12)).padding(.bottom, max(edge.bottom - 8, 14)).padding(.horizontal, 16)
                         .frame(width: page.width, height: page.height)
                         .transition(.opacity)
@@ -59,6 +59,7 @@ struct ReaderScreen: View {
         }
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)
+        .preferredColorScheme(desk.look.night ? .dark : .light)
         .onHingeChange { _, now in
             guard let hinge = now.hinge else { return bend = 0 }
             withAnimation(.smooth) { bend = hinge.status == .partiallyOpen ? 1 - min(1, abs(hinge.angle.degrees) / 180) : 0 }
@@ -69,12 +70,12 @@ struct ReaderScreen: View {
         .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
         .sheet(item: $panel) { which in
             switch which {
-            case .look: LookPanel().presentationDetents([.medium, .large])
+            case .look: LookPanel().presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
             case .contents: ContentsPanel(reader: reader)
             }
         }
         .sheet(isPresented: Binding { reader.talking && width != .regular } set: { reader.talking = $0 }) {
-            TalkView(reader: reader, closable: true).presentationDetents([.medium, .large]).presentationBackground { Paper() }.environment(desk)
+            TalkView(reader: reader, closable: true).presentationDetents([.medium, .large]).presentationBackground { Leaf() }.environment(desk)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationContentInteraction(.scrolls)
         }
         .sheet(item: $reader.note) { note in
@@ -143,6 +144,7 @@ private struct Controls: View {
     let reader: Reader
     @Binding var panel: ReaderScreen.Panel?
     let clear: CGFloat              // room for the outer camera
+    let half: CGFloat?              // on a spread, controls keep to one page, off the fold
     let close: () -> Void
     @State private var spot: Double?
 
@@ -154,7 +156,7 @@ private struct Controls: View {
                     Spacer()
                     HStack(spacing: 2) {
                         icon("Contents", "list.bullet", plain: true) { panel = .contents }
-                        icon("Text", "textformat", plain: true) { panel = .look }
+                        icon("Text", "textformat", plain: true) { panel = .look; withAnimation { reader.chrome = false } }
                         icon("Read aloud", "headphones", plain: true) { reader.narrator.toggle(); withAnimation { reader.chrome = false } }
                         icon("Talk", "bubble.left.and.text.bubble.right", plain: true) { reader.open() }
                     }
@@ -170,6 +172,7 @@ private struct Controls: View {
                     icon("Stop", "xmark", plain: true) { reader.narrator.stop() }
                 }
                 .padding(.horizontal, 6).glassEffect(.regular.interactive(), in: .capsule)
+                .frame(maxWidth: half ?? .infinity).frame(maxWidth: .infinity, alignment: half == nil ? .center : .trailing)
             }
             if reader.chrome {
                 VStack(spacing: 6) {
@@ -182,7 +185,8 @@ private struct Controls: View {
                         Text("\(Int((spot ?? reader.item.progress) * 100))%").font(.book(14)).monospacedDigit().frame(width: 40, alignment: .trailing)
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 520).glassEffect(.regular, in: .rect(cornerRadius: 26))
+                .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: half ?? 520).glassEffect(.regular, in: .rect(cornerRadius: 26))
+                .frame(maxWidth: .infinity, alignment: half == nil ? .center : .trailing)
             }
         }
     }
@@ -246,7 +250,7 @@ struct LookPanel: View {
             .padding(24).padding(.top, 8)
         }
         .foregroundStyle(desk.look.ink.color).tint(desk.look.ink.color)
-        .presentationBackground { Paper() }.presentationDragIndicator(.visible)
+        .presentationBackground { Leaf() }.presentationDragIndicator(.visible)
     }
     private func row(_ name: String, _ less: String, _ more: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double) -> some View {
         HStack(spacing: 14) {
@@ -293,7 +297,7 @@ private struct ContentsPanel: View {
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
             }
-            .background { Paper() }
+            .background { Leaf() }
             .searchable(text: $words, prompt: "Search this book")
             .toolbar {
                 ToolbarItem(placement: .principal) { Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).fixedSize() }
@@ -324,7 +328,7 @@ private struct NoteView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .foregroundStyle(desk.look.ink.color)
-        .presentationDetents([.height(min(height + 20, 520)), .large]).presentationBackground { Paper() }
+        .presentationDetents([.height(min(height + 20, 520)), .large]).presentationBackground { Leaf() }
     }
 }
 

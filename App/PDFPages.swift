@@ -62,6 +62,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     }
     @objc private func swiped(_ g: UISwipeGestureRecognizer) { if pdf.scaleFactor <= pdf.scaleFactorForSizeToFit * 1.05 { Task { await turn(g.direction == .left) } } }
     @objc private func moved() {
+        // Links still work; they just lose the coloured boxes LaTeX draws around them.
+        for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
         guard placed, let page = pdf.currentPage, let doc = pdf.document else { return }
         let i = doc.index(for: page), n = page.numberOfCharacters
         reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: doc.pageCount, up: sheet.pages)
