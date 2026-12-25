@@ -35,6 +35,7 @@ struct ThreadList: View {
             .padding(.horizontal, margin).padding(.bottom, Gap.page).frame(maxWidth: .infinity, alignment: .leading)
         }
         .modifier(Column()).scrollBounceBehavior(.basedOnSize)
+        .animation(Motion.settle, value: book.threads).animation(Motion.settle, value: book.weaving)
         .task { book.weaveIfNeeded() }
     }
 
@@ -56,7 +57,7 @@ struct ThreadList: View {
     private var empty: some View {
         VStack(alignment: .leading, spacing: Gap.room) {
             if Accounts.shared.brain == nil {
-                Text("With ChatGPT or Claude connected, Folio reads what you’ve marked and writes here about what your books say to each other. It keeps rewriting as you read on.").font(.text).lineHeight(.exact(points: 28))
+                Text("With ChatGPT or Claude connected, Folio reads what you’ve marked and writes here about what your books say to each other. As you read on, it rewrites.").font(.text).lineHeight(.exact(points: 28))
                 InkButton("Connect") { volume.settings = true }
             } else {
                 Text(book.unwoven.isEmpty && book.passages.count > 1 ? "Nothing you’ve marked speaks to anything else yet. That changes with reading." : "Mark a few passages in different books. When two of them speak to each other, you’ll read about it here.").font(.text).lineHeight(.exact(points: 28))
@@ -71,7 +72,7 @@ private struct Reading: View {
     @Environment(Desk.self) private var desk
     @State private var on = false
     var body: some View {
-        Text("Reading your passages").font(.small).italic().foregroundStyle(desk.look.faint.color).opacity(on ? 1 : 0.4)
+        Text("Reading your passages").font(.small).italic().lineHeight(.exact(points: 27)).foregroundStyle(desk.look.faint.color).opacity(on ? 1 : 0.4)
             .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever()) { on = true } }
     }
 }

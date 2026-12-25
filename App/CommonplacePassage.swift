@@ -6,35 +6,37 @@ struct PassagePage: View {
     @Environment(Volume.self) private var volume
     @Environment(Desk.self) private var desk
     let passage: Commonplace.Passage, back: Bool
-    @State private var washed = false
     @State private var asked: [String] = []
+    @State private var writing = false
 
     var body: some View {
         VStack(spacing: 0) {
             Head(back: back ? "Back" : nil) { volume.back() }.frame(height: 56)
-            ScrollView {
-                VStack(alignment: .leading, spacing: Gap.wide) {
-                    VStack(alignment: .leading, spacing: Gap.room) {
-                        Quotation(words: passage.words, cut: cut, washed: washed)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Source(passage: passage, font: .small)
-                            Text([passage.chapter, passage.mark.date.formatted(.dateTime.day().month(.wide).year())].filter { !$0.isEmpty }.joined(separator: " · ")).font(.fine).lineHeight(.exact(points: 21)).foregroundStyle(desk.look.faint.color)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Gap.wide) {
+                        VStack(alignment: .leading, spacing: Gap.room) {
+                            Quotation(words: passage.words, cut: cut, washed: true)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Source(passage: passage, font: .small)
+                                Text([passage.chapter, passage.mark.date.formatted(.dateTime.day().month(.wide).year())].filter { !$0.isEmpty }.joined(separator: " · ")).font(.fine).lineHeight(.exact(points: 21)).foregroundStyle(desk.look.faint.color)
+                            }
                         }
+                        // A short line starts lower on its page, as a chapter does.
+                        .padding(.top, cut.size > 22 ? Gap.page * 1.5 : Gap.room)
+                        Note(passage: passage, writing: $writing) { withAnimation(Motion.settle) { scroll.scrollTo("note", anchor: .bottom) } }.id("note")
+                        if !asked.isEmpty { questions }
+                        if !answers.isEmpty { speaks }
+                        if !threads.isEmpty { woven }
                     }
-                    // A short line starts lower on its page, as a chapter does.
-                    .padding(.top, cut.size > 22 ? Gap.page * 1.5 : Gap.room)
-                    Note(passage: passage)
-                    if !asked.isEmpty { questions }
-                    if !answers.isEmpty { speaks }
-                    if !threads.isEmpty { woven }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Gap.wide)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Gap.wide)
+                .modifier(Column()).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
             }
-            .modifier(Column()).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
-            Actions(passage: passage)
+            if !writing { Actions(passage: passage).transition(.opacity) }
         }
-        .task {
-            washed = true
+        // Read again on the way back from the book, where you may have asked something.
+        .task(id: volume.reader == nil) {
             let p = passage
             asked = await Task.detached { Commonplace.asked(p) }.value
         }
@@ -87,17 +89,23 @@ private struct Note: View {
     @Environment(Commonplace.self) private var book
     @Environment(Desk.self) private var desk
     let passage: Commonplace.Passage
+    @Binding var writing: Bool
+    /// Keeps the line being written in sight.
+    let follow: () -> Void
     @State private var words = ""
-    @FocusState private var writing: Bool
+    @FocusState private var pen: Bool
     var body: some View {
         TextField("", text: $words, prompt: Text("Write beside it").foregroundStyle(desk.look.faint.color), axis: .vertical)
-            .font(.text.italic()).lineHeight(.exact(points: 27)).focused($writing).submitLabel(.done)
+            .font(.text.italic()).lineHeight(.exact(points: 27)).focused($pen).submitLabel(.done)
             .padding(.leading, Gap.step + 2).overlay(alignment: .leading) { Rectangle().fill(writing || !words.isEmpty ? desk.look.ink.color : desk.look.hair.color).frame(width: 1) }
             .frame(minHeight: 32)
             .onAppear { words = passage.mark.thought ?? "" }
             // Return puts the pen down, as it does everywhere a note is one thought long.
-            .onChange(of: words) { if words.contains("\n") { words = words.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces); writing = false } }
-            .onChange(of: writing) { if !writing { keep() } }
+            .onChange(of: words) { if words.contains("\n") { words = words.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces); pen = false } else if pen { follow() } }
+            .onChange(of: pen) {
+                withAnimation(Motion.settle) { writing = pen }
+                if pen { Task { try? await Task.sleep(for: .milliseconds(350)); follow() } } else { keep() }
+            }
             .onDisappear(perform: keep)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in keep() }
             .accessibilityLabel("Your note")

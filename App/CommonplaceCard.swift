@@ -16,8 +16,9 @@ struct PassageCard: View {
         let words = passage.words.replacing("\n", with: " ")
         VStack(alignment: .leading, spacing: 0) {
             ViewThatFits(in: .vertical) {
-                ForEach(Self.sizes, id: \.self) { s in
-                    Quotation(words: words, cut: Cut(size: s, line: (s * (s > 26 ? 1.26 : s > 17 ? 1.36 : 1.46)).rounded()), washed: true)
+                // A poster has air around it, so the tallest shape stops short of the largest type.
+                ForEach(Self.sizes.filter { $0 <= (shape == .story ? 38 : 48) }, id: \.self) { s in
+                    Quotation(words: words, cut: Cut(size: s, line: (s * (s > 26 ? 1.34 : s > 17 ? 1.42 : 1.48)).rounded()), washed: true, sweep: false)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -33,7 +34,7 @@ struct PassageCard: View {
             .padding(.top, 14).overlay(alignment: .top) { Rectangle().fill(desk.look.hair.color).frame(height: 0.5) }.padding(.top, 22)
         }
         .foregroundStyle(desk.look.ink.color)
-        .padding(.horizontal, 32).padding(.top, 34).padding(.bottom, 26)
+        .padding(.horizontal, 32).padding(.top, shape == .story ? 72 : 34).padding(.bottom, shape == .story ? 60 : 26)
         .frame(width: shape.size.width, height: shape.size.height)
         .background {
             desk.look.paper.color.overlay { if !desk.look.night { Image(uiImage: Self.grain).resizable(resizingMode: .tile).interpolation(.none).blendMode(.multiply).opacity(0.34) } }

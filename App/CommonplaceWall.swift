@@ -98,7 +98,7 @@ private struct Slips<Title: View>: View {
                     HStack(alignment: .top, spacing: Gap.page) {
                         ForEach(Array(dealt.enumerated()), id: \.offset) { _, column in
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(column) { p in Slip(passage: p, placed: placed) { volume.take(p.id) }.id(p.id) }
+                                ForEach(column) { p in Slip(passage: p, placed: placed, narrow: columns > 1) { volume.take(p.id) }.id(p.id) }
                             }
                             .scrollTargetLayout()
                         }
@@ -129,13 +129,14 @@ struct Slip: View {
     @Environment(Volume.self) private var volume
     let passage: Commonplace.Passage
     var placed = false          // in its own book, say where rather than whose
+    var narrow = false
     let go: () -> Void
 
     var body: some View {
         Button(action: go) {
             VStack(alignment: .leading, spacing: Gap.step) {
                 Quotation(words: passage.words, cut: .of(passage.words, alone: false), washed: volume.shown == passage.id, lines: 9)
-                if placed { Text(passage.chapter).font(.fine).italic().foregroundStyle(desk.look.faint.color).lineLimit(1) } else { Source(passage: passage) }
+                if placed { Text(passage.chapter).font(.fine).italic().foregroundStyle(desk.look.faint.color).lineLimit(1) } else { Source(passage: passage, stacked: narrow) }
                 if let thought = passage.mark.thought { Aside(words: thought).lineLimit(3) }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 26).contentShape(.rect)
