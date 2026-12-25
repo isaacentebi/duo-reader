@@ -23,7 +23,7 @@ struct CommonplaceRoom: ViewModifier {
 
 extension EnvironmentValues { @Entry var commonplaceShelf: Namespace.ID? }
 
-/// Its cover: a ruled notebook in the library's own series, and the one title on the shelf with your highlighter across it.
+/// Its cover: a ruled notebook in the library's own series, and the one title on the shelf in red.
 struct CommonplaceCover: View {
     @Environment(Commonplace.self) private var book
     @Environment(Desk.self) private var desk
@@ -32,9 +32,7 @@ struct CommonplaceCover: View {
             GeometryReader { g in
                 let w = g.size.width, edge = w * 0.09, rule = w * 0.148, type = w * 0.111, new = book.fresh.first
                 Canvas { page, _ in for i in 1...(new == nil ? 7 : 5) { page.fill(Path(CGRect(x: edge, y: ((edge + rule * CGFloat(i)) * 2).rounded() / 2, width: w - edge * 2, height: 0.5)), with: .color(desk.look.hair.color)) } }
-                Text("Commonplace").font(.book(type)).lineHeight(.exact(points: rule)).fixedSize()
-                    .background { GeometryReader { t in Pen(strokes: [CGRect(x: -w * 0.02, y: t.size.height / 2 - type * 0.5, width: t.size.width + w * 0.04, height: type * 1.2)]) } }
-                    .offset(x: edge + w * 0.02, y: edge - type * 0.16)
+                Text("Commonplace").font(.book(type)).lineHeight(.exact(points: rule)).fixedSize().foregroundStyle(desk.look.rubric.color).offset(x: edge, y: edge - type * 0.16)
                 VStack(alignment: .leading, spacing: w * 0.045) {
                     if let new { Even(least: 0.6) { Text(new.title).font(.book(w * 0.076, italic: true)).lineHeight(.exact(points: w * 0.094)).lineLimit(4) } }
                     Text(book.count).font(.book(w * 0.068)).foregroundStyle(desk.look.faint.color).lineLimit(1).minimumScaleFactor(0.8)

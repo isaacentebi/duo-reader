@@ -16,7 +16,7 @@ struct PassagePage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 40) {
                         VStack(alignment: .leading, spacing: Gap.room) {
-                            Quotation(words: passage.words, cut: cut, washed: !gone)
+                            Quotation(words: passage.words, cut: cut, red: !gone)
                             VStack(alignment: .leading, spacing: 0) {
                                 Source(passage: passage, size: 17)
                                 Text(passage.mark.date.formatted(.dateTime.day().month(.wide).year())).font(.fine).lineHeight(.exact(points: 21)).foregroundStyle(desk.look.faint.color)
@@ -101,7 +101,7 @@ private struct Note: View {
     @FocusState private var pen: Bool
     var body: some View {
         TextField("", text: $words, prompt: Text("Write a note").foregroundStyle(desk.look.faint.color), axis: .vertical)
-            .font(.book(20, italic: true)).tint(desk.look.pen.color).focused($pen).submitLabel(.done).frame(minHeight: 32)
+            .font(.book(20, italic: true)).tint(desk.look.rubric.color).focused($pen).submitLabel(.done).frame(minHeight: 32)
             .onAppear { words = passage.mark.thought ?? "" }
             // Return puts the pen down, as it does everywhere a note is one thought long.
             .onChange(of: words) { if words.contains("\n") { words = words.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces); pen = false } else if pen { follow() } }

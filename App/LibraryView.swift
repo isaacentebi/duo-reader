@@ -427,7 +427,7 @@ private struct AddSlip: View {
                 act("Choose a file", choose)
             }
         }
-        .padding(.horizontal, 10).tint(desk.look.pen.color)
+        .padding(.horizontal, 10).tint(desk.look.rubric.color)
         // This only asks whether there is a link. iOS keeps what it says to itself until you tap.
         .task(id: phase) { copied = ((try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []).contains(\.probableWebURL) }
     }

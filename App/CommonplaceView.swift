@@ -211,7 +211,7 @@ struct PageHead<Trail: View>: View {
                     let on = volume.way == way, new = way == .threads && !book.fresh.isEmpty
                     Button { volume.turn(to: way) } label: {
                         Running(way.rawValue, on: on)
-                            .overlay(alignment: .trailing) { if new { Circle().fill(desk.look.pen.color).frame(width: 5, height: 5).offset(x: 10, y: 0.5).transition(.opacity) } }
+                            .overlay(alignment: .trailing) { if new { Circle().fill(desk.look.rubric.color).frame(width: 5, height: 5).offset(x: 10, y: 0.5).transition(.opacity) } }
                             .frame(minHeight: 44).contentShape(.rect)
                     }
                     .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : []).accessibilityHint(new ? "Something new" : "")

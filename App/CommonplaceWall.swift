@@ -139,7 +139,7 @@ struct PassageSlip: View {
     var body: some View {
         Button(action: go) {
             VStack(alignment: .leading, spacing: Gap.step) {
-                Quotation(words: passage.words, cut: .of(passage.words, alone: false), washed: volume.shown == passage.id, lines: 12)
+                Quotation(words: passage.words, cut: .of(passage.words, alone: false), red: volume.shown == passage.id, lines: 12)
                 if placed { Running(passage.chapter) } else { Source(passage: passage, stacked: narrow) }
                 if let thought = passage.mark.thought { Text(thought).font(.book(17, italic: true)).lineHeight(.exact(points: 23)).multilineTextAlignment(.leading).lineLimit(4) }
             }

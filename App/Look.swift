@@ -33,15 +33,15 @@ nonisolated struct Look: Codable, Equatable {
         init(_ hex: Int) { self.init(r: Double(hex >> 16 & 255), g: Double(hex >> 8 & 255), b: Double(hex & 255)) }
     }
 
-    /// Paper, ink, second ink, printed rule, highlighter, selection. Ink is above 8.9 to 1 on every paper, the second ink
-    /// above 5. The highlighter is the only colour in the app: it belongs to the reader.
+    /// Paper, ink, second ink, printed rule, red ink, selection. Ink is above 8.9 to 1 on every paper, the second ink and
+    /// the red above 5. Red is the only colour in the app: it belongs to the reader.
     private var palette: (Int, Int, Int, Int, Int, Int) {
         switch stock {
-        case .book: (0xF6F2E8, 0x231F1B, 0x6E665C, 0xDBD2C5, 0xF6DB8C, 0xCDD6DD)
-        case .white: (0xF8F7F5, 0x1F1D1B, 0x6B6763, 0xDAD7D2, 0xFBE58F, 0xCBD8E6)
-        case .ink: (0xE2E1DE, 0x211F1D, 0x605D59, 0xC5C3BE, 0xEBD489, 0xBCC8D3)
-        case .dusk: (0x272421, 0xCDC4B7, 0x9A9184, 0x443F39, 0x4A3B1B, 0x2F3E4F)
-        case .night: (0x000000, 0xB3AA9D, 0x857D72, 0x2C2925, 0x33280D, 0x1E2C3C)
+        case .book: (0xF6F2E8, 0x231F1B, 0x6E665C, 0xDBD2C5, 0xA5371C, 0xCDD6DD)
+        case .white: (0xF8F7F5, 0x1F1D1B, 0x6B6763, 0xDAD7D2, 0xA5371C, 0xCBD8E6)
+        case .ink: (0xE2E1DE, 0x211F1D, 0x605D59, 0xC5C3BE, 0x962F17, 0xBCC8D3)
+        case .dusk: (0x272421, 0xCDC4B7, 0x9A9184, 0x443F39, 0xE5815F, 0x2F3E4F)
+        case .night: (0x000000, 0xB3AA9D, 0x857D72, 0x2C2925, 0xD9704F, 0x1E2C3C)
         }
     }
     /// Light letters on a dark page.
@@ -50,14 +50,11 @@ nonisolated struct Look: Codable, Equatable {
     var ink: RGB { RGB(palette.1).lit(warmth) }
     var faint: RGB { RGB(palette.2).lit(warmth) }
     var hair: RGB { RGB(palette.3).lit(warmth) }
-    /// The highlighter, laid on thin, and where it pools at the ends of a stroke.
-    var wash: RGB { night ? RGB(palette.4).lit(warmth) : RGB(palette.4).mix(RGB(palette.0), 0.24).lit(warmth) }
-    var pool: RGB { night ? RGB(palette.4).mix(RGB(0xC79A3C), 0.14).lit(warmth) : RGB(palette.4).mix(RGB(0xE9B93F), 0.22).lit(warmth) }
+    /// Red ink. What you mark turns to it, as scribes and the first printers set apart what mattered.
+    var rubric: RGB { RGB(palette.4).lit(warmth * 0.5) }
     var select: RGB { RGB(palette.5).lit(warmth) }
-    /// The highlighter itself, strong enough for a line or a handle.
-    var pen: RGB { night ? RGB(0xC79A3C).lit(warmth) : RGB(0xC08A1E).lit(warmth) }
-    /// Amber words on ink.
-    var lit: RGB { night ? RGB(0x7A5410) : RGB(0xF3CE6E).lit(warmth) }
+    /// Red words on the dark bar.
+    var lit: RGB { night ? RGB(0x9E3118) : RGB(0xF09A7D).lit(warmth * 0.5) }
     /// A sheet lying on the page: the same paper, a shade nearer the lamp.
     var leaf: RGB { night ? paper.mix(ink, 0.075) : paper.mix(RGB(0xFFFFFF), 0.35) }
 

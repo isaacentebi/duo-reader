@@ -59,8 +59,9 @@ struct TalkView: View {
             if end.width > across / 3 { withAnimation(Motion.settle) { if settings { settings = false } else if closable { voice.stop(); reader.talking = false } } }
             withAnimation(Motion.settle) { pulled = 0 }
         })
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.pen.color)
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .onGeometryChange(for: Double.self) { $0.size.width } action: { across = $0 }
+        .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
         .onAppear { voice.said = { companion.ask($0, aloud: true) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
         .onChange(of: Accounts.shared.brain == nil) { _, alone in
@@ -274,7 +275,7 @@ struct Wrapped: Layout {
     }
 }
 
-/// A question, the passage it's about, and the answer. You speak in italic; the book lies under the highlighter.
+/// A question, the passage it's about, and the answer. You speak in italic; the book speaks in red.
 private struct ExchangeView: View {
     @Environment(Desk.self) private var desk
     let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?, line: Double

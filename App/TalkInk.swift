@@ -50,29 +50,14 @@ struct InkLine: View {
 
 // MARK: Ink going down
 
-/// Marks words as highlighted.
-struct Amber: TextAttribute {}
-
-/// Words as ink puts them on paper. The highlighter goes under them, one stroke to a line, pooling a little where it begins
-/// and ends, exactly as on the page of the book. New words darken from left to right, a phrase at a time, however the
-/// network delivers them.
+/// Words as ink puts them on paper. New words darken from left to right, a phrase at a time, however the network delivers them.
 struct Inked: TextRenderer {
     static let soft = 26.0              // how many letters are still drying
     var front = 1e6                     // how far the ink has got, in letters
     var base = 0                        // letters before this one are dry whatever the front says
     var shift = 0.0                     // how far behind the front the rest begin
-    let wash: Color, pool: Color
-    let line: Double                    // the height of a line
-    let middle: Double                  // how far the middle of the letters sits above the line they stand on
-    let gap: Double                     // the width of a space
     var animatableData: Double { get { front } set { front = newValue } }
     var displayPadding: EdgeInsets { .init(top: 8, leading: 0, bottom: 8, trailing: 0) }     // any at the sides would widen the lines
-
-    init(_ look: Look, font: UIFont, line: Double, front: Double = 1e6, base: Int = 0, shift: Double = 0) {
-        wash = look.wash.color; pool = look.pool.color; self.line = line; self.front = front; self.base = base; self.shift = shift
-        middle = (font.ascender + font.descender) / 2
-        gap = (" " as NSString).size(withAttributes: [.font: font]).width
-    }
 
     /// How dry a letter is, from 0, not there yet, to 1.
     private func dry(_ i: Int) -> Double {
@@ -84,18 +69,6 @@ struct Inked: TextRenderer {
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var i = 0
         for row in layout {
-            var under: (left: Double, right: Double, before: Double, last: Double)?, n = i
-            for run in row {
-                if run[Amber.self] != nil {
-                    for letter in run where dry(n) > 0.4 {
-                        let r = letter.typographicBounds.rect
-                        if r.width > 0 { under = (min(under?.left ?? r.minX, r.minX), r.maxX, r.minX, r.width) }
-                        n += 1
-                    }
-                } else { n += run.count }
-            }
-            // The pen lifts at the last word, not at the space after it.
-            if let under { stroke(under.left, abs(under.last - gap) < gap * 0.06 ? under.before : under.right, row.origin.y, in: ctx) }
             for run in row {
                 if dry(i + run.count) == 1 { ctx.draw(run); i += run.count; continue }
                 for letter in run {
@@ -108,14 +81,6 @@ struct Inked: TextRenderer {
                 }
             }
         }
-    }
-
-    private func stroke(_ left: Double, _ right: Double, _ base: Double, in ctx: GraphicsContext) {
-        let box = CGRect(x: left - 2.5, y: base - middle - line * 0.42, width: right - left + 5, height: line * 0.88)
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 2, bottomTrailingRadius: 4, topTrailingRadius: 2).path(in: box)
-        let a = min(0.5, 7 / box.width), b = max(0.5, 1 - 9 / box.width)
-        ctx.fill(shape, with: .linearGradient(Gradient(stops: [.init(color: pool, location: 0), .init(color: wash, location: a), .init(color: wash, location: b), .init(color: pool, location: 1)]),
-                                              startPoint: CGPoint(x: box.minX, y: 0), endPoint: CGPoint(x: box.maxX, y: 0)))
     }
 }
 

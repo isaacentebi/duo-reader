@@ -22,7 +22,7 @@ struct PassageCard: View {
         VStack(alignment: .leading, spacing: 0) {
             GeometryReader { geo in
                 ViewThatFits(in: .vertical) {
-                    ForEach(cuts(in: geo.size), id: \.size) { Quotation(words: words, cut: $0, washed: true, sweep: false) }
+                    ForEach(cuts(in: geo.size), id: \.size) { Quotation(words: words, cut: $0, red: true, sweep: false) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
             }

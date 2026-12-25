@@ -174,6 +174,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         case "selecting": selecting = m["on"] as? Bool ?? false; withAnimation(Motion.touch) { reader.chosen = nil }
         case "chosen": withAnimation(Motion.settle) { reader.chosen = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")) }
         case "page": photograph(); reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false)
+        case "still": photograph()          // the ink is dry
         case "tap": reader.touched()
         case "end": reader.finished()
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")))
@@ -198,7 +199,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         guard look != self.look || sheet != self.sheet || !opened else { return }
         (self.look, self.sheet) = (look, sheet)
         // Choosing words already looks like the ink about to go down on them.
-        web.tintColor = UIColor(look.pen.color)
+        web.tintColor = UIColor(look.rubric.color)
         Task { if opened { await js("await F.look(look)", ["look": style]); await number() } else { await openIfReady() } }
     }
 
@@ -214,7 +215,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     private var style: [String: Any] {
         let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), face = look.face, literata = face == .literata
         return ["night": look.night, "pages": sheet.pages, "even": look.justify, "complete": face.complete, "vars": [
-            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--mark": look.wash.css, "--pool": look.pool.css, "--select": look.select.css, "--pen": look.pen.css,
+            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--rubric": look.rubric.css, "--select": look.select.css,
             "--grain": sheet.matte || look.night ? "0" : "0.34",
             "--size": "\(look.size * face.scale)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
             // Literata can really change weight; other faces get a hair more ink around each letter, as e-ink does.

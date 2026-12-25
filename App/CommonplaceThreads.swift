@@ -45,7 +45,7 @@ struct ThreadList: View {
                 Text(Self.voices(book.passages(of: t))).font(.book(14).smallCaps()).tracking(1.1).lineHeight(.exact(points: 21)).multilineTextAlignment(.leading).foregroundStyle(desk.look.faint.color)
             }
             // A point in the margin, as beside a passage in a book: there's something here you haven't read.
-            .overlay(alignment: .topLeading) { if !t.seen { Circle().fill(desk.look.pen.color).frame(width: 5, height: 5).offset(x: -17, y: 17).accessibilityLabel("New") } }
+            .overlay(alignment: .topLeading) { if !t.seen { Circle().fill(desk.look.rubric.color).frame(width: 5, height: 5).offset(x: -17, y: 17).accessibilityLabel("New") } }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Gap.page).contentShape(.rect)
         }

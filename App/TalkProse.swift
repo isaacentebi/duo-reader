@@ -184,10 +184,10 @@ struct PieceView: View {
                 ink(piece.words)
             }.padding(.leading, Double(piece.depth) * size * 1.4)
         case .quote:
-            // The book's own words, under the highlighter. Touch them to go there.
+            // The book's own words, in red. Touch them to go there.
             Button { if let place { jump(place.passage) } } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    ink(piece.words, amber: true)
+                    ink(piece.words, quote: true)
                     if let place { Whence(place.words).lineHeight(.exact(points: line)).transition(.opacity) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -204,13 +204,12 @@ struct PieceView: View {
         }
     }
 
-    @ViewBuilder private func ink(_ words: AttributedString, title: Bool = false, code: Bool = false, indent: Bool = false, amber: Bool = false) -> some View {
+    @ViewBuilder private func ink(_ words: AttributedString, title: Bool = false, code: Bool = false, indent: Bool = false, quote: Bool = false) -> some View {
         let caps = title && desk.look.face.complete, plain = desk.look.type(bold: title && !caps)
-        let set = Text(indent ? "\u{2003}" + dressed(words) : dressed(words))
-        let text = (amber ? set.customAttribute(Amber()) : set)
+        let text = Text(indent ? "\u{2003}" + dressed(words) : dressed(words)).foregroundStyle((quote ? desk.look.rubric : desk.look.ink).color)
             .font(code ? .system(size: size * 0.8, design: .monospaced) : caps ? Font(plain).smallCaps() : Font(plain)).tracking(caps ? 1.1 : 0).lineHeight(.exact(points: line))
-        if (dry || still) && !amber { text.textSelection(.enabled).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
-        else { text.textRenderer(Inked(desk.look, font: plain, line: line, front: still || dry ? 1e6 : front, base: base, shift: shift)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
+        if (dry || still) && !quote { text.textSelection(.enabled).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
+        else { text.textRenderer(Inked(front: still || dry ? 1e6 : front, base: base, shift: shift)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
     }
 
     /// Emphasis in the real italic and the real bold of the reader's face.
@@ -227,16 +226,15 @@ struct PieceView: View {
     }
 }
 
-/// Words from the book, under the highlighter, in the reader's type.
+/// Words from the book, in red, in the reader's type.
 struct Quoted: View {
     @Environment(Desk.self) private var desk
     let words: String
     var lines: Int?
     init(_ words: String, lines: Int? = nil) { self.words = words; self.lines = lines }
     var body: some View {
-        let line = (desk.look.size * desk.look.lead).rounded(), font = desk.look.type()
-        Text(words.split(whereSeparator: \.isWhitespace).joined(separator: " ")).customAttribute(Amber()).font(Font(font)).lineHeight(.exact(points: line)).lineLimit(lines).multilineTextAlignment(.leading)
-            .textRenderer(Inked(desk.look, font: font, line: line))
+        let line = (desk.look.size * desk.look.lead).rounded()
+        Text(words.split(whereSeparator: \.isWhitespace).joined(separator: " ")).foregroundStyle(desk.look.rubric.color).font(Font(desk.look.type())).lineHeight(.exact(points: line)).lineLimit(lines).multilineTextAlignment(.leading)
     }
 }
 

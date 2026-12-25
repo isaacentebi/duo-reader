@@ -8,6 +8,24 @@ private final class PaperPDF: PDFView {
     }
 }
 
+/// Prints the words under it again, in red, or draws a line beneath them.
+private final class RedInk: PDFAnnotation {
+    var line = false
+    override func draw(with _: PDFDisplayBox, in cg: CGContext) {
+        cg.saveGState()
+        // The sheet of tint above the page darkens it a little, so this is always the red for light paper.
+        let red = CGColor(red: 0.70, green: 0.19, blue: 0.09, alpha: line ? 0.6 : 1)
+        if line { cg.setFillColor(red); cg.fill(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8)) } else if let words = page?.pageRef {
+            cg.clip(to: bounds)
+            cg.setFillColor(.init(gray: 1, alpha: 1)); cg.fill(bounds)
+            cg.drawPDFPage(words)
+            // Lightening leaves white paper white and turns black to the red.
+            cg.setBlendMode(.screen); cg.setFillColor(red); cg.fill(bounds)
+        }
+        cg.restoreGState()
+    }
+}
+
 /// PDFs keep their own layout, printed on the same paper.
 final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     private unowned let reader: Reader
@@ -17,11 +35,14 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     private var drawn: [PDFAnnotation] = []
     private var spoken: PDFAnnotation?
     private var placed = false, sheet = Sheet(), flashing = false
+    /// How many pages the file has, and the empty one that keeps an odd last page on its own side of the fold.
+    private var count = 0, blank: PDFPage?
 
     init(_ reader: Reader) {
         self.reader = reader
         super.init()
         pdf.document = PDFDocument(url: reader.item.files.appending(path: "document.pdf"))
+        count = pdf.document?.pageCount ?? 0
         pdf.displayDirection = .horizontal
         pdf.pageShadowsEnabled = false
         pdf.backgroundColor = .white
@@ -57,7 +78,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
         guard placed, let page = pdf.currentPage, let doc = pdf.document else { return }
         let i = doc.index(for: page), n = page.numberOfCharacters
-        reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: doc.pageCount, up: sheet.pages)
+        reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: count, up: sheet.pages)
     }
 
     private var wait: Task<Void, Never>?
@@ -85,6 +106,11 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         if self.sheet != sheet || !placed {
             self.sheet = sheet
             let page = placed ? pdf.currentPage : pdf.document?.page(at: reader.item.place.section)
+            if sheet.pages == 2, count % 2 == 1, blank == nil, let doc = pdf.document, let last = doc.page(at: count - 1) {
+                let empty = PDFPage()
+                empty.setBounds(last.bounds(for: .cropBox), for: .mediaBox); empty.rotation = last.rotation
+                doc.insert(empty, at: count); blank = empty
+            } else if sheet.pages == 1, blank != nil { pdf.document?.removePage(at: count); blank = nil }
             pdf.displayMode = sheet.pages == 2 ? .twoUp : .singlePage
             pdf.autoScales = true
             page.map(pdf.go(to:))
@@ -103,11 +129,11 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         try? await Task.sleep(for: .seconds(1))
         pdf.clearSelection(); flashing = false
     }
-    private func draw(_ section: Int, _ start: Int, _ end: Int, _ kind: PDFAnnotationSubtype, id: String) -> [PDFAnnotation] {
+    private func draw(_ section: Int, _ start: Int, _ end: Int, talk: Bool, id: String) -> [PDFAnnotation] {
         guard let page = pdf.document?.page(at: section), let s = page.selection(for: NSRange(location: start, length: end - start)) else { return [] }
         return s.selectionsByLine().map { line in
-            let a = PDFAnnotation(bounds: line.bounds(for: page), forType: kind, withProperties: nil)
-            a.color = kind == .highlight ? UIColor(Look.saved.wash.color).withAlphaComponent(0.7) : UIColor(Look.saved.faint.color); a.userName = id
+            let a = RedInk(bounds: line.bounds(for: page), forType: .stamp, withProperties: nil)
+            a.line = talk; a.userName = id
             page.addAnnotation(a)
             return a
         }
@@ -116,7 +142,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func press(_: String?) {}
     func paint(_ marks: [Item.Mark]) {
         drawn.forEach { $0.page?.removeAnnotation($0) }
-        drawn = marks.flatMap { draw($0.section, $0.start, $0.end, $0.talk ? .underline : .highlight, id: $0.id) }
+        drawn = marks.flatMap { draw($0.section, $0.start, $0.end, talk: $0.talk, id: $0.id) }
     }
     func visible() async -> (section: Int, offset: Int, text: String) {
         let pages = pdf.visiblePages

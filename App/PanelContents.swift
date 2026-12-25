@@ -55,7 +55,7 @@ struct ContentsPanel: View {
         .animation(Motion.touch, value: tab)
         .padding(.top, page ? 2 : Gap.room)
         .frame(maxWidth: 620).frame(minWidth: 0, maxWidth: .infinity)
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.pen.color)
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .presentationBackground { Leaf() }.presentationDragIndicator(.visible)
     }
     private var side: Double { page ? Gap.page : Gap.wide }
@@ -257,15 +257,14 @@ private struct Places: View {
     @Environment(Desk.self) private var desk
     let search: Search, side: Double, go: (Passage) -> Void
     var body: some View {
-        let font = UIFont(name: "EB Garamond", size: 18 * Look.Face.garamond.scale) ?? .systemFont(ofSize: 18)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(search.found.chapters) { chapter in
                     Whence(chapter.title).padding(.top, Gap.room)
                     ForEach(chapter.hits) { hit in
                         Button { go(hit.passage) } label: {
-                            Text("\(Text(hit.before))\(Text(hit.words).customAttribute(Amber()))\(Text(hit.after))").font(.text).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading)
-                                .textRenderer(Inked(desk.look, font: font, line: 25)).padding(.vertical, Gap.near).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                            Text("\(Text(hit.before))\(Text(hit.words).foregroundStyle(desk.look.rubric.color))\(Text(hit.after))").font(.text).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading)
+                                .padding(.vertical, Gap.near).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }.buttonStyle(Press())
                     }
                 }

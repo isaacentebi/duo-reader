@@ -54,7 +54,7 @@ struct SettingsView: View {
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         }
         .frame(maxWidth: 540).frame(minWidth: 0, maxWidth: .infinity)
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.pen.color)
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .presentationBackground { Leaf() }.presentationDragIndicator(.visible)
         .task {
             let language = Locale.current.identifier(.bcp47)

@@ -3,13 +3,16 @@ import SwiftUI
 
 /// A paragraph set the way the reader's page sets one: justified, every line ending chosen with the whole paragraph in
 /// mind, words broken where a printer would break them, punctuation hung in the margins. It can open with a capital three
-/// lines deep, and knows where each marked stretch lies so the highlighter can go under it.
+/// lines deep, and knows which of its letters you marked, so they can be printed in red.
 final class Composition {
     struct Line { let set: CTLine, at: CGPoint, from: Int, to: Int }
-    struct Stroke { let at: CGRect, id: String }
+    struct Stretch { let at: CGRect, id: String }
     private(set) var lines: [Line] = []
-    private(set) var strokes: [Stroke] = []
-    private(set) var capital: (set: CTLine, at: CGPoint)?
+    /// Where each marked stretch lies, a piece to a line, for a finger to find.
+    private(set) var stretches: [Stretch] = []
+    /// How many letters the longest marked stretch has.
+    private(set) var marked = 0
+    private(set) var capital: (set: CTLine, at: CGPoint, red: Bool)?
     private(set) var height: CGFloat = 0
     /// How uneven it came out. Lower is better.
     private(set) var cost = 0.0
@@ -27,7 +30,7 @@ final class Composition {
         if opens, n > 1, text.substring(to: 1).first!.isUppercase {
             let cap = CTFontGetCapHeight(font) / em, big = CTFontCreateCopyWithAttributes(font, (2 * lead + cap * em) / cap, nil, nil)
             let letter = CTLineCreateWithAttributedString(NSAttributedString(string: text.substring(to: 1), attributes: [.font: big, Self.ink: true])), box = CTLineGetBoundsWithOptions(letter, .useGlyphPathBounds)
-            capital = (letter, CGPoint(x: -box.minX - 1.5, y: foot + 2 * lead))
+            capital = (letter, CGPoint(x: -box.minX - 1.5, y: foot + 2 * lead), marks.contains { $0.0.location == 0 })
             indent = box.width + em * 0.32; start = 1
         }
 
@@ -108,12 +111,40 @@ final class Composition {
                 let b = range.upperBound >= l.to ? CTLineGetTypographicBounds(l.set, nil, nil, nil) : CTLineGetOffsetForStringIndex(l.set, range.upperBound - l.from, nil)
                 // A stretch that begins with the capital takes the capital in.
                 let first = k == 0 && range.location == 0 && capital != nil
-                strokes.append(Stroke(at: Pen.stroke(from: first ? -2 : l.at.x + a, to: l.at.x + b, base: l.at.y, cut: cut), id: id))
+                let from = first ? 0 : l.at.x + a
+                stretches.append(Stretch(at: CGRect(x: from - 3, y: l.at.y - foot, width: l.at.x + b - from + 6, height: lead), id: id))
+            }
+            marked = max(marked, range.length)
+        }
+    }
+
+    /// Print it. The red has soaked in as far as letter `front` of each marked stretch.
+    func print(in cg: CGContext, inset: CGFloat, ink: Look.RGB, red: Look.RGB, front: Double) {
+        cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        func put(_ run: CTRun, _ at: CGPoint, _ glyphs: Range<Int>, _ colour: Look.RGB) {
+            guard !glyphs.isEmpty else { return }
+            cg.setFillColor(UIColor(colour.color).cgColor)
+            cg.textPosition = CGPoint(x: at.x + inset, y: at.y + inset)
+            CTRunDraw(run, cg, CFRange(location: glyphs.lowerBound, length: glyphs.count))
+        }
+        if let capital { for run in CTLineGetGlyphRuns(capital.set) as! [CTRun] { put(run, capital.at, 0..<CTRunGetGlyphCount(run), capital.red ? ink.mix(red, soaked(0, front)) : ink) } }
+        for line in lines {
+            for run in CTLineGetGlyphRuns(line.set) as! [CTRun] {
+                let n = CTRunGetGlyphCount(run)
+                guard front > 0, let start = (CTRunGetAttributes(run) as NSDictionary)[Self.red] as? Int else { put(run, line.at, 0..<n, ink); continue }
+                var letters = [CFIndex](repeating: 0, count: n)
+                CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &letters)
+                let depths = letters.map { soaked(line.from + $0 - start, front) }, wet = depths.firstIndex { $0 < 1 } ?? n, clear = depths.firstIndex { $0 == 0 } ?? n
+                put(run, line.at, 0..<wet, red)
+                for i in wet..<max(wet, clear) { put(run, line.at, i..<i + 1, ink.mix(red, depths[i])) }
+                put(run, line.at, max(wet, clear)..<n, ink)
             }
         }
     }
 
     static let ink = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+    /// On a marked letter: where its stretch begins.
+    private static let red = NSAttributedString.Key("rubric")
     private static let english = Locale(identifier: "en_US") as CFLocale
     static func wide(_ s: String, _ font: CTFont) -> CGFloat { CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: font])), nil, nil, nil) }
 
@@ -122,7 +153,7 @@ final class Composition {
     private struct Key: Hashable { let words: String, cut: Cut, measure: CGFloat, opens, follows: Bool, marks: [NSRange] }
     private static var known: [Key: Composition] = [:]
 
-    /// `words` may lean on *italics*. `marks` are stretches of them to be washed, each with a name of its own.
+    /// `words` may lean on *italics*. `marks` are stretches of them to be printed in red, each with a name of its own.
     static func of(_ words: AttributedString, cut: Cut, measure: CGFloat, opens: Bool = false, follows: Bool = false, marks: [(NSRange, String)] = [], fonts: Font.Context) -> Composition {
         // Only a letter can stand as a capital. An essay that starts with a quotation starts plainly.
         let opens = opens && words.characters.first?.isUppercase == true
@@ -131,6 +162,7 @@ final class Composition {
         let roman = Font.book(cut.size).resolve(in: fonts).ctFont, italic = Font.book(cut.size, italic: true).resolve(in: fonts).ctFont
         let text = NSMutableAttributedString()
         for run in words.runs { text.append(NSAttributedString(string: String(words[run.range].characters), attributes: [.font: run.inlinePresentationIntent?.contains(.emphasized) == true ? italic : roman, ink: true])) }
+        for (range, _) in marks { text.addAttribute(red, value: range.location, range: range) }
         func made(_ text: NSAttributedString) -> Composition { Composition(text, cut: cut, measure: measure, opens: opens, follows: follows, marks: marks) }
         var best: Composition?
         // After the capital come small capitals, as a chapter begins: two to four words of them, whichever sets best.
@@ -151,65 +183,53 @@ final class Composition {
 
 /// A paragraph on the page. Touching a marked stretch says which one.
 struct Paragraph: View {
-    @Environment(Desk.self) private var desk
     @Environment(\.fontResolutionContext) private var fonts
     @Environment(\.measure) private var measure
     let words: AttributedString, cut: Cut
     /// It begins something, or it follows another paragraph.
     var opens = false, follows = false
-    var marks: [(NSRange, String)] = [], washed = true, sweep = false
+    var marks: [(NSRange, String)] = [], red = true, sweep = false
     var touch: ((String) -> Void)?
 
     var body: some View {
-        let set = Composition.of(words, cut: cut, measure: measure, opens: opens, follows: follows, marks: marks, fonts: fonts), edge = cut.size
-        Canvas { page, _ in
-            page.withCGContext { cg in
-                cg.setFillColor(UIColor(desk.look.ink.color).cgColor)
-                cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-                for (line, at) in set.lines.map({ ($0.set, $0.at) }) + (set.capital.map { [($0.set, $0.at)] } ?? []) { cg.textPosition = CGPoint(x: at.x + edge, y: at.y + edge); CTLineDraw(line, cg) }
+        let set = Composition.of(words, cut: cut, measure: measure, opens: opens, follows: follows, marks: marks, fonts: fonts)
+        Soak(letters: set.marked, red: red, sweep: sweep) { Print(set: set, edge: cut.size, front: $0) }
+            .overlay(alignment: .topLeading) {
+                if let touch { ForEach(Array(set.stretches.enumerated()), id: \.offset) { _, s in Color.clear.contentShape(.rect).frame(width: s.at.width, height: s.at.height).offset(x: s.at.minX, y: s.at.minY).onTapGesture { touch(s.id) } } }
             }
+            .frame(width: measure, height: set.height, alignment: .topLeading)
+            .accessibilityElement().accessibilityLabel(String(words.characters))
+    }
+
+    private struct Print: View, Animatable {
+        @Environment(Desk.self) private var desk
+        let set: Composition, edge: CGFloat
+        var front: Double
+        var animatableData: Double { get { front } set { front = newValue } }
+        var body: some View {
+            let ink = desk.look.ink, red = desk.look.rubric
+            Canvas { page, _ in page.withCGContext { set.print(in: $0, inset: edge, ink: ink, red: red, front: front) } }.padding(-edge)      // room for what hangs in the margin
         }
-        .padding(-edge)             // room for what hangs in the margin
-        .background(alignment: .topLeading) { if washed, !set.strokes.isEmpty { Pen(strokes: set.strokes.map(\.at), sweep: sweep).transition(.opacity) } }
-        .overlay(alignment: .topLeading) {
-            if let touch { ForEach(Array(set.strokes.enumerated()), id: \.offset) { _, s in Color.clear.contentShape(.rect).frame(width: s.at.width, height: s.at.height).offset(x: s.at.minX, y: s.at.minY).onTapGesture { touch(s.id) } } }
-        }
-        .frame(width: measure, height: set.height, alignment: .topLeading)
-        .accessibilityElement().accessibilityLabel(String(words.characters))
     }
 }
 
-/// The highlighter. One stroke to a line, laid under the ink, the ink of it pooling a little where a stroke begins and ends.
-struct Pen: View {
-    @Environment(Desk.self) private var desk
-    let strokes: [CGRect]
-    /// Lay it down as you watch, line after line at one speed. Otherwise it's already there.
+/// Red soaking into words from the first letter to the last, a few letters still damp at its edge, as it does on the page.
+struct Soak<Words: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var calm
+    let letters: Int, red: Bool
+    /// Let it soak in as you watch. Otherwise it's already there.
     var sweep = false
+    /// The words, with the red as far as the letter it's given.
+    @ViewBuilder let words: (Double) -> Words
     @State private var down = false
 
     var body: some View {
-        let total = strokes.reduce(0) { $0 + $1.width }, speed = max(1500, total / 0.55)
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(strokes.enumerated()), id: \.offset) { i, s in
-                let before = strokes.prefix(i).reduce(0) { $0 + $1.width }
-                UnevenRoundedRectangle(cornerRadii: .init(topLeading: 3, bottomLeading: 2, bottomTrailing: 4, topTrailing: 2))
-                    .fill(LinearGradient(stops: [.init(color: desk.look.pool.color, location: 0), .init(color: desk.look.wash.color, location: min(0.5, 7 / s.width)), .init(color: desk.look.wash.color, location: max(0.5, 1 - 9 / s.width)), .init(color: desk.look.pool.color, location: 1)], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: s.width, height: s.height)
-                    .scaleEffect(x: down || !sweep ? 1 : 0.001, anchor: .leading)
-                    .animation(.timingCurve(0.3, 0.1, 0.5, 1, duration: s.width / speed).delay(before / speed), value: down)
-                    .offset(x: s.minX, y: s.minY)
-            }
-        }
-        .frame(width: 0, height: 0, alignment: .topLeading)
-        .onAppear { down = true }.allowsHitTesting(false).accessibilityHidden(true)
-    }
-
-    /// Where a stroke lies, for words that stand on `base`. It never quite touches the lines above and below.
-    static func stroke(from: CGFloat, to: CGFloat, base: CGFloat, cut: Cut) -> CGRect {
-        let tall = min(cut.size * 1.24, cut.line * 0.9), over = max(2.5, cut.size * 0.11)
-        return CGRect(x: from - over, y: base - cut.size * 0.36 - tall / 2, width: to - from + over * 2 + cut.size * 0.04, height: tall)
+        let far = Double(letters + 18), on = red && (down || !sweep)
+        words(on ? far : 0).animation(calm ? nil : on ? .linear(duration: min(0.85, far / 170)) : .easeOut(duration: 0.2), value: on).onAppear { down = true }
     }
 }
+/// How red letter `i` is when the red has reached `front`.
+nonisolated func soaked(_ i: Int, _ front: Double) -> Double { min(1, max(0, (front - Double(i)) / 18)) }
 
 extension EnvironmentValues {
     /// How long a line is on this page. The same inside and out, as in the reader.

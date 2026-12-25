@@ -50,13 +50,15 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var numbers: Numbers?
     var ready = false
     var chrome = false { didSet { pages.hold(chrome || held != nil) } }
-    var held: Held? { didSet { pages.hold(chrome || held != nil); pages.press(held?.mark.id) } }
+    var held: Held? { didSet { pages.hold(chrome || held != nil); pages.press(held?.mark.id); if held == nil { Self.lowerKeyboard() } } }
     var plate: Plate?
     var chosen: CGRect?             // where the words you're choosing are
     var term: Term?
     struct Term: Identifiable { let id: String }
     var turning = false             // a sheet is in the air
-    var talking = false             // the conversation is open
+    var talking = false { didSet { if !talking { Self.lowerKeyboard() } } }     // the conversation is open
+    /// A field that slides away while you're typing in it would leave its keyboard standing on the page.
+    static func lowerKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     var note: Note?
     var picture: Picture?
     struct Note: Identifiable { let text, href: String; var at: CGPoint?; var id: String { text } }

@@ -33,7 +33,7 @@ struct MarkSlip: View {
                 act("Remove") { let id = held.mark.id; drop(); reader.unmark(id) }
             }.padding(.horizontal, 10)
         }
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.pen.color).frame(width: 316)
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color).frame(width: 316)
         .background {
             RoundedRectangle(cornerRadius: 12).fill(desk.look.leaf.color)
                 .shadow(color: .black.opacity(desk.look.night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.1), radius: 30, y: 14)

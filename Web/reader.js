@@ -150,6 +150,7 @@ async function compose(was) {
   flow.classList.remove('measuring')
   Object.assign(s, walk(flow))
   s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
+  s.hyphens = [...flow.querySelectorAll('.l.hy')].map(line => { const n = walk(line).nodes.at(-1)?.node; return { line, at: (s.starts.get(n) ?? 0) + (n?.length ?? 0) } })
   s.cols = Math.max(1, Math.round((flow.scrollWidth + gap()) / stride()))
   was.flow.remove()
   flow.classList.remove('draft')
@@ -660,6 +661,7 @@ function style({ vars, night, pages, even, complete }) {
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   root.style.setProperty('--up', pages)
   root.classList.toggle('night', night); root.classList.toggle('complete', !!complete)
+  reds(vars['--ink'], vars['--rubric'], vars['--paper'])
   up = pages; justify = even
 }
 
@@ -718,59 +720,149 @@ F.link = async href => {
   return show(i, { offset: el ? offsetOf(s, el, 0) : 0 })
 }
 
-let fresh = new Set(), pressed = null
+// Marking turns the words to red ink. It soaks in from the first letter to the last, a few letters still damp at its edge,
+// and drains away again when you take the mark off.
+let pressed = null, saying = null, found = null
+const soaking = new Map()     // mark -> how far the red has got
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), SOFT = 9
+
 F.marks = m => {
   const old = new Set(marks.map(k => k.id)), now = new Set(m.map(k => k.id))
-  fresh = new Set(m.filter(k => !old.has(k.id)).map(k => k.id))
-  const lifted = [...stage.querySelectorAll('.on .under i')].filter(i => i.dataset.id && !now.has(i.dataset.id)).map(i => i.cloneNode())
+  const fresh = old.size || m.length === 1 ? m.filter(k => !old.has(k.id) && !k.talk && k.section === here.section) : []
+  const gone = marks.filter(k => !now.has(k.id) && !k.talk && k.section === here.section)
   marks = m
+  for (const k of fresh) if (!calm.matches) soak(k)
   paint()
-  // Ink that's taken away fades where it lay.
-  for (const i of lifted) { i.className += ' lifted'; ready.get(here.section)?.under.append(i); i.addEventListener('animationend', () => i.remove()) }
-  fresh.clear()
+  if (gone.length && !calm.matches) drain(gone); else if (!fresh.length) post('still')
 }
-F.press = id => { pressed = id; paint() }
-let saying = null, found = null
+F.press = id => { pressed = id; step() }
+
+function soak(m) {
+  const began = performance.now(), far = m.end - m.start + SOFT * 2, speed = Math.max(170, far / .85)
+  soaking.set(m.id, m.start)
+  const step = () => {
+    const t = (performance.now() - began) / 1000 * speed
+    if (t >= far || !marks.some(k => k.id === m.id)) { soaking.delete(m.id); post('still') }
+    else { soaking.set(m.id, m.start + t); requestAnimationFrame(step) }
+    rub()
+  }
+  requestAnimationFrame(step)
+}
+function drain(gone) {
+  const s = ready.get(here.section)
+  if (!s) return
+  const ranges = gone.map(m => range(s, m.start, m.end))
+  CSS.highlights.set('damp', new Highlight(...ranges))
+  setTimeout(() => { CSS.highlights.delete('damp'); CSS.highlights.set('faint', new Highlight(...ranges)) }, 80)
+  setTimeout(() => { CSS.highlights.delete('faint'); post('still') }, 170)
+}
+
+// Touch a mark, or arrive at a passage, and the rest of the page steps back to leave those words standing.
+const BACK = 5
+let back = 0, stood = null, stepping = false
+const standing = () => marks.find(m => m.id === pressed) ?? found
+
+function step() {
+  stood = standing() ?? stood
+  if (stepping) return
+  stepping = true
+  const next = () => {
+    const goal = standing() ? BACK : 0
+    back = calm.matches ? goal : back + Math.sign(goal - back)
+    rest()
+    if (back !== goal) return setTimeout(next, 34)
+    stepping = false
+    post('still')
+  }
+  next()
+}
+function rest() {
+  const s = ready.get(here.section)
+  for (let k = 1; k <= BACK; k++) { CSS.highlights.delete(`back${k}`); CSS.highlights.delete(`far${k}`) }
+  if (!s) return
+  const on = back && stood?.section === s.i, from = on ? firstIn(s, here.col) : 0, to = on ? firstIn(s, here.col + up) : 0, ink = [], red = []
+  s.under.classList.toggle('back', !!on)
+  for (const h of s.hyphens) h.line.classList.toggle('back', !!on && h.at > from && h.at <= to && (h.at <= stood.start || h.at > stood.end))
+  if (!on) return
+  let at = from
+  for (const m of [stood, ...marks.filter(m => m.section === s.i && !m.talk && (m.end <= stood.start || m.start >= stood.end))].sort((a, b) => a.start - b.start)) {
+    const a = Math.min(to, Math.max(at, m.start)), b = Math.min(to, Math.max(a, m.end))
+    if (a > at) ink.push(range(s, at, a))
+    if (b > a && m !== stood) red.push(range(s, a, b))
+    at = b
+  }
+  if (to > at) ink.push(range(s, at, to))
+  CSS.highlights.set(`back${back}`, new Highlight(...ink)); CSS.highlights.set(`far${back}`, new Highlight(...red))
+}
+
+// WebKit doesn't look up variables inside ::highlight, so the colours are written in whenever they change.
+const inks = document.head.appendChild(document.createElement('style'))
+function reds(ink, red, paper) {
+  const n = c => c.match(/[\d.]+/g).map(Number), mix = (a, b, t) => `rgb(${n(a).map((v, i) => Math.round(v + (n(b)[i] - v) * t)).join()})`
+  const rules = { rubric: red, damp: mix(ink, red, .66), faint: mix(ink, red, .33) }
+  for (let k = 1; k <= BACK; k++) { rules[`back${k}`] = mix(ink, paper, k / BACK * .62); rules[`far${k}`] = mix(red, paper, k / BACK * .55) }
+  inks.textContent = Object.entries(rules).map(([k, v]) => `::highlight(${k}) { color: ${v} }`).join('\n')
+}
+
+function rub() {
+  const s = ready.get(here.section)
+  if (!s) return
+  const dry = [], damp = [], faint = []
+  for (const l of s.flow.querySelectorAll('.l.red')) l.classList.remove('red')
+  for (const m of marks) {
+    if (m.section !== s.i || m.talk) continue
+    const at = soaking.get(m.id) ?? m.end + SOFT * 2, a = Math.max(m.start, Math.min(m.end, at - SOFT * 2)), b = Math.max(m.start, Math.min(m.end, at - SOFT)), c = Math.min(m.end, at)
+    if (a > m.start) dry.push(range(s, m.start, a))
+    if (b > a) damp.push(range(s, a, b))
+    if (c > b) faint.push(range(s, b, c))
+    for (const h of s.hyphens) if (h.at > m.start && h.at <= a) h.line.classList.add('red')
+  }
+  CSS.highlights.set('rubric', new Highlight(...dry))
+  if (soaking.size) { CSS.highlights.set('damp', new Highlight(...damp)); CSS.highlights.set('faint', new Highlight(...faint)) }
+  else { CSS.highlights.delete('damp'); CSS.highlights.delete('faint') }
+}
+
+// The lines a passage covers, measured from the corner of the first page of the chapter.
+function linesOf(s, start, end) {
+  const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), wide = stride(), lines = new Map(), r = document.createRange()
+  for (const { node, at } of s.nodes) {
+    if (at + node.length <= start || at >= end || !node.data.trim()) continue
+    r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
+    for (const b of r.getClientRects()) {
+      if (b.width < 1) continue
+      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / wide - .3)}:${Math.round(y / 4)}`, had = lines.get(k)
+      if (had) { had.l = Math.min(had.l, b.left - f.left); had.r = Math.max(had.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
+    }
+  }
+  return [...lines.values()]
+}
 
 function paint() {
   const s = ready.get(here.section)
   if (!s) return
-  const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), out = document.createDocumentFragment(), wide = stride(), text = wide - gap()
-  const near = m => m.section === s.i
-  const wash = (kind, { start, end, id, tie }) => {
-    const lines = new Map(), r = document.createRange(), boxes = []
-    for (const { node, at } of s.nodes) {
-      if (at + node.length <= start || at >= end || !node.data.trim()) continue
-      r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
-      boxes.push(...r.getClientRects())
-    }
-    for (const b of boxes) {
-      if (b.width < 1) continue
-      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / wide - .3)}:${Math.round(y / 4)}`, at = lines.get(k)
-      if (at) { at.l = Math.min(at.l, b.left - f.left); at.r = Math.max(at.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
-    }
-    // New ink goes down the way a pen would lay it: line after line, at one speed, quicker if there's a lot of it.
-    const all = [...lines.values()], total = all.reduce((t, b) => t + b.r - b.l, 0), speed = Math.max(1500, total / .55)
-    let done = 0
-    all.forEach(({ y, l, r, h }, n) => {
-      const i = document.createElement('i')
-      i.className = kind + (fresh.has(id) ? ' fresh' : '') + (id && id === pressed ? ' pressed' : '')
-      if (id) i.dataset.id = id
-      const [top, tall, pad] = kind === 'talk' ? [y + h * .36, 2, 0] : [y - h * .42, h * .88, 2.5]
-      i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px;--from:${(done / speed).toFixed(3)}s;--for:${((r - l) / speed).toFixed(3)}s`
-      done += r - l
+  rub()
+  if (back) rest()
+  const out = document.createDocumentFragment(), wide = stride(), text = wide - gap(), near = m => m?.section === s.i
+  const lay = (kind, m) => {
+    for (const { y, l, r, h } of linesOf(s, m.start, m.end)) {
+      const i = document.createElement('i'), [top, tall, pad] = kind === 'talk' ? [y + h * .36, 1.5, 0] : [y - h / 2, h + .5, 5]
+      i.className = kind
+      i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px`
       out.append(i)
-      // A point in the outer margin: something elsewhere speaks to this, or you wrote beside it.
-      if (tie && !n) {
-        const page = Math.floor((l + 8) / wide), dot = document.createElement('b')
-        dot.style.cssText = `top:${y - 2.5}px;left:${up === 2 && page % 2 ? page * wide + text + 13 : page * wide - 18}px`
-        out.append(dot)
-      }
-    })
+    }
   }
-  for (const m of marks) if (near(m)) wash(m.talk ? 'talk' : 'mark', m)
-  if (saying && near(saying)) wash('say', saying)
-  if (found && near(found)) wash('find', found)
+  for (const m of marks) {
+    if (!near(m)) continue
+    if (m.talk) lay('talk', m)
+    if (!m.tie) continue
+    // A point in the outer margin: something elsewhere speaks to this, or you wrote beside it.
+    const first = linesOf(s, m.start, Math.min(m.end, m.start + 60))[0]
+    if (!first) continue
+    const page = Math.floor((first.l + 8) / wide), dot = document.createElement('b')
+    dot.style.cssText = `top:${first.y - 2.5}px;left:${up === 2 && page % 2 ? page * wide + text + 13 : page * wide - 18}px`
+    out.append(dot)
+  }
+  if (near(saying)) lay('say', saying)
   s.under.replaceChildren(out)
 }
 
@@ -784,8 +876,9 @@ F.say = async (i, start, end) => {
 }
 
 F.flash = async (i, start, end) => {
-  found = { section: i, start, end }
-  setTimeout(() => { found = null; paint() }, 1500)
+  stood = found = { section: i, start, end }
+  back = BACK
+  setTimeout(() => { found = null; step() }, 1500)
   return show(i, { offset: start })
 }
 
@@ -888,8 +981,8 @@ document.addEventListener('click', async e => {
     const o = offsetOf(s, at.startContainer, at.startOffset)
     const m = marks.find(m => m.section === s.i && m.start <= o && o <= m.end)
     if (m && !held) {
-      const on = [...s.under.querySelectorAll(`i[data-id="${m.id}"]`)].map(i => i.getBoundingClientRect()).filter(b => b.left >= 0 && b.right <= innerWidth)
-      const top = Math.min(...on.map(b => b.top)), bottom = Math.max(...on.map(b => b.bottom)), left = Math.min(...on.map(b => b.left)), right = Math.max(...on.map(b => b.right))
+      const f = s.flow.getBoundingClientRect(), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth)
+      const top = f.top + Math.min(...on.map(b => b.y - b.h / 2)), bottom = f.top + Math.max(...on.map(b => b.y + b.h / 2)), left = f.left + Math.min(...on.map(b => b.l)), right = f.left + Math.max(...on.map(b => b.r))
       return post('mark', { id: m.id, x: left, y: top, w: right - left, h: bottom - top })
     }
   }

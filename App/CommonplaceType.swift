@@ -35,10 +35,11 @@ struct Even: Layout {
 
 /// A passage, set by its length: large and ragged if it's a line or two, justified like a page if it's a paragraph.
 struct Quotation: View {
+    @Environment(Desk.self) private var desk
     @Environment(\.fontResolutionContext) private var fonts
     @Environment(\.measure) private var measure
     let words: String, cut: Cut
-    var washed = false, sweep = true
+    var red = false, sweep = true
     /// Past this many lines a paragraph trails off.
     var lines = Int.max
 
@@ -46,10 +47,9 @@ struct Quotation: View {
         if words.count < Cut.paragraph, !words.contains("\n") { line } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { i, p in
-                    Paragraph(words: AttributedString(p), cut: cut, follows: i > 0, marks: [(NSRange(location: 0, length: p.utf16.count), "")], washed: washed, sweep: sweep)
+                    Paragraph(words: AttributedString(p), cut: cut, follows: i > 0, marks: [(NSRange(location: 0, length: p.utf16.count), "")], red: red, sweep: sweep)
                 }
             }
-            .animation(Motion.settle, value: washed)
         }
     }
 
@@ -57,22 +57,13 @@ struct Quotation: View {
         // An opening quotation mark stands out in the margin, so the letters line up beneath each other.
         let mark = words.first.flatMap { "“‘".contains($0) ? String($0) : nil }, said = mark == nil ? words : String(words.dropFirst())
         let font = Font.book(cut.size), face = font.resolve(in: fonts).ctFont, hang = mark.map { Composition.wide($0, face) } ?? 0
-        return Even(type: CTTypesetterCreateWithAttributedString(NSAttributedString(string: said, attributes: [.font: face]))) {
-            Text(said).font(font).lineHeight(.exact(points: cut.line)).multilineTextAlignment(.leading)
-                .backgroundPreferenceValue(Text.LayoutKey.self) { texts in
-                    if washed, let text = texts.first { GeometryReader { geo in Pen(strokes: strokes(text.layout, hang), sweep: sweep).offset(x: geo[text.origin].x, y: geo[text.origin].y) }.transition(.opacity) }
-                }
-                .overlay(alignment: .topLeading) { if let mark { Text(mark).font(font).lineHeight(.exact(points: cut.line)).fixedSize().offset(x: -hang) } }
+        return Soak(letters: words.count, red: red, sweep: sweep) { front in
+            Even(type: CTTypesetterCreateWithAttributedString(NSAttributedString(string: said, attributes: [.font: face]))) {
+                Text(said).font(font).lineHeight(.exact(points: cut.line)).multilineTextAlignment(.leading).foregroundStyle(.white).textRenderer(Reddening(front: front, ink: desk.look.ink, red: desk.look.rubric))
+                    .overlay(alignment: .topLeading) { if let mark { Text(mark).font(font).lineHeight(.exact(points: cut.line)).fixedSize().foregroundStyle((front > 0 ? desk.look.rubric : desk.look.ink).color).offset(x: -hang) } }
+            }
         }
-        .animation(Motion.settle, value: washed).accessibilityElement().accessibilityLabel(words)
-    }
-    private func strokes(_ layout: Text.Layout, _ hang: CGFloat) -> [CGRect] {
-        layout.enumerated().map { n, line in
-            // The space a line was broken at has no ink over it, so it gets no wash under it.
-            let letters = line.flatMap { $0.map(\.typographicBounds) }, broken = n < layout.count - 1 && letters.last.map { $0.width < cut.size * 0.4 } == true
-            let end = (broken ? letters.dropLast() : letters[...]).last?.rect.maxX ?? line.typographicBounds.rect.maxX
-            return Pen.stroke(from: line.typographicBounds.origin.x - (n == 0 ? hang : 0), to: end, base: line.typographicBounds.origin.y, cut: cut)
-        }
+        .accessibilityElement().accessibilityLabel(words)
     }
     private var paragraphs: [String] {
         var left = lines, out: [String] = []
@@ -85,6 +76,29 @@ struct Quotation: View {
             left -= set.lines.count
         }
         return out
+    }
+}
+
+/// Words turning from ink to red. They're set in white, and each letter is tinted as it's put down.
+private struct Reddening: TextRenderer {
+    var front: Double
+    let ink: Look.RGB, red: Look.RGB
+    var animatableData: Double { get { front } set { front = newValue } }
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        var i = 0
+        for run in layout.lazy.joined() {
+            let depths = run.indices.map { soaked(i + $0, front) }, wet = depths.firstIndex { $0 < 1 } ?? run.count, clear = max(wet, depths.firstIndex { $0 == 0 } ?? run.count)
+            func put(_ part: Range<Int>, _ colour: Look.RGB) {
+                guard !part.isEmpty else { return }
+                var pen = ctx
+                pen.addFilter(.colorMultiply(colour.color))
+                pen.draw(run[part])
+            }
+            put(0..<wet, red)
+            for k in wet..<clear { put(k..<k + 1, ink.mix(red, depths[k])) }
+            put(clear..<run.count, ink)
+            i += run.count
+        }
     }
 }
 
@@ -128,8 +142,8 @@ struct Column: ViewModifier {
     }
 }
 
-/// A thread's essay. It opens like a chapter, and wherever it quotes something you marked your highlighter is under the
-/// words. Touch them and you go there.
+/// A thread's essay. It opens like a chapter, and what it quotes from your marks is printed in your red. Touch
+/// those words and you go there.
 struct Essay: View {
     let note: String, passages: [Commonplace.Passage], go: (String) -> Void
 
