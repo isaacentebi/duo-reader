@@ -18,13 +18,13 @@ enum Fetcher {
     /// What went wrong, in one plain sentence.
     static func words(for error: Error, _ link: URL?) -> String {
         let site = link?.site ?? "that address"
-        guard let e = error as? URLError else { return (error as? LocalizedError)?.errorDescription ?? "Folio couldn't read this one." }
+        guard let e = error as? URLError else { return (error as? LocalizedError)?.errorDescription ?? "Folio couldn’t read this one." }
         return switch e.code {
-        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: "You're offline, so \(site) will have to wait."
-        case .cannotFindHost, .dnsLookupFailed, .badURL, .unsupportedURL: "There's no page at \(site)."
-        case .fileDoesNotExist: "That page isn't on \(site) any more."
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: "You’re offline, so \(site) will have to wait."
+        case .cannotFindHost, .dnsLookupFailed, .badURL, .unsupportedURL: "There’s no page at \(site)."
+        case .fileDoesNotExist: "That page isn’t on \(site) any more."
         case .timedOut: "\(site) took too long to answer."
-        default: "Folio couldn't reach \(site)."
+        default: "Folio couldn’t reach \(site)."
         }
     }
 

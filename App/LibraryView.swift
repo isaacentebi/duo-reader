@@ -11,7 +11,7 @@ struct LibraryView: View {
     @State private var settings = false
     @State private var choosing = false
     @State private var dropping = false
-    @State private var leaving: Item?
+    @State private var held: Item?
     @State private var ledge = 0.0          // how far down the page the shelf begins
     @Namespace private var shelf
 
@@ -40,6 +40,21 @@ struct LibraryView: View {
                         .padding(.top, page.strip).padding(.trailing, page.outer - 14).frame(width: page.size.width, alignment: .trailing)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                 }
+                if held != nil {
+                    Color.clear.contentShape(.rect).onTapGesture { hold(nil) }.gesture(DragGesture(minimumDistance: 4).onChanged { _ in hold(nil) }).accessibilityHidden(true)
+                }
+            }
+            .overlayPreferenceValue(Spot.self) { spot in
+                GeometryReader { g in
+                    if let held, let spot {
+                        // It keeps to its own page, off the fold.
+                        let side = page.spread && g[spot].midX > page.across ? page.across : 0
+                        HeldSlip(item: held, drop: { hold(nil) }).id(held.id)
+                            .modifier(Beside(spot: g[spot].offsetBy(dx: -side, dy: 0), page: CGSize(width: page.across, height: page.size.height)))
+                            .frame(width: page.across, height: page.size.height).offset(x: side)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                }
             }
             .ignoresSafeArea()
         }
@@ -67,6 +82,11 @@ struct LibraryView: View {
     }
 
     private func add(_ on: Bool) { withAnimation(on ? Motion.settle : Motion.touch) { adding = on } }
+
+    private func hold(_ item: Item?) {
+        if item != nil { Feel.mark() }
+        withAnimation(item == nil ? Motion.touch : Motion.settle) { held = item }
+    }
 
     private func open(_ item: Item, at heading: Item.Heading? = nil) {
         if let reader {
@@ -212,19 +232,20 @@ struct LibraryView: View {
         library.shelf.arriving.filter { $0.trouble == nil }.map { .coming($0, $0.id) } + items.map { .here($0, library.place($0)) }
     }
 
-    /// Something you can open. The page grows out of it and goes back into it.
+    /// Something you can open. The page grows out of it and goes back into it. Hold it to share it or let it go.
     private func volume(_ item: Item, @ViewBuilder _ face: () -> some View) -> some View {
-        Button { open(item) } label: { face().contentShape(.rect) }
+        Button { if held == nil { open(item) } } label: { face().contentShape(.rect) }
             .buttonStyle(Press())
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.38).onEnded { _ in hold(item) })
             .matchedTransitionSource(id: item.id, in: shelf) { $0.background(.clear).clipShape(.rect(cornerRadius: 0)) }
+            .anchorPreference(key: Spot.self, value: .bounds) { held?.id == item.id ? $0 : nil }
             .accessibilityLabel([item.title, item.writers].filter { !$0.isEmpty }.joined(separator: ", "))
-            .contextMenu {
-                if let link = item.link { ShareLink("Share", item: link) }
-                Button("Delete", systemImage: "trash", role: .destructive) { leaving = item }
-            }
-            .confirmationDialog("Delete \(item.title)?", isPresented: Binding { leaving?.id == item.id } set: { if !$0 { leaving = nil } }, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { withAnimation(Motion.settle) { library.remove(item) } }
-            } message: { if !item.marks.isEmpty { Text("Your highlights are kept.") } }
+            .accessibilityAction(named: "Delete") { hold(item) }
+    }
+    /// Where the cover you're holding is.
+    private struct Spot: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
     }
 }
 
@@ -275,6 +296,11 @@ private struct Word: View {
     var body: some View { Button(action: go) { Text(word).font(.label).tracking(1.2).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press()) }
 }
 
+private extension String {
+    /// "I: Loomings" is how a file says it. A page puts a point between them.
+    var pointed: String { replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " } }
+}
+
 /// Where you are, and the way back in.
 private struct Standing: View {
     @Environment(Desk.self) private var desk
@@ -282,9 +308,9 @@ private struct Standing: View {
     var centred = false
     let go: () -> Void
     var body: some View {
-        let begun = item.progress > 0.005, chapter = item.chapter(at: item.place)
+        let begun = item.opened != nil, chapter = item.chapter(at: item.place)
         VStack(alignment: centred ? .center : .leading, spacing: 0) {
-            if begun, chapter != item.title { Text(chapter).font(.small).lineLimit(centred ? 1 : 3) }
+            if begun, chapter != item.title { Text(chapter.pointed).font(.small).lineLimit(centred ? 1 : 3) }
             Text(item.standing).font(.fine).foregroundStyle(desk.look.faint.color)
             InkButton(begun ? "Continue" : "Begin", action: go).fixedSize().padding(.top, Gap.step)
         }
@@ -301,7 +327,7 @@ private struct Chapters: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(item.chapters, id: \.self) { h in
                 Button { go(h) } label: {
-                    Text("\(Text(h.title.replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " }))\u{2003}\(Text(item.page(of: h, counted).map { "\($0)" } ?? "").foregroundStyle(desk.look.faint.color))")
+                    Text("\(Text(h.title.pointed))\u{2003}\(Text(item.page(of: h, counted).map { "\($0)" } ?? "").foregroundStyle(desk.look.faint.color))")
                         .font(.text).multilineTextAlignment(.leading).padding(.leading, Double(h.depth) * Gap.room).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 }.buttonStyle(Press())
             }
@@ -338,6 +364,39 @@ private struct Trouble: View {
             }
         }
     }
+}
+
+/// Hold a cover and this rises beside it.
+private struct HeldSlip: View {
+    @Environment(Library.self) private var library
+    @Environment(Desk.self) private var desk
+    let item: Item, drop: () -> Void
+    @State private var sure = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if sure || item.link == nil {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Delete this \(item.kind == .article ? "article" : item.isPaper ? "paper" : "book")?")
+                    if !item.marks.isEmpty { Text("Your highlights are kept.").foregroundStyle(desk.look.faint.color) }
+                }.font(.small).padding(.horizontal, 20).padding(.top, 13).padding(.bottom, 9)
+                Rule().padding(.horizontal, 20)
+                HStack(spacing: 0) {
+                    act("Delete") { drop(); withAnimation(Motion.settle) { library.remove(item) } }
+                    Spacer()
+                    act("Keep", drop)
+                }.padding(.horizontal, 10)
+            } else {
+                HStack(spacing: 0) {
+                    if let link = item.link { ShareLink(item: link) { face("Share") }.buttonStyle(Press()) }
+                    Spacer()
+                    act("Delete") { withAnimation(Motion.settle) { sure = true } }
+                }.padding(.horizontal, 10)
+            }
+        }
+        .frame(width: 226).modifier(Slip())
+    }
+    private func act(_ name: String, _ go: @escaping () -> Void) -> some View { Button(action: go) { face(name) }.buttonStyle(Press()) }
+    private func face(_ name: String) -> some View { Text(name).font(.small).padding(.horizontal, 10).frame(minHeight: 48).contentShape(.rect) }
 }
 
 /// Adding something: a line to write a link on, and what else you can do, in words.

@@ -10,6 +10,12 @@ struct Jacket: View, Animatable {
     var ruled = 8.0
     var animatableData: Double { get { ruled } set { ruled = newValue } }
 
+    /// Who wrote it, short enough for a cover.
+    nonisolated static func names(_ author: String) -> String {
+        let people = author.split(separator: /\s*(?:[,;&]| and )\s*/).map(String.init).filter { !["Jr.", "Jr", "Sr.", "PhD", "MD"].contains($0) }
+        return people.count > 2 ? "\(people[0]) and others" : people.joined(separator: " and ")
+    }
+
     var body: some View {
         // Everything is a share of the cover's width, so a cover is the same drawing at every size.
         Canvas { page, size in Setting.of(author, title, source, measure: 100 / 9 - 2, height: 150 / 9 - 2).draw(on: page, at: CGPoint(x: size.width * 0.09, y: size.width * 0.09), type: size.width * 0.09, ink: ink, line: line, ruled: ruled) }

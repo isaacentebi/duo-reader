@@ -49,10 +49,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     /// Academic work, however it arrived. A PDF counts when it came from arXiv or is too short to be a book.
     var isPaper: Bool { kind == .paper || (kind == .pdf && (link?.host()?.hasSuffix("arxiv.org") == true || (lengths?.count ?? 0) <= 60)) }
     /// Who wrote it, short enough for a cover.
-    var writers: String {
-        let people = author.split(separator: /\s*(?:[,;&]| and )\s*/).map(String.init).filter { !["Jr.", "Jr", "Sr.", "PhD", "MD"].contains($0) }
-        return people.count > 2 ? "\(people[0]) and others" : people.joined(separator: " and ")
-    }
+    var writers: String { Jacket.names(author) }
 
     /// The headings a place sits under, outermost first.
     func headings(at place: Place) -> [Heading] {
@@ -237,9 +234,11 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
             try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
             try Zip.extract(file, to: item.files)
             let epub = try Epub(folder: item.files)
-            if !epub.title.isEmpty { item.title = epub.title }
+            if !epub.title.isEmpty { item.title = epub.title.curled }
             item.author = epub.author; item.language = epub.language; item.cover = epub.cover
-            item.spine = epub.spine; item.contents = epub.contents; item.place.section = epub.start
+            item.spine = epub.spine; item.contents = epub.contents
+            // Not every file says where the book begins. Failing that, it's the first thing on the contents page.
+            item.place.section = epub.start > 0 ? epub.start : item.chapters.first?.section ?? 0
             item.lengths = await lengths(item)
             return item
         } catch { try? FileManager.default.removeItem(at: item.folder); throw error }
@@ -251,7 +250,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         func said(_ key: PDFDocumentAttribute) -> String { (info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         // The name in the file is often a leftover ("Microsoft Word - draft3.doc"); the big letters on page one aren't.
         let named = said(.titleAttribute), junk = named.count < 4 || named.contains(/(?i)^(microsoft |untitled|slide|layout|pii:|doi:)|\.(docx?|pdf|tex|dvi|indd|rtf|qxd)\b|^[\w.\-\/]*\d[\w.\-\/]*$/)
-        var item = Item(kind: .pdf, title: title ?? (junk ? doc.page(at: 0).flatMap(headline) ?? spoken(file.deletingPathExtension().lastPathComponent) : named), link: link)
+        var item = Item(kind: .pdf, title: (title ?? (junk ? doc.page(at: 0).flatMap(headline) ?? spoken(file.deletingPathExtension().lastPathComponent) : named)).curled, link: link)
         item.author = author.isEmpty ? said(.authorAttribute) : author
         try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: file, to: item.files.appending(path: "document.pdf"))
@@ -312,7 +311,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     }
 }
 
-extension Item {
+nonisolated extension Item {
     /// A contents page as a printer would set it: chapters, and what's directly inside them. No title page, imprint or
     /// colophon, no numbered paragraphs.
     var chapters: [Heading] {
@@ -348,6 +347,13 @@ extension Item {
         let minutes = Double(lengths.reduce(0, +)) * (1 - progress) / pace, hours = Int((minutes / 60).rounded())
         let left = minutes >= 90 ? "about \(hours) hours" : minutes >= 50 ? "about an hour" : "\(max(1, Int(minutes.rounded()))) min"
         return progress < 0.005 ? left.prefix(1).uppercased() + left.dropFirst() : "\(Int(progress * 100))%, \(left) left"
+    }
+}
+
+nonisolated extension String {
+    /// Apostrophes and quotation marks as a printer has them.
+    var curled: String {
+        replacing(/(^|[\s(\[—–-])"/) { "\($0.1)“" }.replacing("\"", with: "”").replacing(/(^|[\s(\[—–“-])'/) { "\($0.1)‘" }.replacing("'", with: "’")
     }
 }
 

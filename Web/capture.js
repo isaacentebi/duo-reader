@@ -36,6 +36,9 @@ function captureArticle() {
     return [...new Set(names)].slice(0, 6).join(', ')
   }
 
+  // Printed quotation marks, the way a cover would have them.
+  const curl = s => s.replace(/(^|[\s(\[—–-])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s(\[—–“-])'/g, '$1‘').replace(/'/g, '’')
+
   const said = clean(document.title), canonical = document.querySelector('link[rel="canonical"]')?.href || location.href
   const when = piece.datePublished || meta('article:published_time', 'citation_publication_date', 'citation_date', 'dcterms.issued', 'date') || document.querySelector('article time[datetime], time[datetime]')?.dateTime || ''
   const date = /^\d{4}-\d\d-\d\d/.test(when) ? when.slice(0, 10) : isNaN(new Date(when)) || !when ? '' : new Date(when).toISOString().slice(0, 10)
@@ -97,7 +100,7 @@ function captureArticle() {
   // A page of links and buttons isn't an article.
   if (tidy(box.body.textContent).length < 250 && !images.length) return { url: location.href, title: said.title }
   return {
-    url: canonical, title, byline, site: paper && /arxiv/.test(host) ? 'arXiv' : site, date,
+    url: canonical, title: curl(title), byline: curl(byline), site: paper && /arxiv/.test(host) ? 'arXiv' : site, date,
     lang: document.documentElement.lang || 'en', paper: !!paper,
     html: new XMLSerializer().serializeToString(box.body).replace(/^<body[^>]*>|<\/body>$/g, ''), images,
   }

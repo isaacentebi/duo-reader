@@ -129,7 +129,7 @@ struct ReaderScreen: View {
 }
 
 /// Puts a slip just under a passage, or just over it when there's no room below.
-private struct Beside: ViewModifier {
+struct Beside: ViewModifier {
     let spot: CGRect, page: CGSize
     var above = false               // prefer to sit over it
     @State private var size = CGSize(width: 332, height: 130)
