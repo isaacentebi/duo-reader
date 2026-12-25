@@ -4,6 +4,8 @@
 
 A reader for iPhone Duo. Books, papers, Substacks and blogs, set like a printed page, with someone to talk to on the facing one.
 
+![Folio open](shots/open.png)
+
 `./build.sh` builds for the Simulator, `./build.sh phone` for an iPhone. The project file is generated from `project.yml` by XcodeGen.
 
 - `Web/reader.js` lays out the pages: Knuth-Plass line breaking, hanging punctuation, a shared line grid, its own page breaks.

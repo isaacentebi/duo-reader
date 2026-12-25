@@ -37,7 +37,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .scrollIndicators(.hidden)
+            .ignoresSafeArea(.keyboard).scrollIndicators(.hidden)
             .background { Paper() }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {

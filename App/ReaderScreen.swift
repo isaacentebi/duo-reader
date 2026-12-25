@@ -78,12 +78,15 @@ struct ReaderScreen: View {
         .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
         .sheet(item: $panel) { which in
             switch which {
-            case .look: LookPanel().presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            case .contents: ContentsPanel(reader: reader)
+            case .look: LookPanel().ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            case .contents: ContentsPanel(reader: reader).statusBarHidden()
             }
         }
-        .sheet(isPresented: Binding { reader.talking && width != .regular } set: { reader.talking = $0 }) {
-            TalkView(reader: reader, closable: true).presentationDetents([.medium, .large]).presentationBackground { Leaf() }.environment(desk)
+        .sheet(isPresented: Binding { reader.talking && width != .regular } set: { on in
+            // Opening the phone takes this sheet away too, but then the conversation moves to the facing page.
+            if (reader.pages.view.window?.windowScene?.screen.bounds.width ?? 0) < 600 { reader.talking = on }
+        }) {
+            TalkView(reader: reader, closable: true).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().presentationDetents([.medium, .large]).presentationBackground { Leaf() }.environment(desk)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationContentInteraction(.scrolls)
         }
         .sheet(item: $reader.note) { note in

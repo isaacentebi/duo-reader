@@ -17,6 +17,7 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
     private(set) var mode = Mode.off
     private(set) var heard = ""
     private(set) var level: Float = 0
+    private(set) var live = false      // the microphone is really on
     var problem: String?
 
     @ObservationIgnored var said: (String) -> Void = { _ in }
@@ -41,7 +42,7 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
     /// Tapping while it talks interrupts it and gives you the floor.
     func interrupt() { hush(); if mode != .off { listen() } }
 
-    private func quiet() { engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil; level = 0 }
+    private func quiet() { engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil; level = 0; live = false }
 
     private func listen() {
         listening?.cancel(); quiet()
@@ -69,6 +70,7 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
         try Self.tap(engine.inputNode, to: format, feed: feed) { [weak self] level in Task { @MainActor in self?.level = level } }
         engine.prepare(); try engine.start()
         try await analyzer.start(inputSequence: audio)
+        live = true
 
         var settled = "", last = Date.now
         func hear(_ text: AttributedString, _ final: Bool) {

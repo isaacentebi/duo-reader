@@ -6,6 +6,7 @@ struct TalkView: View {
     let reader: Reader, closable: Bool
     @State private var words = ""
     @State private var settings = false
+    @State private var room = 0.0             // height of the conversation on screen
     @FocusState private var typing: Bool
 
     private var companion: Companion { reader.companion }
@@ -44,17 +45,24 @@ struct TalkView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     ForEach(companion.turns) { turn in
-                        TurnView(turn: turn, reader: reader, waiting: companion.busy && turn.id == companion.turns.last?.id).id(turn.id)
+                        TurnView(turn: turn, reader: reader, waiting: companion.busy && turn.id == companion.turns.last?.id)
+                            // Room under the newest question, so it can sit at the top while its answer is written below it.
+                            .frame(minHeight: !turn.you && turn.id == companion.turns.last?.id ? max(0, room - 110) : 0, alignment: .top).id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 30).padding(.top, 4).padding(.bottom, 20).frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.bottom)
-            .onChange(of: companion.turns.count) { if let q = companion.turns.last(where: \.you) { withAnimation(.smooth) { scroll.scrollTo(q.id, anchor: .top) } } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0; if companion.showing == nil { toQuestion(scroll) } }
+            .onChange(of: companion.turns.count) { toQuestion(scroll) }
             .onChange(of: companion.showing, initial: true) { if let id = companion.showing { withAnimation(.smooth) { scroll.scrollTo(id, anchor: .top) }; companion.showing = nil } }
         }
+    }
+
+    private func toQuestion(_ scroll: ScrollViewProxy) {
+        guard let q = companion.turns.last(where: \.you) else { return }
+        Task { withAnimation(.smooth) { scroll.scrollTo(q.id, anchor: .top) } }
     }
 
     @ViewBuilder private var composer: some View {
@@ -115,7 +123,7 @@ private struct VoiceBar: View {
                     Image(systemName: voice.mode == .speaking ? "speaker.wave.2.fill" : voice.mode == .thinking ? "ellipsis" : "waveform").foregroundStyle(desk.look.paper.color).contentTransition(.symbolEffect(.replace))
                 }.frame(width: 56, height: 56).animation(.easeOut(duration: 0.1), value: voice.level)
             }.buttonStyle(.plain).accessibilityLabel(voice.mode == .speaking ? "Interrupt" : "Listening")
-            Text(voice.heard.isEmpty ? (voice.mode == .listening ? "I'm listening" : voice.mode == .speaking ? "Tap to interrupt" : "") : voice.heard).font(.book(17)).italic(voice.heard.isEmpty).lineLimit(3).foregroundStyle(voice.heard.isEmpty ? desk.look.faint.color : desk.look.ink.color)
+            Text(voice.heard.isEmpty ? (voice.mode == .listening ? (voice.live ? "I’m listening" : "One moment") : voice.mode == .speaking ? "Tap to interrupt" : "") : voice.heard).font(.book(17)).italic(voice.heard.isEmpty).lineLimit(3).foregroundStyle(voice.heard.isEmpty ? desk.look.faint.color : desk.look.ink.color)
             Spacer(minLength: 0)
             Button { voice.stop() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("Stop talking")
         }

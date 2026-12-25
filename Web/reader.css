@@ -83,7 +83,8 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
   .web blockquote { padding-left: 1em; border-left: 1.5px solid var(--faint); font-style: italic; }
   .web ul, .web ol { padding-left: 1.3em; }
   .web li > p, .web li > div > p { margin: 0; }
-  .flow math[display="inline"] mfrac { font-size: .84em; }
+  .flow math[display="inline"] mfrac { font-size: .74em; }
+  .flow math[display="inline"]:has(mfrac) { position: relative; top: -.14em; }
   .web hr { border: 0; text-align: center; margin: 1.4em 0; }
   .web hr::after { content: "⁂"; color: var(--faint); }
   .web td, .web th { padding: .3em .6em; border-bottom: .5px solid var(--faint); vertical-align: top; }
