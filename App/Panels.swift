@@ -1,153 +1,143 @@
 import SwiftUI
 
-struct LookPanel: View {
+/// Everything that can lie over the page. On the open book a panel is a leaf laid on the right-hand page, so the left
+/// one goes on showing what you're doing. On the closed phone, or held tall, it rises from the foot.
+struct Panels: ViewModifier {
     @Environment(Desk.self) private var desk
-    var body: some View {
-        @Bindable var desk = desk
-        ScrollView {
-            VStack(spacing: 24) {
-                HStack(spacing: 12) {
-                    ForEach(Look.Stock.allCases, id: \.self) { stock in
-                        let there = { var l = desk.look; l.stock = stock; return l }()
-                        Button { withAnimation { desk.look.stock = stock } } label: {
-                            Text(stock.rawValue).font(.book(16)).foregroundStyle(there.ink.color).frame(maxWidth: .infinity, minHeight: 58)
-                                .background(there.paper.color, in: .rect(cornerRadius: 14))
-                                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(desk.look.ink.color.opacity(desk.look.stock == stock ? 0.9 : 0.18), lineWidth: desk.look.stock == stock ? 1.5 : 0.5) }
-                        }.buttonStyle(.plain)
-                    }
-                }
-                VStack(spacing: 16) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "sun.min").frame(width: 26).foregroundStyle(desk.look.faint.color)
-                        Slider(value: Binding { desk.look.light ?? UIScreen.main.brightness } set: { desk.look.light = $0 }, in: 0.02...1).accessibilityLabel("Light")
-                        Button { desk.look.light = nil } label: { Image(systemName: desk.look.light == nil ? "a.circle.fill" : "a.circle").frame(width: 26, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Follow iPhone brightness")
-                    }
-                    row("Warmth", "lightbulb", "lightbulb.fill", $desk.look.warmth, 0...1, 0.05)
-                }
-                VStack(spacing: 16) {
-                    row("Size", "textformat.size.smaller", "textformat.size.larger", $desk.look.size, 13...34, 1)
-                    row("Boldness", "a", "bold", $desk.look.boldness, 0...1, 0.1)
-                    row("Spacing", "text.justify", "arrow.up.and.down.text.horizontal", $desk.look.lead, 1.2...1.9, 0.05)
-                    row("Margins", "rectangle.portrait", "rectangle.portrait.inset.filled", $desk.look.margin, 0.5...2.4, 0.1)
-                }
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        ForEach(Look.Face.allCases, id: \.self) { face in
-                            Button { desk.look.face = face } label: {
-                                Text(face.rawValue).font(face == .newYork ? .system(size: 17, design: .serif) : .custom(face.name, size: 17)).padding(.horizontal, 16).frame(minHeight: 44)
-                                    .overlay { Capsule().strokeBorder(desk.look.ink.color.opacity(desk.look.face == face ? 0.9 : 0.18), lineWidth: desk.look.face == face ? 1.5 : 0.5) }
-                            }.buttonStyle(.plain)
-                        }
-                    }.padding(.horizontal, 24)
-                }.scrollIndicators(.hidden).padding(.horizontal, -24)
-                VStack(spacing: 10) {
-                    Toggle("Justified lines", isOn: $desk.look.justify)
-                }.font(.book(16))
-            }
-            .padding(24).padding(.top, 8)
-        }
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.ink.color)
-        .presentationBackground { Leaf() }.presentationDragIndicator(.visible)
-    }
-    private func row(_ name: String, _ less: String, _ more: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: less).frame(width: 26).foregroundStyle(desk.look.faint.color)
-            Slider(value: Binding { value.wrappedValue } set: { v in let s = (v / step).rounded() * step; if s != value.wrappedValue { value.wrappedValue = s } }, in: range).accessibilityLabel(name)
-            Image(systemName: more).frame(width: 26).foregroundStyle(desk.look.faint.color)
-        }
-    }
-}
-
-struct ContentsPanel: View {
-    @Environment(Desk.self) private var desk
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var width
     let reader: Reader
-    @State private var words = ""
-    private enum Tab: String, CaseIterable { case contents = "Contents", highlights = "Highlights" }
-    @State private var tab = Tab.contents
+    @Binding var panel: ReaderScreen.Panel?
+    @State private var size = CGSize.zero
+    @State private var search: Search?
+    @State private var pulled = 0.0
 
-    var body: some View {
-        NavigationStack {
-            ScrollViewReader { scroll in
-                List {
-                    if !words.isEmpty {
-                        ForEach(reader.find(words), id: \.self) { hit in
-                            line { Text(reader.around(hit, 70)).font(.book(15)).lineLimit(3) } go: { await reader.pages.flash(hit) }
-                        }
-                    } else if tab == .contents {
-                        let here = reader.item.headings(at: reader.item.place).last
-                        ForEach(reader.item.contents, id: \.self) { h in
-                            line { Text(h.title).font(.book(17, h == here ? .bold : .regular)).padding(.leading, CGFloat(h.depth) * 18) } go: { await reader.pages.go(h) }.id(h)
-                        }.onAppear { scroll.scrollTo(here, anchor: .center) }
-                    } else {
-                        if reader.item.marks.isEmpty { Text("Hold a word, then drag to choose a passage.").font(.book(16)).italic().foregroundStyle(desk.look.faint.color).listRowBackground(Color.clear).listRowSeparator(.hidden) }
-                        ForEach(reader.item.marks.sorted { ($0.section, $0.start) < ($1.section, $1.start) }) { m in
-                            line {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(m.text).font(.book(16)).lineLimit(6)
-                                    Text(reader.item.whereabouts(.init(section: m.section, offset: m.start)) + (m.talk ? " · Asked about" : "")).font(.book(13)).foregroundStyle(desk.look.faint.color)
-                                }
-                            } go: { await reader.pages.flash(.init(section: m.section, start: m.start, end: m.end, text: m.text)) }
-                            .swipeActions { Button("Remove", role: .destructive) { reader.unmark(m.id) } }
-                        }
+    private var spread: Bool { width == .regular && size.width > size.height }
+    /// What the little pages in the text settings are set with: the page you're on.
+    private var words: String {
+        let place = reader.item.place
+        guard reader.text.indices.contains(place.section) else { return "" }
+        let s = reader.text[place.section].text.utf16
+        let from = s.index(s.startIndex, offsetBy: min(place.offset, max(0, s.count - 900))), to = s.index(from, offsetBy: 2000, limitedBy: s.endIndex) ?? s.endIndex
+        // Running text only, not the headings above it.
+        return (String(s[from..<to]) ?? "").split(separator: "\n").filter { $0.count > 60 }.joined(separator: " ").split(whereSeparator: \.isWhitespace).prefix(120).joined(separator: " ")
+    }
+    private func close() { panel = nil }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                ZStack(alignment: .trailing) {
+                    // Touching the book closes whatever is lying on it.
+                    if panel != nil { Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true) }
+                    if spread, let panel {
+                        what(panel, page: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background { LeafOnPage() }
+                            .frame(width: size.width / 2)
+                            .offset(x: pulled)
+                            .gesture(Pull(moved: { pulled = max(0, $0.width) }) { end in
+                                if end.width > size.width / 5 { close() }
+                                withAnimation(Motion.settle) { pulled = 0 }
+                            })
+                            .transition(.move(edge: .trailing))
                     }
                 }
-                .listStyle(.plain).scrollContentBackground(.hidden)
+                .ignoresSafeArea(.container)
+                .animation(Motion.settle, value: panel)
             }
-            .background { Leaf() }
-            .searchable(text: $words, prompt: "Search this book")
-            .toolbar {
-                ToolbarItem(placement: .principal) { Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).fixedSize() }
-                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
+            .overlay {
+                ZStack {
+                    if let note = reader.note {
+                        NoteView(note: note, spread: spread, close: { reader.note = nil }) { reader.note = nil; if let web = reader.pages as? WebPages { Task { await web.follow(note.href) } } }.id(note.id)
+                    }
+                }
+                .ignoresSafeArea().animation(Motion.settle, value: reader.note?.id)
             }
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .foregroundStyle(desk.look.ink.color)
+            .overlay { if let picture = reader.picture { PictureView(url: picture.id) { reader.picture = nil } } }
+            .onGeometryChange(for: CGSize.self) { let e = $0.safeAreaInsets; return CGSize(width: $0.size.width + e.leading + e.trailing, height: $0.size.height + e.top + e.bottom) } action: { size = $0 }
+            .sheet(item: Binding { spread ? nil : panel } set: { if !spread { panel = $0 } }) { which in
+                what(which, page: false).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().environment(desk)
+            }
+            .sheet(isPresented: Binding { reader.talking && width != .regular } set: { on in
+                // Opening the phone takes this sheet away too, but then the conversation moves to the facing page.
+                if (reader.pages.view.window?.windowScene?.screen.bounds.width ?? 0) < 600 { reader.talking = on }
+            }) {
+                TalkView(reader: reader, closable: true).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().environment(desk)
+                    .presentationDetents([.medium, .large]).presentationBackground { Leaf() }.presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationContentInteraction(.scrolls)
+            }
+            .onChange(of: panel, initial: true) {
+                guard panel != nil else { return }
+                withAnimation(Motion.settle) { reader.chrome = false; reader.held = nil }
+                if search == nil { search = Search(reader) }
+            }
     }
 
-    private func line(@ViewBuilder _ label: () -> some View, go: @escaping () async -> Void) -> some View {
-        Button { dismiss(); withAnimation { reader.chrome = false }; Task { await go() } } label: { label().frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
-            .buttonStyle(.plain).listRowBackground(Color.clear).listRowSeparatorTint(desk.look.hair.color).padding(.vertical, 4)
+    @ViewBuilder private func what(_ which: ReaderScreen.Panel, page: Bool) -> some View {
+        switch which {
+        case .look: if words.isEmpty { LookPanel(page: page, low: size.height < 500, close: close) } else { LookPanel(words: words, page: page, low: size.height < 500, close: close) }
+        case .contents: ContentsPanel(reader: reader, search: search, page: page, close: close)
+        }
     }
 }
 
-struct NoteView: View {
+/// A leaf lying on the right-hand page. It dips into the spine and catches the light there, like the page beneath it.
+struct LeafOnPage: View {
     @Environment(Desk.self) private var desk
-    let note: Reader.Note, go: () -> Void
-    @State private var height = 160.0
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(note.text).font(.book(17)).lineSpacing(5).textSelection(.enabled)
-                if !note.href.isEmpty { Button("Go to note", action: go).font(.book(15)).italic().foregroundStyle(desk.look.faint.color) }
+        let night = desk.look.night, shade = night ? Color.black : Color(red: 0.24, green: 0.17, blue: 0.08)
+        Leaf()
+            .overlay(alignment: .leading) {
+                LinearGradient(stops: (0...10).map { let t = Double($0) / 10; return .init(color: shade.opacity((night ? 0.36 : 0.095) * pow(1 - t, 3.2)), location: t) }, startPoint: .leading, endPoint: .trailing).frame(width: 31)
             }
-            .padding(26).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        }
-        .foregroundStyle(desk.look.ink.color)
-        .presentationDetents([.height(min(height + 20, 520)), .large]).presentationBackground { Leaf() }
+            .shadow(color: .black.opacity(night ? 0.5 : 0.08), radius: 14)
+            .ignoresSafeArea()
     }
 }
 
-/// Pictures in full colour, with pinch to zoom.
-struct PictureView: View {
-    @Environment(\.dismiss) private var dismiss
-    let url: URL
-    @State private var zoom = 1.0
-    @State private var base = 1.0
-    @State private var at = CGSize.zero
-    @State private var from = CGSize.zero
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) {
-                Image(uiImage: image).resizable().scaledToFit().background(.white).scaleEffect(zoom).offset(at)
-                    .gesture(MagnifyGesture().onChanged { zoom = max(1, base * $0.magnification) }.onEnded { _ in base = zoom; if zoom == 1 { withAnimation { at = .zero; from = .zero } } })
-                    .simultaneousGesture(DragGesture().onChanged { if zoom > 1 { at = CGSize(width: from.width + $0.translation.width, height: from.height + $0.translation.height) } }.onEnded { d in
-                        if zoom > 1 { from = at } else if abs(d.translation.height) > 80 { dismiss() }
-                    })
-            }
+/// A drag on something that lies over the page. It begins as soon as the system's own, which would otherwise take the
+/// whole book back to the shelf. Where the words underneath can scroll, up and down is left to them.
+struct Pull: UIGestureRecognizerRepresentable {
+    var on = true
+    var moved: (CGSize) -> Void = { _ in }
+    /// Where the drag was heading when it was let go.
+    let ended: (CGSize) -> Void
+
+    final class Judge: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer, let view = pan.view else { return true }
+            let v = pan.velocity(in: view)
+            if abs(v.x) > abs(v.y) { return true }
+            var under = view.window?.hitTest(pan.location(in: nil), with: nil)
+            while let u = under { if let s = u as? UIScrollView, s.isScrollEnabled, s.contentSize.height + s.adjustedContentInset.top + s.adjustedContentInset.bottom > s.bounds.height + 1 { return false }; under = u.superview }
+            return true
         }
-        .onTapGesture { dismiss() }
+    }
+    func makeCoordinator(converter _: CoordinateSpaceConverter) -> Judge { Judge() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer { let pan = UIPanGestureRecognizer(); pan.maximumNumberOfTouches = 1; pan.delegate = context.coordinator; pan.isEnabled = on; return pan }
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context _: Context) { pan.isEnabled = on }
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context _: Context) {
+        let t = pan.translation(in: pan.view?.window), v = pan.velocity(in: pan.view?.window)
+        switch pan.state {
+        case .changed: moved(.init(width: t.x, height: t.y))
+        case .ended: ended(.init(width: t.x + v.x * 0.2, height: t.y + v.y * 0.2))
+        case .cancelled, .failed: ended(.zero)
+        default: break
+        }
+    }
+}
+
+extension View {
+    /// Keeps a line clear of the camera, when there's one in the way at either end.
+    func clearOfCamera() -> some View { modifier(Clearance()) }
+}
+private struct Clearance: ViewModifier {
+    @State private var room = EdgeInsets()
+    func body(content: Content) -> some View {
+        content.padding(room).onGeometryChange(for: EdgeInsets.self) { geo in
+            let line = CGRect(origin: .zero, size: geo.size)
+            return geo.reservedRegions(kind: .occlusion).map(\.frame).filter { $0.intersects(line) }.reduce(into: EdgeInsets()) { room, camera in
+                if camera.midX > line.midX { room.trailing = max(room.trailing, line.maxX - camera.minX + Gap.step) } else { room.leading = max(room.leading, camera.maxX - line.minX + Gap.step) }
+            }
+        } action: { now in withAnimation(Motion.touch) { room = now } }
     }
 }
