@@ -68,9 +68,16 @@ enum Fetcher {
             return try await article(page)
         }
         let (file, _) = try await URLSession.shared.download(for: request(URL(string: "https://arxiv.org/pdf/\(id)")!))
-        let xml = try? await URLSession.shared.download(from: URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!).0
-        let entry = xml.flatMap(Node.read)?.first("entry")
-        return try await pdf(file, link: abs, name: "\(id).pdf", title: entry?.first("title")?.words, author: entry?.all("author").map(\.words).joined(separator: ", ") ?? "")
+        let known = await card(id)
+        return try await pdf(file, link: abs, name: "\(id).pdf", title: known?.title, author: known?.author ?? "")
+    }
+
+    /// What arXiv has on file about a paper.
+    static func card(_ id: String) async -> (title: String, author: String)? {
+        var ask = URLRequest(url: URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!)
+        ask.timeoutInterval = 8
+        guard let xml = try? await URLSession.shared.download(for: ask).0, let entry = Node.read(xml)?.first("entry"), let title = entry.first("title")?.words, !title.isEmpty else { return nil }
+        return (title, entry.all("author").map(\.words).joined(separator: ", "))
     }
 
     /// Opens the page out of sight, lets it finish, and lifts the article out. Some pages never finish, so it only waits so long.

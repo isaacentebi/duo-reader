@@ -182,9 +182,9 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         withAnimation(Motion.settle) { arrange() }
         do {
             var item = try await make()
-            if let link = item.link, let old = all.first(where: { $0.link == link && $0.gone != true }) {
-                // It's already here. If you've marked it, that's the one to keep; otherwise the fresh copy takes over.
-                if old.marks.isEmpty { all.removeAll { $0.id == old.id }; Self.disk.async { try? FileManager.default.removeItem(at: old.folder) } }
+            if let link = item.link, let old = all.first(where: { $0.link == link && $0.kind == item.kind && $0.gone != true }) {
+                // It's already here. If you've started or marked it, that's the one to keep; otherwise the fresh copy takes over.
+                if old.marks.isEmpty, old.progress < 0.005 { all.removeAll { $0.id == old.id }; Self.disk.async { try? FileManager.default.removeItem(at: old.folder) } }
                 else { try? FileManager.default.removeItem(at: item.folder); item = old; item.added = .now }
             }
             _ = await Plates.shared.make(item)
@@ -234,7 +234,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
             try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
             try Zip.extract(file, to: item.files)
             let epub = try Epub(folder: item.files)
-            if !epub.title.isEmpty { item.title = epub.title.curled }
+            if !epub.title.isEmpty { item.title = epub.title.curled.calm }
             item.author = epub.author; item.language = epub.language; item.cover = epub.cover
             item.spine = epub.spine; item.contents = epub.contents
             // Not every file says where the book begins. Failing that, it's the first thing on the contents page.
@@ -248,10 +248,17 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         guard let doc = PDFDocument(url: file) else { throw Zip.Problem() }
         let info = doc.documentAttributes ?? [:]
         func said(_ key: PDFDocumentAttribute) -> String { (info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        // A paper from arXiv says so down the side of its first page, which is enough to know exactly what it is.
+        var title = title, author = author, link = link
+        if link == nil, let id = doc.page(at: 0)?.string?.firstMatch(of: /arXiv:\s?(\d{4}\.\d{4,5}|[a-z\-.]+\/\d{7})/).map({ String($0.1) }) {
+            link = URL(string: "https://arxiv.org/abs/\(id)")
+            if let known = await Fetcher.card(id) { title = known.title; author = known.author }
+        }
         // The name in the file is often a leftover ("Microsoft Word - draft3.doc"); the big letters on page one aren't.
         let named = said(.titleAttribute), junk = named.count < 4 || named.contains(/(?i)^(microsoft |untitled|slide|layout|pii:|doi:)|\.(docx?|pdf|tex|dvi|indd|rtf|qxd)\b|^[\w.\-\/]*\d[\w.\-\/]*$/)
-        var item = Item(kind: .pdf, title: (title ?? (junk ? doc.page(at: 0).flatMap(headline) ?? spoken(file.deletingPathExtension().lastPathComponent) : named)).curled, link: link)
-        item.author = author.isEmpty ? said(.authorAttribute) : author
+        var item = Item(kind: .pdf, title: (title ?? (junk ? doc.page(at: 0).flatMap(headline) ?? spoken(file.deletingPathExtension().lastPathComponent) : named)).curled.calm, link: link)
+        // One word in the author's place is nearly always whoever's computer it was.
+        item.author = author.isEmpty ? (said(.authorAttribute).contains(" ") ? said(.authorAttribute) : "") : author
         try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: file, to: item.files.appending(path: "document.pdf"))
         let pages = (0..<doc.pageCount).map { SectionText(title: "Page \($0 + 1)", text: doc.page(at: $0)?.string ?? "") }
@@ -281,7 +288,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
             let size = ((font as? UIFont)?.pointSize ?? 0).rounded(), words = (text.string as NSString).substring(with: range)
             if let last = runs.last, last.size == size || words.allSatisfy(\.isWhitespace) { runs[runs.count - 1].words += words } else { runs.append((size, words)) }
         }
-        let tidy = runs.map { (size: $0.size, words: $0.words.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }.filter { (8...220).contains($0.words.count) && $0.words.contains(" ") }
+        let tidy = runs.map { (size: $0.size, words: $0.words.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }.filter { (8...220).contains($0.words.count) && $0.words.contains(" ") && !$0.words.hasPrefix("arXiv:") }
         guard let top = tidy.map(\.size).max(), let body = tidy.map(\.size).min(), top > body * 1.12 else { return nil }
         return tidy.first { $0.size == top }?.words
     }
@@ -354,6 +361,15 @@ nonisolated extension String {
     /// Apostrophes and quotation marks as a printer has them.
     var curled: String {
         replacing(/(^|[\s(\[—–-])"/) { "\($0.1)“" }.replacing("\"", with: "”").replacing(/(^|[\s(\[—–“-])'/) { "\($0.1)‘" }.replacing("'", with: "’")
+    }
+}
+
+nonisolated extension String {
+    /// A title that shouts, said normally.
+    var calm: String {
+        guard contains(" "), contains(where: \.isLetter), !contains(where: \.isLowercase) else { return self }
+        let small: Set = ["a", "an", "the", "of", "to", "in", "on", "and", "or", "for", "by", "at", "with", "as", "from"]
+        return lowercased().split(separator: " ").enumerated().map { $0 > 0 && small.contains(String($1)) ? String($1) : $1.prefix(1).uppercased() + $1.dropFirst() }.joined(separator: " ")
     }
 }
 
