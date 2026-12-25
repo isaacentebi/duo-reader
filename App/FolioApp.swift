@@ -10,21 +10,27 @@ import SwiftUI
 
     var body: some Scene {
         WindowGroup {
-            LibraryView()
+            LibraryView().modifier(CommonplaceRoom())
                 .environment(desk).environment(library).environment(commonplace)
                 .tint(desk.look.ink.color)
                 .preferredColorScheme(desk.look.night ? .dark : .light)
                 .onOpenURL { url in
                     guard url.isFileURL else { return }
-                    Task { library.arrived = await library.add(file: url); try? FileManager.default.removeItem(at: url) }
+                    // A copy handed over by another app is ours to clear away. A file opened where it lies is not.
+                    commonplace.open = false
+                    Task { library.arrived = await library.add(file: url); if url.pathComponents.contains("Inbox") { try? FileManager.default.removeItem(at: url) } }
                 }
                 #if DEBUG
-                // -seed "path or link, path or link" fills the library, for working on the design.
-                .task { for s in (UserDefaults.standard.string(forKey: "seed") ?? "").split(separator: ",").map(String.init) {
-                    if s.hasPrefix("/") { await library.add(file: URL(filePath: s)) } else if let url = URL(string: s) { await library.add(link: url) }
-                } }
+                // -seed "path or link, path or link" fills the library, for working on the design. -marks 1 marks passages in it.
+                .task {
+                    for s in (UserDefaults.standard.string(forKey: "seed") ?? "").split(separator: ",").map(String.init) {
+                        if s.hasPrefix("/") { await library.add(file: URL(filePath: s)) } else if let url = URL(string: s) { await library.add(link: url) }
+                    }
+                    let marks = UserDefaults.standard.integer(forKey: "marks")
+                    if marks > 0 { await CommonplaceSample.fill(library, commonplace, upTo: marks) }
+                }
                 #endif
-                .onChange(of: phase, initial: true) { if phase == .active { Task { await library.collect() } } }
+                .onChange(of: phase, initial: true) { if phase == .active { Task { await library.collect() } } else if phase == .background { commonplace.weaveIfNeeded() } }
         }
     }
 }

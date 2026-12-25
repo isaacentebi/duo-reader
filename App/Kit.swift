@@ -10,6 +10,13 @@ extension Font {
     static let label = Font.book(16, .medium).lowercaseSmallCaps()
 }
 
+/// How a quotation is cut: a few words get large type and room, a long paragraph is set small and calm.
+struct Cut { let size: CGFloat, line: CGFloat
+    private static let steps = [Cut(size: 35, line: 44), Cut(size: 28, line: 37), Cut(size: 22, line: 31), Cut(size: 18, line: 27), Cut(size: 16, line: 24)]
+    /// `alone` is for a page that holds nothing else. In company everything goes a step quieter.
+    static func of(_ words: String, alone: Bool) -> Cut { steps[(words.count < 64 ? 0 : words.count < 150 ? 1 : words.count < 330 ? 2 : 3) + (alone ? 0 : 1)] }
+}
+
 /// Distances, on the same four-point grid everywhere.
 enum Gap { static let hair = 4.0, near = 8.0, step = 12.0, room = 20.0, wide = 32.0, page = 44.0 }
 

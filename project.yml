@@ -47,7 +47,8 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }   # plenty of good old blogs never moved to https
-        LSSupportsOpeningDocumentsInPlace: false
+        UIFileSharingEnabled: true                      # with the next line, Folio's folder shows up in Files,
+        LSSupportsOpeningDocumentsInPlace: true         # where a plain copy of everything you mark is kept
         NSMicrophoneUsageDescription: So you can talk with your book.
         NSSpeechRecognitionUsageDescription: Your voice is turned into words on this iPhone.
         UIAppFonts: [Web/Literata.ttf, Web/Literata-Italic.ttf]

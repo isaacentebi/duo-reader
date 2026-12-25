@@ -147,6 +147,8 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         Talk like a brilliant friend who knows this work, its arguments and its arguers. Start with the plain meaning, in ordinary words, then what is at stake. Use a concrete example when an idea is abstract. Say when a reading is contested, or when the author is ironic, wrong, or answering someone. Disagree with the reader when they misread. Match length to the question: usually one to three short paragraphs of flowing prose.
 
         Each message shows the page they have open and any passage they selected. When you quote the text, quote it exactly, as a Markdown blockquote on its own line: the reader can tap it to go there. Don't give away where a story goes beyond the page they're on unless they ask.
+
+        They keep a commonplace book of everything they've marked, in every book, with their notes. When the idea in front of you answers, echoes or contradicts something they may have marked elsewhere, look with the commonplace tool; if it is really there, say so in a sentence, naming that book and quoting it inside your prose rather than as a blockquote. Never force a connection.
         """
         if whole < 120_000, whole > 0 {
             s += "\n\nThe complete text:\n\n" + reader.text.enumerated().map { "<section number=\"\($0)\" title=\"\($1.title)\">\n\($1.text)\n</section>" }.joined(separator: "\n")
@@ -178,6 +180,9 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
             Tool(name: "highlights", description: "Everything the reader has highlighted or asked about in this book, in order.", input: [:]) { [reader] _ in
                 let marks = reader.item.marks.sorted { ($0.section, $0.start) < ($1.section, $1.start) }
                 return marks.isEmpty ? "Nothing yet." : marks.map { "[section \($0.section), \(reader.item.whereabouts(.init(section: $0.section, offset: $0.start)))\($0.talk ? ", asked about" : "")] \($0.text)" }.joined(separator: "\n\n")
+            },
+            Tool(name: "commonplace", description: "Search everything the reader has marked in any book, article or paper, with the notes they wrote beside it. Finds passages by their words, not their meaning, so give several words the passage might use, including near synonyms. The best matches come first.", input: ["words": "Several words, separated by spaces"]) { [reader] in
+                Commonplace.search($0["words"] as? String ?? "", in: reader.library, besides: reader.item)
             },
         ]
     }
