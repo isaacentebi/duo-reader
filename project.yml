@@ -1,0 +1,96 @@
+name: Folio
+options:
+  bundleIdPrefix: com.isaacentebi
+  deploymentTarget: { iOS: "27.1" }
+settings:
+  base:
+    DEVELOPMENT_TEAM: 37F763Q27W
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Folio:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+      - { path: Web, type: folder, buildPhase: resources }
+      - { path: Resources, buildPhase: resources }
+    dependencies:
+      - target: FolioShare
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.isaacentebi.folio
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    entitlements:
+      path: App/Folio.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.isaacentebi.folio]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Folio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: { UIColorName: Paper }
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
+        UIBackgroundModes: [audio]
+        UIWhitePointAdaptivityStyle: UIWhitePointAdaptivityStyleReading   # the paper takes the colour of the room, like paper
+        CADisableMinimumFrameDurationOnPhone: true
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }   # plenty of good old blogs never moved to https
+        LSSupportsOpeningDocumentsInPlace: false
+        NSMicrophoneUsageDescription: So you can talk with your book.
+        NSSpeechRecognitionUsageDescription: Your voice is turned into words on this iPhone.
+        UIAppFonts: [Web/Literata.ttf, Web/Literata-Italic.ttf]
+        CFBundleURLTypes: [{ CFBundleURLSchemes: [folio] }]
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: Book, LSHandlerRank: Owner, CFBundleTypeRole: Viewer, LSItemContentTypes: [org.idpf.epub-container] }
+          - { CFBundleTypeName: PDF, LSHandlerRank: Alternate, CFBundleTypeRole: Viewer, LSItemContentTypes: [com.adobe.pdf] }
+  FolioShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.isaacentebi.folio.share
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    preBuildScripts:
+      - name: Join the page capture scripts
+        script: cat "$SRCROOT/Web/Readability.js" "$SRCROOT/Web/capture.js" "$SRCROOT/Web/share.js" > "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Capture.js"
+        inputFiles: [$(SRCROOT)/Web/Readability.js, $(SRCROOT)/Web/capture.js, $(SRCROOT)/Web/share.js]
+        outputFiles: [$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Capture.js]
+    entitlements:
+      path: Share/FolioShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.isaacentebi.folio]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Folio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: Capture
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+schemes:
+  Folio:
+    build: { targets: { Folio: all } }
+    run: { config: Debug }
+    archive: { config: Release }

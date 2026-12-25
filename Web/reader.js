@@ -1,0 +1,631 @@
+// The page engine. A book is a list of sections (chapters). Each is laid out in columns, one column per page, and
+// turning the page slides the columns. Places are (section, character offset), so they survive any change of layout.
+const F = {}
+const root = document.documentElement
+const stage = document.getElementById('stage')
+const post = (type, data = {}) => webkit.messageHandlers.folio.postMessage({ type, ...data })
+const frame = () => new Promise(r => requestAnimationFrame(() => r()))
+
+let book = null           // { base, spine: [href], web, lang }
+let up = 1                // pages side by side
+let justify = true
+let here = { section: 0, col: 0, offset: 0 }
+let marks = []
+const live = new Map()    // section index -> laid-out section
+
+// ---------- loading ----------
+
+async function parse(i) {
+  const url = new URL(book.spine[i], new URL(book.base, location.href))
+  const text = await (await fetch(url)).text()
+  let doc = new DOMParser().parseFromString(text, 'application/xhtml+xml')
+  if (doc.querySelector('parsererror')) doc = new DOMParser().parseFromString(text, 'text/html')
+
+  const css = []
+  for (const el of doc.querySelectorAll('link[rel~="stylesheet"], style')) {
+    if (el.localName === 'style') css.push(scope(el.textContent, url, i))
+    else {
+      const href = new URL(el.getAttribute('href'), url)
+      try { css.push(scope(await (await fetch(href)).text(), href, i)) } catch {}
+    }
+  }
+  const body = doc.body ?? doc.documentElement
+  for (const { node } of walk(body).nodes) if (!node.parentElement.closest('pre')) node.data = node.data.trim() ? node.data.replace(/[ \t\r\n]+/g, ' ') : '\n'
+  for (const el of body.querySelectorAll('script, style, link, iframe, object, embed, form, input, button, noscript, annotation, annotation-xml')) el.remove()
+  for (const el of body.querySelectorAll('*')) {
+    for (const a of [...el.attributes]) {
+      if (a.name.startsWith('on') || a.name === 'srcset') el.removeAttribute(a.name)
+      else if (a.localName === 'src' || (a.localName === 'href' && el.localName === 'image')) a.value = new URL(a.value, url).href
+    }
+    if (el.id) { el.setAttribute('data-id', el.id); el.removeAttribute('id') }
+    if (el.localName === 'a' && el.hasAttribute('href')) {
+      el.setAttribute('href', new URL(el.getAttribute('href'), url).href)
+      if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent))) el.setAttribute('data-note', '')
+    }
+    if (el.style?.length) for (const p of ['color', 'background', 'background-color', 'font-family', 'line-height', 'width', 'height', 'position']) el.style.removeProperty(p)
+  }
+  return { body, css, lang: doc.documentElement.getAttribute('lang') || doc.documentElement.getAttribute('xml:lang') || book.lang || 'en' }
+}
+
+function scope(css, url, i) {
+  css = css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/@(charset|import|namespace)[^;]*;/g, '')
+    .replace(/@(font-face|page)[^{]*\{[^}]*\}/g, '')
+    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/g, (_, q, u) => `url("${new URL(u, url).href}")`)
+    .replace(/(font-size\s*:\s*)([\d.]+)(px|pt)/g, (_, p, n, unit) => `${p}${n / (unit === 'px' ? 16 : 12)}em`)
+    .replace(/text-align\s*:\s*(justify|left|start)/g, 'text-align: inherit')
+    .replace(/(^|[},\s])(html|body|:root)(?=[\s,{.:>])/g, '$1:scope')
+  return `@namespace epub "http://www.idpf.org/2007/ops";\n@layer pub { @scope ([data-section="${i}"] > .flow) {\n${css}\n} }`
+}
+
+// Every text node with the number of characters before it.
+function walk(el) {
+  const nodes = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  let n = 0
+  while (w.nextNode()) { nodes.push({ node: w.currentNode, at: n }); n += w.currentNode.length }
+  return { nodes, length: n }
+}
+
+const words = s => s.nodes.map(n => n.node.data).join('')
+
+async function section(i) {
+  if (live.has(i)) return live.get(i)
+  const made = (async () => {
+    const { body, css, lang } = await parse(i)
+    const el = document.createElement('div')
+    el.className = 'section'
+    el.dataset.section = i
+    const flow = document.createElement('div')
+    flow.className = `flow ${book.web ? 'web' : 'book'} ${body.getAttribute('class') ?? ''}`
+    flow.lang = lang
+    for (const c of css) { const s = document.createElement('style'); s.textContent = c; el.append(s) }
+    const clean = document.createDocumentFragment()
+    clean.append(...[...body.childNodes].map(n => document.importNode(n, true)))
+    el.append(flow)
+    stage.append(el)
+    const s = { i, el, flow, clean, lang }
+    await compose(s)
+    return s
+  })()
+  live.set(i, made)
+  return made
+}
+
+async function compose(s) {
+  s.flow.replaceChildren(s.clean.cloneNode(true))
+  Object.assign(s, walk(s.flow))
+  fit(s)
+  await document.fonts.ready
+  // Pictures change the layout when they arrive; wait for them so page counts are true.
+  await Promise.race([Promise.all([...s.flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
+  overhang(s)
+  s.flow.classList.add('measuring')
+  shrink(s)
+  if (justify) await typeset(s)
+  grid(s)
+  paginate(s)
+  s.flow.classList.remove('measuring')
+  Object.assign(s, walk(s.flow))
+  s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
+  s.cols = Math.max(1, Math.round((s.flow.scrollWidth + gap()) / stride()))
+}
+
+// Publishers size body text differently. Scale each section so its main text is exactly the size the reader chose.
+function fit(s) {
+  const base = parseFloat(getComputedStyle(s.flow).fontSize), sizes = new Map()
+  for (const { node } of s.nodes.slice(0, 1500)) {
+    if (node.length < 40) continue
+    const px = parseFloat(getComputedStyle(node.parentElement).fontSize)
+    sizes.set(px, (sizes.get(px) ?? 0) + node.length)
+  }
+  const main = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0]
+  if (main) s.flow.style.setProperty('--fit', base / main)
+}
+
+// Letters reach a little past their line's height. Columns must allow for it or they drop their last line.
+function overhang(s) {
+  const t = document.createElement('span')
+  t.textContent = 'x'; s.flow.append(t)
+  s.over = Math.max(0, t.getBoundingClientRect().height - parseFloat(root.style.getPropertyValue('--line')))
+  t.remove()
+  s.flow.style.height = `calc(var(--h) + ${Math.ceil(s.over)}px)`
+}
+
+// Formulas and tables wider than the page are scaled down to fit it.
+function shrink(s) {
+  const width = s.flow.clientWidth
+  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) {
+    const w = Math.max(el.scrollWidth ?? 0, el.getBoundingClientRect().width)
+    if (w > width + 1) el.style.zoom = Math.max(.4, width / w)
+  }
+}
+
+// Every line in the book sits on one grid, so lines on facing pages (and through the paper) meet, as in a printed book.
+function grid(s) {
+  const L = parseFloat(root.style.getPropertyValue('--line')), up = v => Math.ceil(v / L - .02) * L, near = v => Math.min(2, Math.round(v / L)) * L
+  const body = parseFloat(getComputedStyle(s.flow).fontSize), jobs = []
+  const visit = el => {
+    const c = getComputedStyle(el)
+    if (c.display === 'none' || c.float !== 'none' || c.position === 'absolute') return
+    const top = parseFloat(c.marginTop) || 0, bottom = parseFloat(c.marginBottom) || 0, kids = [...el.children]
+    const wraps = kids.some(k => !k.classList.contains('l') && /^(block|flex|list-item|table)$/.test(getComputedStyle(k).display)) && !/^(figure|table|math|svg|hgroup|header)$/.test(el.localName)
+    if (wraps) { jobs.push([el, near(top), near(bottom)]); kids.forEach(visit); return }
+    const plain = Math.abs(parseFloat(c.fontSize) - body) < body * .3 && !el.querySelector('img, table, math, svg') && !/^(h[1-6]|hgroup|figure|table|hr|img|header)$/.test(el.localName)
+    const h = el.getBoundingClientRect().height
+    // Body lines are already on the grid. Anything else is given enough room below to put the next line back on it.
+    jobs.push([el, near(top), plain ? near(bottom) : up(h + Math.min(bottom, 2 * L)) - h])
+  }
+  for (const el of s.flow.children) visit(el)
+  if (jobs[0]) jobs[0][1] += s.over / 2
+  const tall = [...s.flow.querySelectorAll('.l.tall')].map(l => [l, up(l.getBoundingClientRect().height)])
+  for (const [l, h] of tall) l.style.height = `${h}px`
+  for (const [el, top, bottom] of jobs) { el.style.marginTop = `${top}px`; el.style.marginBottom = `${bottom}px` }
+}
+
+// Decides where each page ends. A heading stays with its text, and a paragraph never leaves one line alone on a page.
+function paginate(s) {
+  const L = parseFloat(root.style.getPropertyValue('--line')), R = Math.round(parseFloat(root.style.getPropertyValue('--h')) / L), base = s.flow.getBoundingClientRect().top + s.over / 2
+  const atoms = []
+  const gather = el => {
+    if (el.classList.contains('set')) { const n = el.children.length; [...el.children].forEach((l, k) => atoms.push({ el: l, k, n })); return }
+    const c = getComputedStyle(el)
+    if (c.display === 'none' || c.position === 'absolute' || c.float !== 'none') return
+    const whole = /^(h[1-6]|hgroup|header|figure|table|img|svg|math|hr)$/.test(el.localName)
+    if (!whole && [...el.children].some(k => /^(block|flex|list-item|table)$/.test(getComputedStyle(k).display))) return [...el.children].forEach(gather)
+    atoms.push({ el, whole, keep: /^(h[1-6]|hgroup|header)$/.test(el.localName) })
+  }
+  ;[...s.flow.children].forEach(gather)
+  for (const a of atoms) { const b = a.el.getBoundingClientRect(); a.row = Math.round((b.top - base) / L); a.rows = Math.max(1, Math.ceil(b.height / L - .06)) }
+  const breaks = []
+  let top = 0, from = 0
+  for (let i = 0; i < atoms.length; i++) {
+    const a = atoms[i]
+    if (a.row + a.rows - top <= R) continue
+    if (!a.whole && a.n === undefined && a.row - top < R - 1) { while (a.row + a.rows - top > R) top += R; from = i + 1; continue }   // lines the browser broke; let it carry on over the page
+    let k = i
+    if (a.n > 3 && a.k === a.n - 1) k--
+    if (atoms[k].k === 1) k--
+    while (k > from && atoms[k - 1].keep) k--
+    if (k <= from) k = i
+    if (k === from && a.rows > R) { top = a.row + a.rows; from = i + 1; continue }
+    breaks.push(atoms[k].el); top = atoms[k].row; from = k; i = k
+  }
+  // At the top of a page WebKit pushes a line down until its tallest letters fit. Take that back out of the space below.
+  const pushes = breaks.map(el => {
+    if (el.classList.contains('l') || !el.textContent.trim()) return 0
+    const r = document.createRange(); r.selectNodeContents(el)
+    return Math.max(0, ((r.getClientRects()[0]?.height ?? 0) - parseFloat(getComputedStyle(el).lineHeight)) / 2 - s.over / 2) || 0
+  })
+  breaks.forEach((el, k) => {
+    el.style.breakBefore = 'column'; el.style.marginTop = `${s.over / 2}px`
+    if (pushes[k]) el.style.marginBottom = `${parseFloat(el.style.marginBottom) - pushes[k]}px`
+  })
+}
+
+// ---------- typesetting ----------
+// Knuth and Plass's paragraph builder. Browsers (and Kindles) fill one line, then the next, and stretch what's left.
+// This weighs every way of breaking the whole paragraph and picks the one whose spacing is most even, letting spaces
+// tighten as well as widen, letters give by a hair, and light punctuation hang a little into the margin.
+
+const HANG = { '.': .7, ',': .6, '-': .6, '‐': .6, ':': .4, ';': .35, '–': .3, '—': .2, '”': .5, '’': .6, '"': .5, "'": .6, '!': .15, '?': .1, ')': .1 }
+const HANG_LEFT = { '“': .5, '‘': .6, '"': .5, "'": .6, '(': .1, '«': .3 }
+
+async function typeset(s) {
+  const paragraphs = new Set()
+  for (const { node } of s.nodes) {
+    if (!node.data.trim()) continue
+    let el = node.parentElement
+    while (el !== s.flow && getComputedStyle(el).display.startsWith('inline')) el = el.parentElement
+    if (el !== s.flow) paragraphs.add(el)
+  }
+  const ruler = new Ruler(), jobs = []
+  for (const p of paragraphs) {
+    if (p.closest('table, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
+    const c = getComputedStyle(p)
+    if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents' && e.localName !== 'math') })) continue
+    const box = p.getBoundingClientRect(), measure = box.width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth)
+    if (measure < 120) continue
+    jobs.push({ p, measure, indent: parseFloat(c.textIndent) || 0, em: parseFloat(c.fontSize), items: itemize(p, ruler) })
+  }
+  const words = new Set()
+  for (const j of jobs) for (const t of j.items) if (t.word) words.add(t.word)
+  const splits = words.size ? await webkit.messageHandlers.hyphens.postMessage({ words: [...words], lang: s.lang }) : {}
+  for (const j of jobs) for (const t of j.items) if (t.word) {
+    t.cuts = (splits[t.word] ?? []).map(k => t.from + t.at + k)
+    for (const c of t.cuts) ruler.want(t.node, t.from, c)
+  }
+  ruler.measure()
+  for (const j of jobs) { for (const t of j.items) t.width ??= ruler.width(t.node, t.from, t.to); j.lines = build(j, ruler) }
+  for (const j of jobs) if (j.lines) pour(j)
+}
+
+// Measures words to a fraction of a pixel. (Asking for the box of a stretch of text is simpler, but WebKit rounds it.)
+// Each distinct word in each typeface is laid out once, all together.
+class Ruler {
+  styles = new Map(); faces = new Map()
+  face(node) {
+    const el = node.parentElement
+    if (!this.styles.has(el)) {
+      const c = getComputedStyle(el), k = [c.fontStyle, c.fontWeight, c.fontSize, c.fontVariantCaps, c.fontFamily, c.textTransform, c.letterSpacing].join('|')
+      if (!this.faces.has(k)) this.faces.set(k, { el, words: new Map() })
+      this.styles.set(el, this.faces.get(k))
+    }
+    return this.styles.get(el)
+  }
+  want(node, from, to) { this.face(node).words.set(node.data.slice(from, to), 0) }
+  width(node, from, to) { return this.face(node).words.get(node.data.slice(from, to)) }
+  measure() {
+    const made = []
+    for (const { el, words } of this.faces.values()) {
+      const box = document.createElement('span')
+      box.className = 'ruler'
+      for (const w of words.keys()) { const t = document.createElement('span'); t.textContent = w; box.append(t) }
+      el.append(box); made.push([box, words])
+    }
+    for (const [box, words] of made) { let k = 0; for (const w of words.keys()) words.set(w, box.children[k++].getBoundingClientRect().width) }
+    for (const [box] of made) box.remove()
+  }
+}
+
+function itemize(p, ruler) {
+  const items = [], w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, n => {
+    if (n.nodeType === 3) return NodeFilter.FILTER_ACCEPT
+    return /^(math|img|svg)$/.test(n.localName) ? NodeFilter.FILTER_ACCEPT : getComputedStyle(n).display === 'none' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
+  })
+  let inside = null
+  while (w.nextNode()) {
+    const n = w.currentNode
+    if (inside?.contains(n)) continue
+    if (n.nodeType === 1) { inside = n; items.push({ kind: 'box', width: n.getBoundingClientRect().width, chars: 0, node: n, from: 0, to: 0 }); continue }
+    for (const m of n.data.matchAll(/ |\n|[^ \n—–-]+[—–-]*|[—–-]+/g)) {
+      const from = m.index, to = from + m[0].length
+      if (m[0] === ' ' || m[0] === '\n') { if (items.length && items.at(-1).kind !== 'glue') { ruler.want(n, from, to); items.push({ kind: 'glue', node: n, from, to }) }; continue }
+      const word = m[0].match(/[\p{L}\p{M}]{5,}/u)
+      ruler.want(n, from, to)
+      items.push({ kind: 'box', chars: m[0].length, node: n, from, to, word: word?.[0], at: word?.index, open: /[—–-]$/.test(m[0]) })
+    }
+  }
+  while (items.at(-1)?.kind === 'glue') items.pop()
+  return items
+}
+
+function build({ measure, indent, em, items }, ruler) {
+  // Total width, stretch and shrink up to each item, so any line can be weighed in one subtraction.
+  const hyphen = ruler.hyphen ??= (() => { const t = document.createElement('span'); t.className = 'ruler'; t.textContent = '-'; items[0].node.parentElement.append(t); const w = t.getBoundingClientRect().width; t.remove(); return w })()
+  const n = items.length, W = [0], Y = [0], Z = [0], breaks = []
+  items.forEach((t, i) => {
+    const glue = t.kind === 'glue'
+    // A good space is a touch wider than Literata's own, and never less than about a sixth of an em.
+    W.push(W[i] + t.width * (glue ? 1.1 : 1))
+    Y.push(Y[i] + (glue ? t.width * .6 : t.chars * em * .006))
+    Z.push(Z[i] + (glue ? t.width * .24 : t.chars * em * .003))
+  })
+  const last = i => items[i]?.node.nodeType === 3 ? items[i].node.data[items[i].to - 1] : ''
+  const first = i => items[i]?.node.nodeType === 3 ? items[i].node.data[items[i].from] : ''
+  // Places a line may end: at a space, after a dash, or inside a word.
+  items.forEach((t, i) => {
+    if (t.kind === 'glue') { if (i) breaks.push({ i, next: i + 1, cut: 0, extra: 0, cost: 0, hang: hang(i - 1, last(i - 1)) }); return }
+    for (const cut of t.cuts ?? []) {
+      const a = ruler.width(t.node, t.from, cut)
+      breaks.push({ i, next: i, cut, part: a, extra: a + hyphen, cost: 80, hyphen: true, hang: hyphen * HANG['-'] })
+    }
+    if (t.open && items[i + 1]?.kind === 'box') breaks.push({ i: i + 1, next: i + 1, cut: 0, extra: 0, cost: 25, hang: hang(i, last(i)) })
+  })
+  breaks.push({ i: n, next: n, cut: 0, extra: 0, cost: 0, end: true, hang: 0 })
+  function hang(i, c) { return c in HANG ? HANG[c] * em * (c === '—' ? .9 : c === '–' ? .5 : .24) : 0 }
+
+  for (const loosest of [1.6, 3.5, 9]) {
+    let active = [{ next: 0, part: 0, cut: 0, line: 0, total: 0, fit: 1, from: null, hangLeft: 0 }]
+    for (const b of breaks) {
+      const best = [], keep = []
+      for (const a of active) {
+        if (b.i < a.next || (b.next === a.next && b.cut <= a.cut)) { keep.push(a); continue }
+        const same = b.cut && a.cut && b.i === a.next
+        const natural = same ? b.extra - a.part : W[b.i] - W[a.next] - a.part + b.extra
+        const room = measure - (a.line ? 0 : indent) + b.hang + a.hangLeft, spare = room - natural
+        const y = Y[b.i] - Y[a.next], z = Z[b.i] - Z[a.next]
+        const r = spare >= 0 ? (y ? spare / y : spare ? 99 : 0) : (z ? spare / z : -99)
+        if (r >= -1) keep.push(a)
+        if (r < -1 || (r > loosest && !b.end)) continue
+        const ratio = b.end ? Math.min(r, 0) : r
+        const fit = ratio < -.5 ? 0 : ratio < .5 ? 1 : ratio < 1.1 ? 2 : 3
+        let cost = (10 + 100 * Math.abs(ratio) ** 3 + b.cost) ** 2
+        if (b.hyphen && a.hyphen) cost += a.from?.hyphen ? 400000 : 40000
+        if (Math.abs(fit - a.fit) > 1) cost += 6000
+        if (b.end && a.hyphen) cost += 6000
+        if (b.end && natural < measure * .14) cost += 9000
+        const total = a.total + cost
+        if (!best[fit] || total < best[fit].total) {
+          const c = b.cut ? items[b.i].node.data[b.cut] : first(b.next)
+          best[fit] = { next: b.next, part: b.cut ? b.part : 0, cut: b.cut, line: a.line + 1, total, fit, from: a, b, spare, ratio, room, chars: 0, hyphen: b.hyphen, hangLeft: c in HANG_LEFT ? HANG_LEFT[c] * em * .4 : 0, left: a.hangLeft }
+        }
+      }
+      active = keep.concat(best.filter(Boolean))
+      if (!active.length) break
+    }
+    let end = active.filter(a => a.b?.end).sort((x, y) => x.total - y.total)[0]
+    if (!end) continue
+    const lines = []
+    for (; end.from; end = end.from) lines.unshift(end)
+    return lines
+  }
+  return null       // too narrow to do well; the browser's own lines stand
+}
+
+// Give each line its own box, set to exactly the measure.
+function pour({ p, lines, indent, em, items }) {
+  p.classList.add('set')
+  const boxes = []
+  for (let k = lines.length - 1; k >= 0; k--) {
+    const start = lines[k - 1], line = lines[k], box = document.createElement('span')
+    box.className = 'l' + (line.hyphen ? ' hy' : '') + (k === lines.length - 1 ? ' end' : '') + (k === 0 ? ' top' : '')
+    const r = document.createRange()
+    if (!start) r.setStart(p, 0)
+    else if (start.cut) r.setStart(items[start.next].node, start.cut)
+    else { const t = items[start.next]; t.node.nodeType === 3 ? r.setStart(t.node, t.from) : r.setStartBefore(t.node) }
+    r.setEnd(p, p.childNodes.length)
+    let letters = 0, spaces = 0, given = 0
+    if (items.slice(start?.next ?? 0, line.b.i).some(t => t.node.nodeType === 1)) box.classList.add('tall')
+    for (let i = start?.next ?? 0; i < line.b.i; i++) { if (items[i].kind === 'glue') { spaces++; given += items[i].width * .1 } else letters += items[i].chars }
+    box.append(r.extractContents())
+    // Letters take a small share of the slack, never enough to see; word spaces take the rest.
+    const most = em * (line.spare > 0 ? .006 : .003), share = k === lines.length - 1 && line.spare > 0 ? 0 : Math.max(-most, Math.min(most, line.spare * .3 / Math.max(1, letters)))
+    if (share) box.style.letterSpacing = `${share.toFixed(3)}px`
+    const rest = k === lines.length - 1 && line.spare > 0 ? given : line.spare + given - share * letters
+    if (spaces && (rest < 0 || k === lines.length - 1)) box.style.wordSpacing = `${(rest / spaces - (rest < 0 ? .03 : 0)).toFixed(3)}px`
+    if (line.left) box.style.marginLeft = `${-line.left.toFixed(2)}px`
+    if (line.b.hang) box.style.marginRight = `${-line.b.hang.toFixed(2)}px`
+    if (k === 0 && indent) box.style.textIndent = `${indent}px`
+    boxes.unshift(box)
+  }
+  p.append(...boxes)
+}
+
+// ---------- places ----------
+
+const gap = () => parseFloat(root.style.getPropertyValue('--gap'))
+const stride = () => parseFloat(root.style.getPropertyValue('--w')) + gap()
+
+function find(s, offset) {
+  let lo = 0, hi = s.nodes.length - 1
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; s.nodes[mid].at <= offset ? lo = mid : hi = mid - 1 }
+  const n = s.nodes[lo]
+  return n ? [n.node, Math.min(Math.max(0, offset - n.at), n.node.length)] : [s.flow, 0]
+}
+
+function range(s, start, end) {
+  const r = document.createRange()
+  r.setStart(...find(s, start)); r.setEnd(...find(s, end))
+  return r
+}
+
+function columnOf(s, node, at) {
+  const r = document.createRange()
+  r.setStart(node, at); r.setEnd(node, Math.min(at + 1, node.length))
+  const box = r.getClientRects()[0]
+  if (!box || (!box.width && !box.height)) return null
+  return Math.floor((box.left - s.flow.getBoundingClientRect().left + 2) / stride())
+}
+
+function columnAt(s, offset) {
+  for (let o = offset; o < Math.min(s.length, offset + 400); o++) {
+    const c = columnOf(s, ...find(s, o))
+    if (c !== null) return Math.min(c, s.cols - 1)
+  }
+  return offset ? s.cols - 1 : 0
+}
+
+// First character that sits in column `col` or later.
+function firstIn(s, col) {
+  if (col <= 0) return 0
+  if (col >= s.cols) return s.length
+  const seen = s.nodes.filter(n => n.node.data.trim())
+  let lo = 0, hi = seen.length
+  const last = n => { for (let k = n.node.length - 1; k >= 0; k--) { const c = columnOf(s, n.node, k); if (c !== null) return c } return -1 }
+  while (lo < hi) { const mid = (lo + hi) >> 1; last(seen[mid]) >= col ? hi = mid : lo = mid + 1 }
+  const n = seen[lo]
+  if (!n) return s.length
+  let a = 0, b = n.node.length - 1
+  while (a < b) { const mid = (a + b) >> 1; (columnOf(s, n.node, mid) ?? -1) >= col ? b = mid : a = mid + 1 }
+  return n.at + a
+}
+
+function offsetOf(s, node, o) {
+  if (node.nodeType === 3) return (s.starts.get(node) ?? 0) + o
+  const r = document.createRange()
+  r.setStart(node, o)
+  for (const n of s.nodes) if (r.comparePoint(n.node, 0) >= 0) return n.at
+  return s.length
+}
+
+// ---------- showing ----------
+
+async function show(i, place, { quiet } = {}) {
+  const s = await section(i)
+  const col = place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0)
+  here = { section: i, col: Math.floor(col / up) * up, offset: place.offset }
+  for (const other of stage.children) other.classList.toggle('on', other === s.el)
+  s.flow.style.transform = `translate3d(${-here.col * stride()}px, 0, 0)`
+  here.offset ??= firstIn(s, here.col)
+  paint()
+  if (!quiet) report(s)
+  await frame(); await frame()
+  tidy(i)
+  return true
+}
+
+function report(s) {
+  post('page', { section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up })
+}
+
+// Keep the chapters on either side ready so crossing a chapter is as fast as any other page.
+function tidy(i) {
+  setTimeout(async () => {
+    for (const k of live.keys()) if (Math.abs(k - i) > 1) { (await live.get(k)).el.remove(); live.delete(k) }
+    for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) await section(k)
+  }, 60)
+}
+
+async function layout() {
+  if (!book) return
+  // The chapter you're looking at first; its neighbours are set again when they're next needed.
+  for (const [k, p] of live) if (k !== here.section) { live.delete(k); p.then(s => s.el.remove()) }
+  await compose(await section(here.section))
+  await show(here.section, { offset: here.offset })
+}
+
+
+// ---------- called from the app ----------
+
+F.open = async (b, place, look, m) => {
+  book = b; marks = m
+  stage.replaceChildren(); live.clear()
+  style(look)
+  const v = look.vars
+  shape = ['--size', '--line', '--font', '--align', '--weight', '--w', '--gap', '--h'].map(k => v[k]).join()
+  return show(Math.min(place.section, b.spine.length - 1), { offset: place.offset })
+}
+
+function style({ vars, night, glide, pages, even }) {
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+  root.style.setProperty('--up', pages)
+  root.classList.toggle('night', night); root.classList.toggle('glide', glide)
+  up = pages; justify = even
+}
+
+let shape = ''
+F.look = async look => {
+  style(look)
+  const { '--size': a, '--line': b, '--font': c, '--align': d, '--weight': e, '--w': f, '--gap': g, '--h': h } = look.vars, now = [a, b, c, d, e, f, g, h].join()
+  if (now === shape) return show(here.section, { offset: here.offset })
+  shape = now
+  await layout()
+}
+
+F.next = async () => {
+  const s = await section(here.section)
+  if (here.col + up < s.cols) return show(here.section, { col: here.col + up })
+  if (here.section + 1 < book.spine.length) return show(here.section + 1, { col: 0 })
+  return false
+}
+F.prev = async () => {
+  if (here.col > 0) return show(here.section, { col: Math.max(0, here.col - up) })
+  if (here.section > 0) return show(here.section - 1, { col: 'last' })
+  return false
+}
+F.go = (i, offset) => show(i, { offset })
+F.link = async href => {
+  const url = new URL(href, new URL(book.base, location.href)), bare = url.href.split('#')[0]
+  const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
+  if (i < 0) return false
+  const s = await section(i), el = url.hash && s.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
+  return show(i, { offset: el ? offsetOf(s, el, 0) : 0 })
+}
+
+F.marks = m => { marks = m; paint() }
+async function paint() {
+  const s = await live.get(here.section)
+  if (!s) return
+  const mine = marks.filter(m => m.section === s.i)
+  CSS.highlights.set('mark', new Highlight(...mine.filter(m => !m.talk).map(m => range(s, m.start, m.end))))
+  CSS.highlights.set('talk', new Highlight(...mine.filter(m => m.talk).map(m => range(s, m.start, m.end))))
+}
+
+F.say = async (i, start, end) => {
+  if (start === null) return CSS.highlights.delete('say')
+  const s = await section(i)
+  if (i !== here.section || Math.floor(columnAt(s, start) / up) * up !== here.col) await show(i, { offset: start })
+  CSS.highlights.set('say', new Highlight(range(s, start, end)))
+}
+
+F.flash = async (i, start, end) => {
+  await show(i, { offset: start })
+  CSS.highlights.set('find', new Highlight(range(await section(i), start, end)))
+  setTimeout(() => CSS.highlights.delete('find'), 900)
+}
+
+F.selection = async () => {
+  const sel = getSelection()
+  if (!sel.rangeCount || sel.isCollapsed) return null
+  const s = await section(here.section), r = sel.getRangeAt(0), start = offsetOf(s, r.startContainer, r.startOffset), end = offsetOf(s, r.endContainer, r.endOffset)
+  const out = { section: here.section, start, end, text: words(s).slice(start, end).trim() }
+  sel.removeAllRanges()
+  return out
+}
+
+F.visible = async () => {
+  const s = await section(here.section), start = firstIn(s, here.col), end = firstIn(s, here.col + up)
+  return { section: here.section, offset: start, text: words(s).slice(start, end).trim() }
+}
+
+F.sentences = async (i, from) => {
+  const s = await section(i), text = words(s), out = []
+  for (const g of new Intl.Segmenter(s.flow.lang, { granularity: 'sentence' }).segment(text)) {
+    const end = g.index + g.segment.length
+    if (end > from && g.segment.trim()) out.push({ start: g.index, end, text: g.segment.replace(/\s+/g, ' ').trim() })
+  }
+  return out
+}
+
+// The whole book as text: for search, for the companion, and for knowing how far along you are. `anchors` is, for each
+// section, the ids its table of contents points at; each comes back with its character offset.
+F.text = async anchors => {
+  const out = []
+  for (let i = 0; i < book.spine.length; i++) {
+    const { body } = await parse(i), s = { flow: body, ...walk(body) }
+    s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
+    const at = {}
+    for (const id of anchors[i] ?? []) { const el = body.querySelector(`[data-id="${CSS.escape(id)}"]`); if (el) at[id] = offsetOf(s, el, 0) }
+    out.push({ text: s.nodes.map(n => n.node.data).join(''), at, heads: [...body.querySelectorAll('h1, h2, h3')].map(h => ({ title: h.textContent.replace(/\s+/g, ' ').trim(), offset: offsetOf(s, h, 0), depth: +h.localName[1] })) })
+  }
+  return out
+}
+
+// ---------- touch ----------
+
+document.addEventListener('copy', async e => {
+  const s = await section(here.section), r = getSelection().getRangeAt(0)
+  webkit.messageHandlers.folio.postMessage({ type: 'copy', text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
+})
+
+document.addEventListener('click', async e => {
+  if (!getSelection().isCollapsed) return
+  const s = await section(here.section)
+  const note = e.target.closest('.ltx_note_mark')
+  if (note) return post('note', { text: note.parentElement.querySelector('.ltx_note_content')?.textContent.trim() ?? '', href: '' })
+  const a = e.target.closest('a[href]')
+  if (a) {
+    e.preventDefault()
+    const url = new URL(a.href), bare = url.href.split('#')[0]
+    const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
+    if (i < 0) return post('link', { url: a.href })
+    if (a.hasAttribute('data-note')) {
+      const t = await section(i), el = t.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
+      const text = (el?.closest('li, aside, p, dd, div') ?? el)?.textContent.replace(/↩.*$/s, '').trim()
+      tidy(here.section)
+      if (text) return post('note', { text, href: a.href })
+    }
+    return post('jump', { href: a.href })
+  }
+  if (e.target.localName === 'img' && !e.target.classList.contains('formula')) return post('image', { url: e.target.src })
+  const at = document.caretRangeFromPoint(e.clientX, e.clientY)
+  if (at && s.flow.contains(at.startContainer) && at.startContainer.nodeType === 3) {
+    const o = offsetOf(s, at.startContainer, at.startOffset)
+    const m = marks.find(m => m.section === s.i && m.start <= o && o <= m.end)
+    if (m) return post('mark', { id: m.id })
+  }
+  post('tap', { x: e.clientX / innerWidth, y: e.clientY / innerHeight })
+})
+
+// One thing at a time: a page turn never lands in the middle of the type being set again.
+let last = Promise.resolve(), newest = null
+for (const name of ['open', 'look', 'next', 'prev', 'go', 'link', 'flash', 'say', 'visible']) {
+  const run = F[name]
+  F[name] = (...a) => {
+    if (name === 'look') newest = a[0]
+    return last = last.catch(() => {}).then(() => name === 'look' && a[0] !== newest ? true : run(...a))
+  }
+}
+window.F = F
+post('ready')

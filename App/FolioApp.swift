@@ -1,0 +1,34 @@
+import AppIntents
+import SwiftUI
+
+@main struct FolioApp: App {
+    @State private var desk = Desk()
+    @State private var library = Library()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            LibraryView()
+                .environment(desk).environment(library)
+                .tint(desk.look.ink.color)
+                .preferredColorScheme(desk.look.night ? .dark : .light)
+                .onOpenURL { url in
+                    guard url.isFileURL else { return }
+                    Task { await library.add(file: url); try? FileManager.default.removeItem(at: url) }
+                }
+                .onChange(of: phase, initial: true) { if phase == .active { Task { await library.collect() } } }
+        }
+    }
+}
+
+/// "Save to Folio" for Shortcuts, Siri and the Action button.
+struct SaveToFolio: AppIntent {
+    static let title: LocalizedStringResource = "Save to Folio"
+    static let description = IntentDescription("Keeps an article, paper or PDF to read in Folio.")
+    @Parameter(title: "Link") var link: URL
+    static var parameterSummary: some ParameterSummary { Summary("Save \(\.$link) to Folio") }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try Inbox.leave(link: link)
+        return .result(dialog: "Saved to Folio")
+    }
+}

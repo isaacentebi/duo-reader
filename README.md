@@ -1,5 +1,13 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="App/Assets.xcassets/AppIcon.appiconset/icon.png" width="96" alt="">
 
-# Duo Reader
+# Folio
 
-Created in [T3 Code](https://t3.codes).
+A reader for iPhone Duo. Books, papers, Substacks and blogs, set like a printed page, with someone to talk to on the facing one.
+
+`./build.sh` builds for the Simulator, `./build.sh phone` for an iPhone. The project file is generated from `project.yml` by XcodeGen.
+
+- `Web/reader.js` lays out the pages: Knuth-Plass line breaking, hanging punctuation, a shared line grid, its own page breaks.
+- `App/` is the app. `Companion.swift` is the conversation, `Brains.swift` connects ChatGPT and Claude.
+- `Share/` is the button in the share sheet.
+
+Literata is by TypeTogether (OFL). Article extraction is Mozilla's Readability (Apache 2.0). *Beyond Good and Evil* is the public-domain edition by Standard Ebooks.

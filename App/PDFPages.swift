@@ -1,0 +1,133 @@
+import PDFKit
+import SwiftUI
+
+private final class PaperPDF: PDFView {
+    var act: (Reader.Ask) -> Void = { _ in }
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .context else { return }
+        builder.remove(menu: .share)
+        builder.insertSibling(UIMenu(options: .displayInline, children: [
+            UIAction(title: "Explain") { [weak self] _ in self?.act(.explain) },
+            UIAction(title: "Ask…") { [weak self] _ in self?.act(.ask) },
+            UIAction(title: "Highlight") { [weak self] _ in self?.act(.mark) },
+        ]), beforeMenu: .standardEdit)
+    }
+}
+
+/// PDFs keep their own layout, printed on the same paper.
+final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
+    private unowned let reader: Reader
+    private let pdf = PaperPDF()
+    private let tint = UIView()
+    let view = UIView()
+    private var drawn: [PDFAnnotation] = []
+    private var spoken: PDFAnnotation?
+    private var placed = false, sheet = Sheet()
+
+    init(_ reader: Reader) {
+        self.reader = reader
+        super.init()
+        pdf.document = PDFDocument(url: reader.item.files.appending(path: "document.pdf"))
+        pdf.displayDirection = .horizontal
+        pdf.pageShadowsEnabled = false
+        pdf.backgroundColor = .white
+        pdf.act = { [weak self] in self?.act($0) }
+        for v in [pdf, tint] { v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(v) }
+        tint.isUserInteractionEnabled = false
+        tint.layer.compositingFilter = "multiplyBlendMode"
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.delegate = self
+        pdf.addGestureRecognizer(tap)
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped))
+            swipe.direction = direction; swipe.delegate = self
+            pdf.addGestureRecognizer(swipe)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(moved), name: .PDFViewPageChanged, object: pdf)
+        paint(reader.item.marks)
+    }
+
+    func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        guard pdf.currentSelection == nil else { return }
+        let p = g.location(in: pdf), x = p.x / pdf.bounds.width
+        if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.companion.showMark(id) }
+        withAnimation(.easeOut(duration: 0.2)) {
+            if reader.chrome { reader.chrome = false }
+            else if p.y < pdf.bounds.height * 0.14 || 0.38...0.62 ~= x { reader.chrome = true }
+            else { Task { await turn(x > 0.5) } }
+        }
+    }
+    @objc private func swiped(_ g: UISwipeGestureRecognizer) { if pdf.scaleFactor <= pdf.scaleFactorForSizeToFit * 1.05 { Task { await turn(g.direction == .left) } } }
+    @objc private func moved() {
+        guard placed, let page = pdf.currentPage, let doc = pdf.document else { return }
+        let i = doc.index(for: page), n = page.numberOfCharacters
+        reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: doc.pageCount, up: sheet.pages)
+    }
+
+    private func act(_ ask: Reader.Ask) {
+        guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return }
+        let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page)
+        pdf.clearSelection()
+        reader.act(ask, on: Passage(section: doc.index(for: page), start: r.location, end: last.upperBound, text: text))
+    }
+
+    func arrange(_ look: Look, _ sheet: Sheet) {
+        tint.backgroundColor = UIColor((look.night ? Look.RGB(r: 168, g: 163, b: 154).lit(look.warmth) : look.paper).color)
+        pdf.overrideUserInterfaceStyle = .light
+        pdf.layer.filters = nil
+        if self.sheet != sheet || !placed {
+            self.sheet = sheet
+            let page = placed ? pdf.currentPage : pdf.document?.page(at: reader.item.place.section)
+            pdf.displayMode = sheet.pages == 2 ? .twoUp : .singlePage
+            pdf.autoScales = true
+            page.map(pdf.go(to:))
+            placed = true
+            moved()
+        }
+    }
+    func turn(_ forward: Bool) async { forward ? pdf.goToNextPage(nil) : pdf.goToPreviousPage(nil) }
+    func go(_ section: Int, _: Int) async { pdf.document?.page(at: section).map(pdf.go(to:)) }
+    func go(_ heading: Item.Heading) async { await go(heading.section, 0) }
+    func flash(_ p: Passage) async {
+        await go(p.section, p.start)
+        guard let s = pdf.document?.page(at: p.section)?.selection(for: NSRange(location: p.start, length: p.end - p.start)) else { return }
+        pdf.setCurrentSelection(s, animate: true)
+        try? await Task.sleep(for: .seconds(1))
+        pdf.clearSelection()
+    }
+    private func draw(_ section: Int, _ start: Int, _ end: Int, _ kind: PDFAnnotationSubtype, id: String) -> [PDFAnnotation] {
+        guard let page = pdf.document?.page(at: section), let s = page.selection(for: NSRange(location: start, length: end - start)) else { return [] }
+        return s.selectionsByLine().map { line in
+            let a = PDFAnnotation(bounds: line.bounds(for: page), forType: kind, withProperties: nil)
+            a.color = UIColor(white: 0.55, alpha: kind == .highlight ? 0.35 : 1); a.userName = id
+            page.addAnnotation(a)
+            return a
+        }
+    }
+    func paint(_ marks: [Item.Mark]) {
+        drawn.forEach { $0.page?.removeAnnotation($0) }
+        drawn = marks.flatMap { draw($0.section, $0.start, $0.end, $0.talk ? .underline : .highlight, id: $0.id) }
+    }
+    func visible() async -> (section: Int, offset: Int, text: String) {
+        let pages = pdf.visiblePages
+        return (pages.first.flatMap { pdf.document?.index(for: $0) } ?? 0, 0, pages.compactMap(\.string).joined(separator: "\n"))
+    }
+    func sentences(_ section: Int, from offset: Int) async -> [Sentence] {
+        guard reader.text.indices.contains(section) else { return [] }
+        let text = reader.text[section].text
+        var out: [Sentence] = []
+        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { s, r, _, _ in
+            let n = NSRange(r, in: text)
+            if let s, n.upperBound > offset { out.append(.init(start: n.location, end: n.upperBound, text: s.split(whereSeparator: \.isWhitespace).joined(separator: " "))) }
+        }
+        return out
+    }
+    func say(_ section: Int, _ s: Sentence?) async {
+        guard let s else { return pdf.clearSelection() }
+        if pdf.visiblePages.allSatisfy({ pdf.document?.index(for: $0) != section }) { await go(section, 0) }
+        pdf.setCurrentSelection(pdf.document?.page(at: section)?.selection(for: NSRange(location: s.start, length: s.end - s.start)), animate: false)
+    }
+}
