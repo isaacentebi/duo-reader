@@ -134,12 +134,13 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
 
     /// Finds words anywhere in the book, forgiving quote marks and spacing.
-    func find(_ words: String, limit: Int = 60) -> [Passage] {
+    func find(_ words: String, limit: Int = 60, apart: Int = 0) -> [Passage] {
         let bits = words.split { !$0.isLetter && !$0.isNumber }.map { NSRegularExpression.escapedPattern(for: String($0)) }
         guard !bits.isEmpty, let search = try? NSRegularExpression(pattern: bits.joined(separator: "[^\\p{L}\\p{N}]+"), options: .caseInsensitive) else { return [] }
         var out: [Passage] = []
         for (i, s) in text.enumerated() {
             for m in search.matches(in: s.text, range: NSRange(location: 0, length: s.text.utf16.count)) {
+                if let last = out.last, last.section == i, m.range.location - last.start < apart { continue }
                 out.append(.init(section: i, start: m.range.location, end: m.range.upperBound, text: (s.text as NSString).substring(with: m.range)))
                 if out.count == limit { return out }
             }

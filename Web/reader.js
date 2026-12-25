@@ -30,7 +30,17 @@ async function parse(i) {
     }
   }
   const body = doc.body ?? doc.documentElement
-  for (const { node } of walk(body).nodes) if (!node.parentElement.closest('pre')) node.data = node.data.trim() ? node.data.replace(/[ \t\r\n]+/g, ' ') : '\n'
+  let before = ' '
+  for (const { node } of walk(body).nodes) {
+    if (node.parentElement.closest('pre, code, math')) { before = 'x'; continue }
+    node.data = node.data.trim() ? node.data.replace(/[ \t\r\n]+/g, ' ') : '\n'
+    // The web types straight quotes. Print doesn't.
+    if (book.web) node.data = node.data.replace(/["']/g, (q, i, all) => {
+      const opens = /[\s([{—–“‘]/.test(i ? all[i - 1] : before) && !(q === "'" && /\d/.test(all[i + 1] ?? ''))
+      return q === '"' ? (opens ? '“' : '”') : opens ? '‘' : '’'
+    })
+    before = node.data.at(-1) ?? before
+  }
   for (const el of body.querySelectorAll('script, style, link, iframe, object, embed, form, input, button, noscript, annotation, annotation-xml')) el.remove()
   for (const el of body.querySelectorAll('*')) {
     for (const a of [...el.attributes]) {
@@ -82,9 +92,11 @@ async function section(i) {
     for (const c of css) { const s = document.createElement('style'); s.textContent = c; el.append(s) }
     const clean = document.createDocumentFragment()
     clean.append(...[...body.childNodes].map(n => document.importNode(n, true)))
-    el.append(flow)
+    const under = document.createElement('div')
+    under.className = 'under'
+    el.append(under, flow)
     stage.append(el)
-    const s = { i, el, flow, clean, lang }
+    const s = { i, el, flow, under, clean, lang }
     await compose(s)
     return s
   })()
@@ -96,7 +108,6 @@ async function compose(s) {
   s.flow.replaceChildren(s.clean.cloneNode(true))
   Object.assign(s, walk(s.flow))
   fit(s)
-  await document.fonts.ready
   // Pictures change the layout when they arrive; wait for them so page counts are true.
   await Promise.race([Promise.all([...s.flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
   overhang(s)
@@ -123,22 +134,31 @@ function fit(s) {
   if (main) s.flow.style.setProperty('--fit', base / main)
 }
 
-// Letters reach a little past their line's height. Columns must allow for it or they drop their last line.
+// Letters (and formulas more so) reach past their line's height. Columns must allow for it or they drop their last
+// line; half a line of slack is plenty and too little for an extra one to sneak in.
 function overhang(s) {
   const t = document.createElement('span')
   t.textContent = 'x'; s.flow.append(t)
   s.over = Math.max(0, t.getBoundingClientRect().height - parseFloat(root.style.getPropertyValue('--line')))
   t.remove()
-  s.flow.style.height = `calc(var(--h) + ${Math.ceil(s.over)}px)`
+  s.flow.style.height = 'calc(var(--h) + .55 * var(--line))'
 }
 
-// Formulas and tables wider than the page are scaled down to fit it.
+// Formulas, tables and figures bigger than the page are scaled down to fit it.
 function shrink(s) {
-  const width = s.flow.clientWidth
-  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) {
-    const w = Math.max(el.scrollWidth ?? 0, el.getBoundingClientRect().width)
-    if (w > width + 1) el.style.zoom = Math.max(.4, width / w)
+  const width = s.flow.clientWidth, page = parseFloat(root.style.getPropertyValue('--h')), L = parseFloat(root.style.getPropertyValue('--line'))
+  const fit = (el, limit) => {
+    // A figure that opens a section shares the page with its heading.
+    const height = /^h[1-6]$/.test(el.previousElementSibling?.localName) ? page - 4 * L : page
+    // Shrinking rewraps whatever text is inside, so it can take a second look to land.
+    for (let k = 0, zoom = 1; k < 4 && zoom > limit; k++) {
+      const b = el.getBoundingClientRect(), z = Math.min(1, width / Math.max(k ? 0 : el.scrollWidth ?? 0, b.width), height / b.height)
+      if (z > .998) break
+      el.style.zoom = zoom = Math.max(limit, zoom * z)
+    }
   }
+  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.parentElement.closest('table, svg')) fit(el, .4)
+  for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure')) fit(el, .5)
 }
 
 // Every line in the book sits on one grid, so lines on facing pages (and through the paper) meet, as in a printed book.
@@ -154,11 +174,12 @@ function grid(s) {
     const plain = Math.abs(parseFloat(c.fontSize) - body) < body * .3 && !el.querySelector('img, table, math, svg') && !/^(h[1-6]|hgroup|figure|table|hr|img|header)$/.test(el.localName)
     const h = el.getBoundingClientRect().height
     // Body lines are already on the grid. Anything else is given enough room below to put the next line back on it.
-    jobs.push([el, near(top), plain ? near(bottom) : up(h + Math.min(bottom, 2 * L)) - h])
+    const even = plain && Math.abs(h / L - Math.round(h / L)) < .03, z = parseFloat(el.style.zoom) || 1
+    jobs.push([el, near(top) / z, (even ? near(bottom) : up(h + (plain ? near(bottom) : Math.min(bottom, 2 * L))) - h) / z])
   }
   for (const el of s.flow.children) visit(el)
   if (jobs[0]) jobs[0][1] += s.over / 2
-  const tall = [...s.flow.querySelectorAll('.l.tall')].map(l => [l, up(l.getBoundingClientRect().height)])
+  const tall = [...s.flow.querySelectorAll('.l.tall')].map(l => { const h = l.getBoundingClientRect().height; return [l, h < L * 1.5 ? L : up(h)] })
   for (const [l, h] of tall) l.style.height = `${h}px`
   for (const [el, top, bottom] of jobs) { el.style.marginTop = `${top}px`; el.style.marginBottom = `${bottom}px` }
 }
@@ -176,7 +197,7 @@ function paginate(s) {
     atoms.push({ el, whole, keep: /^(h[1-6]|hgroup|header)$/.test(el.localName) })
   }
   ;[...s.flow.children].forEach(gather)
-  for (const a of atoms) { const b = a.el.getBoundingClientRect(); a.row = Math.round((b.top - base) / L); a.rows = Math.max(1, Math.ceil(b.height / L - .06)) }
+  for (const a of atoms) { const b = a.el.getBoundingClientRect(); a.row = Math.round((b.top - base) / L); a.rows = Math.max(1, Math.ceil(b.height / L - .06)); if (a.n === undefined && a.rows < 7) a.whole = true }
   const breaks = []
   let top = 0, from = 0
   for (let i = 0; i < atoms.length; i++) {
@@ -193,11 +214,15 @@ function paginate(s) {
   }
   // At the top of a page WebKit pushes a line down until its tallest letters fit. Take that back out of the space below.
   const pushes = breaks.map(el => {
-    if (el.classList.contains('l') || !el.textContent.trim()) return 0
+    if (!/^(h[1-6]|hgroup|header|p)$/.test(el.localName) || !el.textContent.trim()) return 0
     const r = document.createRange(); r.selectNodeContents(el)
     return Math.max(0, ((r.getClientRects()[0]?.height ?? 0) - parseFloat(getComputedStyle(el).lineHeight)) / 2 - s.over / 2) || 0
   })
   breaks.forEach((el, k) => {
+    // Space below the last thing on a page would spill over and leave an empty page behind it.
+    let above = el
+    while (above !== s.flow && !above.previousElementSibling) above = above.parentElement
+    for (above = above.previousElementSibling; above && !above.closest('math, svg'); above = above.lastElementChild) above.style.marginBottom = '0px'
     el.style.breakBefore = 'column'; el.style.marginTop = `${s.over / 2}px`
     if (pushes[k]) el.style.marginBottom = `${parseFloat(el.style.marginBottom) - pushes[k]}px`
   })
@@ -223,7 +248,7 @@ async function typeset(s) {
   for (const p of paragraphs) {
     if (p.closest('table, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
     const c = getComputedStyle(p)
-    if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents' && e.localName !== 'math') })) continue
+    if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg')) return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
     const box = p.getBoundingClientRect(), measure = box.width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth)
     if (measure < 120) continue
     jobs.push({ p, measure, indent: parseFloat(c.textIndent) || 0, em: parseFloat(c.fontSize), items: itemize(p, ruler) })
@@ -446,7 +471,7 @@ async function show(i, place, { quiet } = {}) {
   const col = place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0)
   here = { section: i, col: Math.floor(col / up) * up, offset: place.offset }
   for (const other of stage.children) other.classList.toggle('on', other === s.el)
-  s.flow.style.transform = `translate3d(${-here.col * stride()}px, 0, 0)`
+  s.flow.style.transform = s.under.style.transform = `translate3d(${-here.col * stride()}px, 0, 0)`
   here.offset ??= firstIn(s, here.col)
   paint()
   if (!quiet) report(s)
@@ -478,7 +503,11 @@ async function layout() {
 
 // ---------- called from the app ----------
 
+// Nothing is measured until the type is really here. (fonts.ready isn't enough: it says yes before anyone has asked.)
+const type = Promise.all(['400 18px Literata', 'italic 400 18px Literata'].map(f => document.fonts.load(f)))
+
 F.open = async (b, place, look, m) => {
+  await type
   book = b; marks = m
   stage.replaceChildren(); live.clear()
   style(look)
@@ -524,25 +553,46 @@ F.link = async href => {
 }
 
 F.marks = m => { marks = m; paint() }
+let saying = null, found = null
+
 async function paint() {
   const s = await live.get(here.section)
   if (!s) return
-  const mine = marks.filter(m => m.section === s.i)
-  CSS.highlights.set('mark', new Highlight(...mine.filter(m => !m.talk).map(m => range(s, m.start, m.end))))
-  CSS.highlights.set('talk', new Highlight(...mine.filter(m => m.talk).map(m => range(s, m.start, m.end))))
+  const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), out = document.createDocumentFragment()
+  const wash = (kind, start, end) => {
+    const lines = new Map()
+    for (const b of range(s, start, end).getClientRects()) {
+      if (b.width < 1 || b.height > L * 2) continue
+      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / stride() - .3)}:${Math.round(y / 4)}`, at = lines.get(k)
+      if (at) { at.l = Math.min(at.l, b.left - f.left); at.r = Math.max(at.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left })
+    }
+    for (const { y, l, r } of lines.values()) {
+      const i = document.createElement('i')
+      i.className = kind
+      const [top, tall, pad] = kind === 'talk' ? [y + L * .37, 1.5, 0] : [y - L / 2, L, 2]
+      i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px`
+      out.append(i)
+    }
+  }
+  for (const m of marks) if (m.section === s.i) wash(m.talk ? 'talk' : 'mark', m.start, m.end)
+  if (saying?.section === s.i) wash('say', saying.start, saying.end)
+  if (found?.section === s.i) wash('find', found.start, found.end)
+  s.under.replaceChildren(out)
 }
 
 F.say = async (i, start, end) => {
-  if (start === null) return CSS.highlights.delete('say')
-  const s = await section(i)
-  if (i !== here.section || Math.floor(columnAt(s, start) / up) * up !== here.col) await show(i, { offset: start })
-  CSS.highlights.set('say', new Highlight(range(s, start, end)))
+  saying = start === null ? null : { section: i, start, end }
+  if (saying) {
+    const s = await section(i)
+    if (i !== here.section || Math.floor(columnAt(s, start) / up) * up !== here.col) return show(i, { offset: start })
+  }
+  return paint()
 }
 
 F.flash = async (i, start, end) => {
-  await show(i, { offset: start })
-  CSS.highlights.set('find', new Highlight(range(await section(i), start, end)))
-  setTimeout(() => CSS.highlights.delete('find'), 900)
+  found = { section: i, start, end }
+  setTimeout(() => { found = null; paint() }, 1500)
+  return show(i, { offset: start })
 }
 
 F.selection = async () => {

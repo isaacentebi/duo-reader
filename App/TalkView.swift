@@ -69,7 +69,7 @@ struct TalkView: View {
             if companion.attached != nil || companion.turns.isEmpty, !companion.busy, voice.mode == .off {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(companion.attached == nil ? ["What is this page saying?", "What should I know before reading this?"] : ["Say it more simply", "Why does this matter?", "Give me an example", "Argue against it"], id: \.self) { idea in
+                        ForEach(companion.attached == nil ? ["What is this page saying?", "What came before?"] : ["Say it more simply", "Why does this matter?", "Give me an example", "Argue against it"], id: \.self) { idea in
                             Button { companion.ask(idea) } label: { Text(idea).font(.book(15)).padding(.horizontal, 14).frame(minHeight: 38).overlay { Capsule().strokeBorder(desk.look.hair.color, lineWidth: 1) } }.buttonStyle(.plain)
                         }
                     }.padding(.horizontal, 24)
@@ -126,26 +126,29 @@ private struct TurnView: View {
     @Environment(Desk.self) private var desk
     let turn: Companion.Turn, reader: Reader, waiting: Bool
 
+    private var size: CGFloat { desk.look.size }
+    private var line: CGFloat { (desk.look.size * desk.look.lead).rounded() }
+
     var body: some View {
         if turn.you {
             VStack(alignment: .leading, spacing: 10) {
                 if let p = turn.passage {
                     Button { Task { await reader.pages.flash(p) } } label: { quote(p.text, 5) }.buttonStyle(.plain)
                 }
-                Text(turn.text).font(.book(17, .semibold)).textSelection(.enabled)
+                Text(turn.text).font(.book(size, .semibold)).lineHeight(.exact(points: line)).textSelection(.enabled)
             }.padding(.top, 10)
         } else if turn.failed {
             VStack(alignment: .leading, spacing: 8) {
-                Text(turn.text).font(.book(16)).foregroundStyle(desk.look.faint.color)
+                Text(turn.text).font(.book(size)).lineHeight(.exact(points: line)).foregroundStyle(desk.look.faint.color)
                 Button("Try again") { reader.companion.retry() }.font(.book(16, .medium)).underline().buttonStyle(.plain)
             }
         } else {
-            VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: line / 2) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                     switch block {
-                    case .words(let s): Text(rich(s)).font(.book(17)).lineSpacing(5.5)
-                    case .title(let s): Text(rich(s)).font(.book(18, .semibold)).padding(.top, 4)
-                    case .item(let mark, let s): HStack(alignment: .firstTextBaseline, spacing: 10) { Text(mark).foregroundStyle(desk.look.faint.color); Text(rich(s)).lineSpacing(5) }.font(.book(17))
+                    case .words(let s): Text(rich(s)).font(.book(size)).lineHeight(.exact(points: line))
+                    case .title(let s): Text(rich(s)).font(.book(size, .semibold)).lineHeight(.exact(points: line))
+                    case .item(let mark, let s): HStack(alignment: .firstTextBaseline, spacing: 10) { Text(mark).foregroundStyle(desk.look.faint.color); Text(rich(s)) }.font(.book(size)).lineHeight(.exact(points: line))
                     case .quote(let s):
                         Button { if let hit = reader.find(s, limit: 1).first { Task { await reader.pages.flash(hit) } } } label: { quote(s, nil) }.buttonStyle(.plain)
                     }
@@ -157,7 +160,7 @@ private struct TurnView: View {
     }
 
     private func quote(_ s: String, _ lines: Int?) -> some View {
-        Text(rich(s)).font(.book(16)).italic().lineSpacing(4).lineLimit(lines).multilineTextAlignment(.leading).foregroundStyle(desk.look.ink.mix(desk.look.paper, 0.25).color)
+        Text(rich(s)).font(.book(size * 0.94)).italic().lineHeight(.exact(points: line)).lineLimit(lines).multilineTextAlignment(.leading).foregroundStyle(desk.look.ink.mix(desk.look.paper, 0.25).color)
             .padding(.leading, 14).overlay(alignment: .leading) { Capsule().fill(desk.look.faint.color).frame(width: 1.5) }
     }
 
@@ -180,7 +183,9 @@ private struct TurnView: View {
         return out
     }
     private func rich(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(s)
+        // Printer's quotes, not typewriter ones.
+        let s = s.replacing(/(\w)'/) { "\($0.1)’" }.replacing(/(^|[\s(\[—*_])"/) { "\($0.1)“" }.replacing("\"", with: "”").replacing(/(^|[\s(\[—*_“])'/) { "\($0.1)‘" }.replacing("'", with: "’")
+        return (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(s)
     }
 }
 

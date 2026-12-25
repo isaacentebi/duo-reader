@@ -159,7 +159,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         [
             Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
                 let words = $0["words"] as? String ?? ""
-                let hits = reader.find(words, limit: 12)
+                let hits = reader.find(words, limit: 12, apart: 500)
                 if !hits.isEmpty { return hits.map { "[section \($0.section), \(reader.text[$0.section].title), at \($0.start)] …\(reader.around($0, 260))…" }.joined(separator: "\n\n") }
                 let wanted = Set(words.lowercased().split { !$0.isLetter }.filter { $0.count > 3 }.map(String.init))
                 let close = reader.text.enumerated().flatMap { i, s in s.text.split(separator: "\n").map { line in (i, line, wanted.count { line.localizedCaseInsensitiveContains($0) }) } }

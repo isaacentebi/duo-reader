@@ -44,7 +44,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
         return path
     }
     func chapter(at place: Place) -> String { headings(at: place).first { $0.title != title }?.title ?? title }
-    func whereabouts(_ place: Place) -> String { let p = headings(at: place); return p.isEmpty ? title : p.map(\.title).joined(separator: ", ") }
+    func whereabouts(_ place: Place) -> String { let p = headings(at: place).filter { $0.title != title }; return p.isEmpty ? title : p.map(\.title).joined(separator: ", ") }
 }
 
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }

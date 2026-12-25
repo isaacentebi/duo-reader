@@ -35,7 +35,7 @@ enum Fetcher {
     }
 
     private static func pdf(_ file: URL, link: URL, name: String?, title: String? = nil, author: String = "") async throws -> Item {
-        let named = URL.temporaryDirectory.appending(path: "\(UUID().uuidString.prefix(6))-\(name ?? "Document.pdf")")
+        let named = URL.temporaryDirectory.appending(path: "\(UUID().uuidString.prefix(6))-\((name ?? "Document.pdf").replacing("/", with: "-"))")
         try FileManager.default.moveItem(at: file, to: named)
         defer { try? FileManager.default.removeItem(at: named) }
         return try await Library.pdf(named, title: title ?? name.map { ($0 as NSString).deletingPathExtension }, author: author, link: link)

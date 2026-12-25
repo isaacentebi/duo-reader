@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(Desk.self) private var desk
     @State private var accounts = Accounts.shared
     @State private var key = ""
     @State private var busy = false
@@ -18,7 +19,8 @@ struct SettingsView: View {
                     } else {
                         Button { run { try await accounts.connectChatGPT() } } label: { Text("Continue with ChatGPT").frame(maxWidth: .infinity) }.disabled(busy)
                     }
-                } header: { Text("ChatGPT") } footer: { Text("Uses the ChatGPT plan you already pay for.") }
+                } header: { head("ChatGPT") } footer: { foot("Uses the ChatGPT plan you already pay for.") }
+                .listRowBackground(desk.look.ink.color.opacity(0.05))
 
                 Section {
                     if let saved = accounts.claudeKey {
@@ -30,8 +32,12 @@ struct SettingsView: View {
                         Button("Connect") { run { try await accounts.connectClaude(key); key = "" } }.disabled(key.isEmpty || busy)
                         Link("Get a key", destination: URL(string: "https://platform.claude.com/settings/keys")!)
                     }
-                } header: { Text("Claude") } footer: { Text("Claude Max comes with monthly API credit. Claim it in Claude under Settings, Billing.") }
+                } header: { head("Claude") } footer: { foot("Claude Max comes with monthly API credit. Claim it in Claude under Settings, Billing.") }
+                .listRowBackground(desk.look.ink.color.opacity(0.05))
             }
+            .font(.book(17)).listRowSeparatorTint(desk.look.hair.color)
+            .scrollContentBackground(.hidden).background { Paper() }
+            .foregroundStyle(desk.look.ink.color).tint(desk.look.ink.color)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             .overlay { if busy { ProgressView() } }
@@ -43,6 +49,8 @@ struct SettingsView: View {
         }
     }
 
+    private func head(_ s: String) -> some View { Text(s).font(.book(20, .medium)).foregroundStyle(desk.look.ink.color).textCase(nil) }
+    private func foot(_ s: String) -> some View { Text(s).font(.book(14)).foregroundStyle(desk.look.faint.color) }
     private func choice(_ name: String, _ detail: String, _ kind: Accounts.Kind) -> some View {
         Button { accounts.using = kind } label: {
             HStack { VStack(alignment: .leading) { Text(name); Text(detail).font(.footnote).foregroundStyle(.secondary) }; Spacer(); if accounts.using == kind { Image(systemName: "checkmark") } }
@@ -51,7 +59,7 @@ struct SettingsView: View {
     private func run(_ work: @escaping () async throws -> Void) {
         busy = true
         Task {
-            do { try await work() } catch { if (error as NSError).domain != "com.apple.AuthenticationServices.WebAuthenticationSession" { problem = error.localizedDescription } }
+            do { try await work(); dismiss() } catch { if (error as NSError).domain != "com.apple.AuthenticationServices.WebAuthenticationSession" { problem = error.localizedDescription } }
             busy = false
         }
     }

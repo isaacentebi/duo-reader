@@ -55,8 +55,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
         // Try things on the live page: write JavaScript to tmp/try.js in the app's container, read tmp/try.out.
         Task { [weak self] in
             let ask = URL.temporaryDirectory.appending(path: "try.js"), out = URL.temporaryDirectory.appending(path: "try.out")
-            while let self {
-                if let code = try? String(contentsOf: ask, encoding: .utf8) {
+            while self != nil {
+                if let self, self.view.window != nil, let code = try? String(contentsOf: ask, encoding: .utf8) {
                     try? FileManager.default.removeItem(at: ask)
                     do { try "\(try await self.web.callAsyncJavaScript(code, arguments: [:], in: nil, contentWorld: .page) ?? "nil")".write(to: out, atomically: true, encoding: .utf8) }
                     catch { try? "\(error)".write(to: out, atomically: true, encoding: .utf8) }
