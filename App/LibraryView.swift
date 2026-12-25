@@ -91,7 +91,7 @@ struct LibraryView: View {
     private func open(_ item: Item, at heading: Item.Heading? = nil) {
         if let reader {
             // One book at a time: this one is put down before the other is picked up.
-            if reader.id != item.id { next = item; reader.close(); put() }
+            if reader.id != item.id { next = item; put() }
             return
         }
         guard var item = library.item(item.id) else { return }
@@ -107,7 +107,9 @@ struct LibraryView: View {
 
     /// The book goes back on the shelf while the page still covers it, so the page shrinks to where the book now belongs.
     private func put() {
-        if let reader { library.save(reader.item) }
+        // Swiped away or closed by the button, it's the same.
+        reader?.close()
+        UserDefaults.standard.removeObject(forKey: "reading")
         library.reading = false
         reader = nil
     }
@@ -264,7 +266,7 @@ private struct Leaflet {
         outer = big ? 50 : 35.25
         inner = spread ? 29.5 : outer
         let hole = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.first
-        strip = big ? 48 : hole.map { $0.maxY + 6 } ?? edge.top + 24
+        strip = big ? 48 : hole.map { $0.maxY + 6 } ?? max(48, edge.top + 24)
         camera = big ? 0 : hole.map { [size] in size.width - $0.minX + 12 } ?? 0
     }
     var measure: Double { across - outer - inner }

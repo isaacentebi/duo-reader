@@ -100,7 +100,7 @@ function captureArticle() {
   // A page of links and buttons isn't an article.
   if (tidy(box.body.textContent).length < 250 && !images.length) return { url: location.href, title: said.title }
   return {
-    url: canonical, title: curl(title), byline: curl(byline), site: paper && /arxiv/.test(host) ? 'arXiv' : site, date,
+    url: canonical, title: curl(title), byline: curl(byline), site: paper && /arxiv/.test(host) ? 'arXiv' : curl(site), date,
     lang: document.documentElement.lang || 'en', paper: !!paper,
     html: new XMLSerializer().serializeToString(box.body).replace(/^<body[^>]*>|<\/body>$/g, ''), images,
   }
