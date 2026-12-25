@@ -588,7 +588,12 @@ function report(s) {
 // Keep the chapters on either side ready so crossing a chapter is as fast as any other page.
 function tidy(i) {
   setTimeout(async () => {
-    for (const k of live.keys()) if (Math.abs(k - i) > 1) { (await live.get(k)).el.remove(); live.delete(k); ready.delete(k); hurry.delete(k) }
+    for (const k of [...live.keys()]) {
+      if (Math.abs(k - i) <= 1 || k === beingCounted) continue
+      const old = await live.get(k)
+      if (Math.abs(k - here.section) <= 1 || here.section !== i) continue
+      old.el.remove(); live.delete(k); ready.delete(k); hurry.delete(k)
+    }
     for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) await section(k, true)
   }, 60)
 }
@@ -637,17 +642,20 @@ F.look = async look => {
 
 // How many pages each chapter takes, so pages can be numbered. Done once for each way of setting the book, in the
 // moments when nothing else is happening. `places` are offsets in each chapter to find the page of.
-let touched = 0, counting = 0
+let touched = 0, counting = 0, beingCounted = -1
 F.count = async places => {
   const mine = ++counting, set = shape, cols = [], at = []
   for (let i = 0; i < book.spine.length; i++) {
     while (performance.now() - touched < 900) await new Promise(r => setTimeout(r, 200))
     if (mine !== counting || set !== shape) return null
+    beingCounted = i
     const s = await section(i, true)
     if (mine !== counting || set !== shape) return null
     cols.push(s.cols)
     at.push((places[i] ?? []).map(o => columnAt(s, o)))
-    if (Math.abs(i - here.section) > 1) { s.el.remove(); live.delete(i); ready.delete(i) }
+    beingCounted = -1
+    // Put it away again, unless you've jumped to it in the meantime.
+    if (Math.abs(i - here.section) > 1 && !hurry.has(i)) { s.el.remove(); live.delete(i); ready.delete(i) }
     await new Promise(r => setTimeout(r, 8))
   }
   return { shape: set, cols, at }

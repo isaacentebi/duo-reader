@@ -37,7 +37,7 @@ struct Foot: View {
         .padding(.leading, sheet.left).frame(maxWidth: .infinity, alignment: .leading)
     }
     @ViewBuilder private func number(_ side: Int) -> some View {
-        if reader.col + side < reader.cols, let n = reader.number { Text("\(n + side)").font(.book(14)).foregroundStyle(desk.look.faint.color).contentTransition(.identity) } else { Color.clear.frame(height: 1) }
+        if reader.col + side < reader.cols, let n = reader.number { Text(verbatim: "\(n + side)").font(.book(14)).foregroundStyle(desk.look.faint.color).contentTransition(.identity) } else { Color.clear.frame(height: 1) }
     }
 }
 
@@ -70,7 +70,7 @@ struct BottomControls: View {
         HStack(spacing: Gap.room) {
             Text(reader.item.kind == .pdf ? "" : "\(reader.minutesLeft) min left\(reader.item.kind == .book ? " in chapter" : "")").fixedSize()
             Scrubber(reader: reader)
-            Group { if let n = reader.number, let last = reader.last { Text("\(n) of \(last)") } else { Text("\(Int(reader.item.progress * 100))%") } }.fixedSize()
+            Group { if let n = reader.number, let last = reader.last { Text(verbatim: "\(n) of \(last)") } else { Text("\(Int(reader.item.progress * 100))%") } }.fixedSize()
         }
         .font(.book(14)).monospacedDigit().foregroundStyle(desk.look.faint.color)
         .frame(width: Double(sheet.pages) * sheet.width + Double(sheet.pages - 1) * sheet.gap)
