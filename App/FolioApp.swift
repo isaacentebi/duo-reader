@@ -16,6 +16,12 @@ import SwiftUI
                     guard url.isFileURL else { return }
                     Task { library.arrived = await library.add(file: url); try? FileManager.default.removeItem(at: url) }
                 }
+                #if DEBUG
+                // -seed "path or link, path or link" fills the library, for working on the design.
+                .task { for s in (UserDefaults.standard.string(forKey: "seed") ?? "").split(separator: ",").map(String.init) {
+                    if s.hasPrefix("/") { await library.add(file: URL(filePath: s)) } else if let url = URL(string: s) { await library.add(link: url) }
+                } }
+                #endif
                 .onChange(of: phase, initial: true) { if phase == .active { Task { await library.collect() } } }
         }
     }
