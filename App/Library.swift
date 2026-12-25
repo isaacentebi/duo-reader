@@ -336,14 +336,12 @@ nonisolated extension Item {
         let top = told.map(\.depth).min() ?? 0
         return told.filter { $0.depth <= top + 1 }.map { var h = $0; h.depth -= top; return h }
     }
-    /// The page a chapter starts on. Once a book has been opened its pages have been counted; before that this is a good
-    /// guess, at about 900 letters to a page.
+    /// The page a chapter starts on. Nobody knows until the pages have been counted, which happens the first time a book is open.
     func page(of h: Heading, _ counted: Reader.Numbers?) -> Int? {
         if kind == .pdf { return h.section + 1 }
-        if let counted, let i = contents.filter({ $0.section == h.section }).firstIndex(where: { $0.title == h.title && $0.offset == h.offset }),
-           counted.places.indices.contains(h.section), counted.places[h.section].indices.contains(i) { return counted.cols.prefix(h.section).reduce(0, +) + counted.places[h.section][i] + 1 }
-        guard let lengths, lengths.indices.contains(h.section) else { return nil }
-        return lengths.prefix(h.section).reduce(0) { $0 + max(1, ($1 + 899) / 900) } + h.offset / 900 + 1
+        guard let counted, let i = contents.filter({ $0.section == h.section }).firstIndex(where: { $0.title == h.title && $0.offset == h.offset }),
+              counted.places.indices.contains(h.section), counted.places[h.section].indices.contains(i) else { return nil }
+        return counted.cols.prefix(h.section).reduce(0, +) + counted.places[h.section][i] + 1
     }
     var counted: Reader.Numbers? { (try? JSONDecoder().decode([Reader.Numbers].self, from: Data(contentsOf: folder.appending(path: "pages.json"))))?.first }
     /// "Page 5 of 12", or "34%, about 6 hours left".
