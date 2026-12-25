@@ -83,10 +83,13 @@ enum Fetcher {
     /// Opens the page out of sight, lets it finish, and lifts the article out. Some pages never finish, so it only waits so long.
     private static func capture(_ url: URL) async throws -> Capture {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 420, height: 900))
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        web.alpha = 0.01; web.isUserInteractionEnabled = false
-        window?.insertSubview(web, at: 0)
-        defer { web.stopLoading(); web.removeFromSuperview() }
+        // It has to be in a window to run at full speed. This one is its own, behind the app's, so nothing in the library feels it come or go.
+        final class Backstage: UIViewController { override var prefersStatusBarHidden: Bool { true }; override var prefersHomeIndicatorAutoHidden: Bool { true } }
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map { UIWindow(windowScene: $0) }
+        window?.windowLevel = .normal - 1; window?.isUserInteractionEnabled = false; window?.rootViewController = Backstage()
+        window?.rootViewController?.view.addSubview(web)
+        window?.isHidden = false
+        defer { web.stopLoading(); web.removeFromSuperview(); window?.isHidden = true }
         web.load(request(url))
         return try await withCheckedThrowingContinuation { answer in
             var open = true

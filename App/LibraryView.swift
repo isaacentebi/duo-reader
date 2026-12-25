@@ -407,12 +407,13 @@ private struct AddSlip: View {
     let choose: () -> Void, done: () -> Void
     @State private var words = ""
     @State private var copied = false
+    @FocusState private var writing: Bool
     var body: some View {
         let ready = URL(typed: words) != nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 TextField("", text: $words, prompt: Text("Type or paste a link").foregroundStyle(desk.look.faint.color))
-                    .font(.book(17, italic: true)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.return).onSubmit { add(words) }
+                    .font(.book(17, italic: true)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing)
                     .accessibilityLabel("Link").padding(.leading, 10)
                 if ready { act("Add") { add(words) }.transition(.opacity) }
             }.frame(height: 52).animation(Motion.touch, value: ready)
@@ -432,7 +433,7 @@ private struct AddSlip: View {
     private func paste() {
         Task {
             if let s = try? await UIPasteboard.general.detectedValues(for: [\.probableWebURL]).probableWebURL, !s.isEmpty { add(s) }
-            else { withAnimation(Motion.touch) { copied = false } }
+            else { withAnimation(Motion.touch) { copied = false }; writing = true }     // you said no, or it wasn't one after all
         }
     }
     private func add(_ s: String) {
