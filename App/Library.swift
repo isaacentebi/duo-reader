@@ -325,18 +325,21 @@ extension Item {
             if own != nil { h.depth -= 1 }
             return h
         }.filter { h in
-            h.title.contains(where: \.isLetter) && !h.title.contains(/(?i)^(cover|title ?page|half ?title( page)?|imprint|copyright( page)?|colophon|uncopyright|(table of )?contents)$/)
+            !h.title.contains(/(?i)^(\d+[a-z]?|cover|title ?page|half ?title( page)?|imprint|copyright( page)?|colophon|uncopyright|(table of )?contents)$/)
         }
         let top = told.map(\.depth).min() ?? 0
         return told.filter { $0.depth <= top + 1 }.map { var h = $0; h.depth -= top; return h }
     }
-    /// The page a chapter starts on, counted as a printed book would be, at about 1,800 letters to a page.
-    func page(of h: Heading) -> Int? {
+    /// The page a chapter starts on. Once a book has been opened its pages have been counted; before that this is a good
+    /// guess, at about 900 letters to a page.
+    func page(of h: Heading, _ counted: Reader.Numbers?) -> Int? {
         if kind == .pdf { return h.section + 1 }
-        guard let lengths, let first = chapters.first, lengths.indices.contains(h.section) else { return nil }
-        func before(_ h: Heading) -> Int { lengths[..<h.section].reduce(0, +) + h.offset }
-        return max(0, before(h) - before(first)) / 1800 + 1
+        if let counted, let i = contents.filter({ $0.section == h.section }).firstIndex(where: { $0.title == h.title && $0.offset == h.offset }),
+           counted.places.indices.contains(h.section), counted.places[h.section].indices.contains(i) { return counted.cols.prefix(h.section).reduce(0, +) + counted.places[h.section][i] + 1 }
+        guard let lengths, lengths.indices.contains(h.section) else { return nil }
+        return lengths.prefix(h.section).reduce(0) { $0 + max(1, ($1 + 899) / 900) } + h.offset / 900 + 1
     }
+    var counted: Reader.Numbers? { (try? JSONDecoder().decode([Reader.Numbers].self, from: Data(contentsOf: folder.appending(path: "pages.json"))))?.first }
     /// "Page 5 of 12", or "34%, about 6 hours left".
     var standing: String {
         guard let lengths, !lengths.isEmpty else { return progress > 0 ? "\(Int(progress * 100))%" : "" }

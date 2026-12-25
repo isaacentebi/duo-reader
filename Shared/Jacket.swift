@@ -20,22 +20,23 @@ struct Jacket: View, Animatable {
 
 /// Words and rules in their places, measured in ems. Worked out once and good for every size, so nothing moves as a cover grows.
 struct Setting {
-    var rules = [0.0], lines: [(words: String, base: Double)] = []
+    enum Part { case author, title, source }
+    var rules = [0.0], lines: [(words: String, base: Double, part: Part)] = []
     private let measure: Double
-    private static let lead = 1.26, air = 0.62
+    private static let lead = 1.32, air = 0.66
     private static var known: [String: Setting] = [:]
 
-    static func of(_ author: String, _ title: String, _ source: String, measure: Double, height: Double, rules: Int = 8) -> Setting {
-        let key = "\(author)\n\(title)\n\(source)\n\(measure) \(height) \(rules)"
+    static func of(_ author: String, _ title: String, _ source: String, measure: Double, height: Double) -> Setting {
+        let key = "\(author)\n\(title)\n\(source)\n\(measure) \(height)"
         if let known = known[key] { return known }
-        let made = Setting(author, title, source, measure, height, rules)
+        let made = Setting(author, title, source, measure, height)
         known[key] = made
         return made
     }
 
-    private init(_ author: String, _ title: String, _ source: String, _ measure: Double, _ height: Double, _ count: Int) {
+    private init(_ author: String, _ title: String, _ source: String, _ measure: Double, _ height: Double) {
         self.measure = measure
-        let by = Array(Self.break(author, measure).prefix(2)), foot = Array(Self.break(source, measure).prefix(1))
+        let by = Array(Self.break(author, measure, .author).prefix(3)), foot = Array(Self.break(source, measure, .source).prefix(3))
         func tall(_ n: Int) -> Double { n == 0 ? 0 : Double(n) * Self.lead + Self.air }
         let end = height - tall(foot.count)                                         // where the last rule goes
         let room = max(1, Int((end - tall(by.count) - Self.air - 5 * 0.33) / Self.lead))
@@ -47,27 +48,32 @@ struct Setting {
         if name.count > room { name = Array(name.prefix(room)); name[room - 1] = name[room - 1].trimmingCharacters(in: .punctuationCharacters) + "…" }
 
         var y = 0.0
-        func put(_ block: [String]) { for (i, l) in block.enumerated() { lines.append((l, y + Self.air / 2 + Self.lead * Double(i) + 0.92)) } }
-        for block in [by, name] where !block.isEmpty { put(block); y += tall(block.count); rules.append(y) }
-        let left = max(1, count - rules.count), step = (end - y) / Double(left)
+        func put(_ block: [String], _ part: Part) { for (i, l) in block.enumerated() { lines.append((l, y + Self.air / 2 + Self.lead * Double(i) + 0.95, part)) } }
+        for (block, part) in [(by, Part.author), (name, .title)] where !block.isEmpty { put(block, part); y += tall(block.count); rules.append(y) }
+        let left = 8 - rules.count, step = (end - y) / Double(left)
         for i in 1...left { rules.append(y + step * Double(i)) }
-        y = end; put(foot)
+        y = end; put(foot, .source)
     }
 
     func draw(on page: GraphicsContext, at corner: CGPoint, type: Double, ink: Color, line: Color, ruled: Double = 8) {
         for (i, y) in rules.enumerated() where Double(i) < ruled {
             page.fill(Path(CGRect(x: corner.x, y: ((corner.y + y * type) * 2).rounded() / 2, width: measure * type * min(1, ruled - Double(i)), height: 0.5)), with: .color(line))
         }
-        let font = Font(UIFont.literata(type, 460))
         for l in lines {
-            let words = page.resolve(Text(l.words).font(font).foregroundStyle(ink))
+            let words = page.resolve(Text(l.words).font(Font(Self.face(l.part, type))).foregroundStyle(ink))
             page.draw(words, at: CGPoint(x: corner.x, y: corner.y + l.base * type - words.firstBaseline(in: words.measure(in: CGSize(width: 9999, height: 999)))), anchor: .topLeading)
         }
     }
 
+    /// A title broken into even lines, for setting on its own.
+    static func even(_ title: String, _ measure: Double) -> String { `break`(title, measure).joined(separator: "\n") }
+
+    /// Titles stand upright; names lean.
+    private static func face(_ part: Part, _ size: Double) -> UIFont { .garamond(size, italic: part == .author) }
+
     /// The fewest lines that will do, as even as they'll go, without leaving a small word hanging at the end of one.
-    private static func `break`(_ s: String, _ measure: Double) -> [String] {
-        let font = UIFont.literata(11, 460), room = 11 * measure
+    private static func `break`(_ s: String, _ measure: Double, _ part: Part = .title) -> [String] {
+        let font = face(part, 11), room = 11 * measure
         func wide(_ s: String) -> Double { (s as NSString).size(withAttributes: [.font: font]).width }
         var bits: [(text: String, gap: String)] = []
         for word in s.split(whereSeparator: \.isWhitespace) {
@@ -110,9 +116,9 @@ struct Setting {
 }
 
 extension UIFont {
-    /// Literata at any weight, cut for the size it's seen at.
-    static func literata(_ size: CGFloat, _ weight: Double, italic: Bool = false) -> UIFont {
-        let axes: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: weight), 0x6F70737A: NSNumber(value: min(72, max(7, size * 0.6)))]
-        return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "Literata", .face: italic ? "Italic" : "Regular", UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes]), size: size)
+    /// The app's Garamond, for places `Font.book` can't reach. Sizes are given as they look, as they are there.
+    static func garamond(_ size: CGFloat, italic: Bool = false) -> UIFont {
+        let axes: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: size < 17 ? 440 : 420)]
+        return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: "EB Garamond", .face: italic ? "Italic" : "Regular", UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes]), size: size * 1.19)
     }
 }

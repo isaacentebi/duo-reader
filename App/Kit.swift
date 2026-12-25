@@ -4,7 +4,7 @@ import SwiftUI
 
 extension Font {
     /// One scale for everything. 14 is the floor: smaller letters slow a reader down.
-    static let display = Font.book(35, .medium), title = Font.book(28, .medium), heading = Font.book(22, .semibold)
+    static let display = Font.book(35), title = Font.book(28), heading = Font.book(22, .semibold)
     static let text = Font.book(18), small = Font.book(16), fine = Font.book(14)
     /// Labels that sit above things, in true small capitals. Give them `tracking(1.2)`, or use `Heading`.
     static let label = Font.book(15).smallCaps()
@@ -94,4 +94,17 @@ struct Heading: View {
     let words: String
     init(_ words: String) { self.words = words }
     var body: some View { Text(words).font(.label).tracking(1.2).foregroundStyle(desk.look.faint.color) }
+}
+
+/// A slip of paper lying on the page.
+struct Slip: ViewModifier {
+    @Environment(Desk.self) private var desk
+    func body(content: Content) -> some View {
+        let night = desk.look.night
+        content.background {
+            RoundedRectangle(cornerRadius: 12).fill(desk.look.leaf.color)
+                .shadow(color: .black.opacity(night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(night ? 0.5 : 0.1), radius: 30, y: 14)
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(desk.look.hair.color.opacity(0.7), lineWidth: 0.5) }
+        }
+    }
 }

@@ -81,6 +81,12 @@ function captureArticle() {
       gone.remove()
     }
   }
+  // Plenty of places write a heading as a line in bold.
+  if (!paper) box.querySelectorAll('p').forEach(p => {
+    const t = tidy(p.textContent), b = p.children.length === 1 && p.querySelector(':scope > b, :scope > strong')
+    if (!b || tidy(b.textContent) !== t || t.length > 90 || /[.,;:]$/.test(t) || !/\p{L}/u.test(t)) return
+    const h = box.createElement('h3'); h.textContent = t; p.replaceWith(h)
+  })
   box.querySelectorAll('img').forEach(img => {
     if (!/^https?:/.test(img.src)) return img.src.startsWith('data:') || img.remove()
     images.push(img.src)

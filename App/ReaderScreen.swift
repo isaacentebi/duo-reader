@@ -150,7 +150,7 @@ private struct PageHost: UIViewRepresentable {
 
 /// Where two pages meet. The left page rolls down into the spine and loses the light; the right one rises out of it and
 /// catches some. Closing the phone deepens it, with your hands.
-private struct Gutter: View {
+struct Gutter: View {
     @Environment(Desk.self) private var desk
     @State private var bend = 0.0
     var body: some View {
