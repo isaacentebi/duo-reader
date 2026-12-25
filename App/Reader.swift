@@ -70,7 +70,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// What a highlight speaks to elsewhere. Set by the commonplace book.
     var ties: Set<String> = []
 
-    private var pace = UserDefaults.standard.object(forKey: "pace") as? Double ?? 1100   // characters a minute
+    private var pace = UserDefaults.standard.object(forKey: "reading pace") as? Double ?? 1100   // characters a minute
     private var turned: (at: Date, end: Int)?
 
     init(_ item: Item, library: Library) {
@@ -103,7 +103,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
             // Learn your pace from real page turns, ignoring skims and coffee breaks.
-            if minutes > 0.08, minutes < 5, read > 200 { pace = pace * 0.88 + (read / minutes) * 0.12; UserDefaults.standard.set(pace, forKey: "pace") }
+            if minutes > 0.08, minutes < 5, read > 200, read / minutes < 2600 { pace = pace * 0.88 + (read / minutes) * 0.12; UserDefaults.standard.set(pace, forKey: "reading pace") }
         }
         turned = (.now, end)
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
@@ -207,7 +207,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func think(_ words: String, on id: String) {
         guard let i = item.marks.firstIndex(where: { $0.id == id }) else { return }
         item.marks[i].thought = words.isEmpty ? nil : words
-        pages.paint(item.marks); library.keep(item)
+        pages.paint(item.marks); library.save(item)
     }
 
     var chapter: String { item.chapter(at: item.place) }
@@ -248,13 +248,20 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     func open() { withAnimation(Motion.settle) { talking = true; chrome = false; held = nil } }
 
+    /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
     func mark(_ p: Passage, talk: Bool) {
-        item.marks.append(.init(section: p.section, start: p.start, end: p.end, text: p.text, talk: talk))
-        pages.paint(item.marks); library.keep(item)
+        if let i = item.marks.firstIndex(where: { $0.section == p.section && $0.start == p.start && $0.end == p.end }) {
+            if talk { item.marks[i].asked = true }
+        } else {
+            var mark = Item.Mark(section: p.section, start: p.start, end: p.end, text: p.text, talk: talk)
+            if talk { mark.asked = true }
+            item.marks.append(mark)
+        }
+        pages.paint(item.marks); library.save(item)
     }
     func unmark(_ id: String) {
         item.marks.removeAll { $0.id == id }
-        pages.paint(item.marks); library.keep(item)
+        pages.paint(item.marks); library.save(item)
     }
 
     /// Finds words anywhere in the book, forgiving quote marks and spacing.

@@ -6,6 +6,7 @@ struct MarkSlip: View {
     @Environment(Commonplace.self) private var commonplace
     let reader: Reader, held: Reader.Held
     @State private var thought = ""
+    @State private var sharing = false
     @FocusState private var writing: Bool
 
     var body: some View {
@@ -23,11 +24,11 @@ struct MarkSlip: View {
                 .submitLabel(.done).onSubmit { writing = false }
             Rule().padding(.horizontal, 20)
             HStack(spacing: 0) {
-                act("Ask") { reader.unmark(held.mark.id); reader.act(.ask, on: passage) }
+                act("Ask") { reader.act(.ask, on: passage) }
                 Spacer()
                 act("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
                 Spacer()
-                ShareLink(item: "“\(held.mark.text)”\n\n\(reader.item.author.isEmpty ? "" : reader.item.author + ", ")\(reader.item.title)") { face("Share") }.buttonStyle(Press())
+                act("Share") { sharing = true }
                 Spacer()
                 act("Remove") { let id = held.mark.id; drop(); reader.unmark(id) }
             }.padding(.horizontal, 10)
@@ -38,6 +39,7 @@ struct MarkSlip: View {
                 .shadow(color: .black.opacity(desk.look.night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.1), radius: 30, y: 14)
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(desk.look.hair.color.opacity(0.7), lineWidth: 0.5) }
         }
+        .sheet(isPresented: $sharing) { SharePassage(passage: .init(mark: held.mark, item: reader.item, place: reader.item.whereabouts(.init(section: held.mark.section, offset: held.mark.start)))) }
         .onAppear { thought = held.mark.thought ?? "" }
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }

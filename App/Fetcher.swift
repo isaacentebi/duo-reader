@@ -6,12 +6,27 @@ nonisolated struct Capture: Codable {
     var url: String
     var title, byline, site, date, lang, html: String?
     var paper: Bool?
+    /// The site says there's nothing at this address.
+    var missing: Bool?
     var images: [String]?
 }
 
 /// Turns a link into something to read.
 enum Fetcher {
     struct Problem: LocalizedError { var errorDescription: String? { "There was no article to read on that page." } }
+
+    /// What went wrong, in one plain sentence.
+    static func words(for error: Error, _ link: URL?) -> String {
+        let site = link?.site ?? "that address"
+        guard let e = error as? URLError else { return (error as? LocalizedError)?.errorDescription ?? "Folio couldn’t read this one." }
+        return switch e.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: "You’re offline, so \(site) will have to wait."
+        case .cannotFindHost, .dnsLookupFailed, .badURL, .unsupportedURL: "There’s no page at \(site)."
+        case .fileDoesNotExist: "That page isn’t on \(site) any more."
+        case .timedOut: "\(site) took too long to answer."
+        default: "Folio couldn’t reach \(site)."
+        }
+    }
 
     static func arxivID(_ url: URL) -> String? {
         guard let host = url.host(), host.hasSuffix("arxiv.org") else { return nil }
@@ -21,6 +36,7 @@ enum Fetcher {
     static func item(from url: URL) async throws -> Item {
         if let id = arxivID(url) { return try await arxiv(id) }
         let (file, response) = try await URLSession.shared.download(for: request(url))
+        if let code = (response as? HTTPURLResponse)?.statusCode, code == 404 || code == 410 { throw URLError(.fileDoesNotExist) }
         switch response.mimeType {
         case "application/pdf": return try await pdf(file, link: url, name: response.suggestedFilename)
         case "application/epub+zip": return try await Library.book(file)
@@ -52,35 +68,58 @@ enum Fetcher {
             return try await article(page)
         }
         let (file, _) = try await URLSession.shared.download(for: request(URL(string: "https://arxiv.org/pdf/\(id)")!))
-        let xml = try? await URLSession.shared.download(from: URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!).0
-        let entry = xml.flatMap(Node.read)?.first("entry")
-        return try await pdf(file, link: abs, name: "\(id).pdf", title: entry?.first("title")?.words, author: entry?.all("author").map(\.words).joined(separator: ", ") ?? "")
+        let known = await card(id)
+        return try await pdf(file, link: abs, name: "\(id).pdf", title: known?.title, author: known?.author ?? "")
     }
 
-    /// Opens the page out of sight, lets it finish, and lifts the article out.
+    /// What arXiv has on file about a paper.
+    static func card(_ id: String) async -> (title: String, author: String)? {
+        var ask = URLRequest(url: URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!)
+        ask.timeoutInterval = 8
+        guard let xml = try? await URLSession.shared.download(for: ask).0, let entry = Node.read(xml)?.first("entry"), let title = entry.first("title")?.words, !title.isEmpty else { return nil }
+        return (title, entry.all("author").map(\.words).joined(separator: ", "))
+    }
+
+    /// Opens the page out of sight, lets it finish, and lifts the article out. Some pages never finish, so it only waits so long.
     private static func capture(_ url: URL) async throws -> Capture {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 420, height: 900))
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        web.alpha = 0.01; web.isUserInteractionEnabled = false
-        window?.insertSubview(web, at: 0)
-        defer { web.stopLoading(); web.removeFromSuperview() }
+        // It has to be in a window to run at full speed. This one is its own, behind the app's, so nothing in the library feels it come or go.
+        final class Backstage: UIViewController { override var prefersStatusBarHidden: Bool { true }; override var prefersHomeIndicatorAutoHidden: Bool { true } }
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map { UIWindow(windowScene: $0) }
+        window?.windowLevel = .normal - 1; window?.isUserInteractionEnabled = false; window?.rootViewController = Backstage()
+        window?.rootViewController?.view.addSubview(web)
+        window?.isHidden = false
+        defer { web.stopLoading(); web.removeFromSuperview(); window?.isHidden = true }
         web.load(request(url))
+        return try await withCheckedThrowingContinuation { answer in
+            var open = true
+            func settle(_ r: Result<Capture, Error>) { if open { open = false; answer.resume(with: r) } }
+            let look = Task { do { settle(.success(try await lift(from: web))) } catch { settle(.failure(error)) } }
+            Task { try? await Task.sleep(for: .seconds(35)); look.cancel(); settle(.failure(URLError(.timedOut))) }
+        }
+    }
+
+    private static func lift(from web: WKWebView) async throws -> Capture {
         let folder = Bundle.main.url(forResource: "Web", withExtension: nil)!
         let script = try ["Readability.js", "capture.js"].map { try String(contentsOf: folder.appending(path: $0), encoding: .utf8) }.joined(separator: "\n")
-        var found: Capture?
+        var found: Capture?, still = 0
         // Take the first good answer, then look once more in case the page was still filling in.
-        for _ in 0..<40 {
+        while true {
             try await Task.sleep(for: .milliseconds(500))
             guard (try? await web.evaluateJavaScript("document.readyState")) as? String != "loading", web.url != nil, web.url?.scheme != "about" else { continue }
             let json = try? await web.callAsyncJavaScript(script + "\nreturn JSON.stringify(captureArticle())", arguments: [:], in: nil, contentWorld: .defaultClient) as? String
             let page = json.flatMap { try? JSONDecoder().decode(Capture.self, from: Data($0.utf8)) }
-            if let html = page?.html, html.count > 400 {
+            if let html = page?.html {
                 if let last = found?.html, html.count <= last.count { return found! }
                 found = page
-            } else if !web.isLoading, found != nil { break }
+            } else if let found { return found }
+            else if !web.isLoading {
+                // Finished, and nothing to read. Give it a few seconds in case it draws itself late.
+                still += 1
+                if page?.missing == true, still > 1 { throw URLError(.fileDoesNotExist) }
+                if still > 12 { throw Problem() }
+            }
         }
-        guard let found else { throw Problem() }
-        return found
     }
 
     static func article(_ page: Capture) async throws -> Item {
@@ -114,6 +153,7 @@ enum Fetcher {
         <html xmlns="http://www.w3.org/1999/xhtml" lang="\(item.language)"><head><title>\(plain(item.title))</title></head>
         <body><h1>\(plain(item.title))</h1><p class="byline">\(plain(line))</p>\(html)</body></html>
         """.utf8).write(to: files.appending(path: "index.xhtml"))
+        item.lengths = await Library.lengths(item)
         return item
     }
 }

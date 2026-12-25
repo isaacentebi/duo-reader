@@ -1,5 +1,6 @@
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 nonisolated struct Item: Codable, Identifiable, Hashable {
     enum Kind: String, Codable { case book, article, paper, pdf }
@@ -15,6 +16,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
         var end: Int
         var text: String
         var talk = false
+        /// You asked about a passage you had already highlighted.
+        var asked: Bool?
         var date = Date.now
     }
 
@@ -37,11 +40,18 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var marks: [Mark] = []
     /// The book is off the shelf, but what you marked in it is kept.
     var gone: Bool?
+    /// How many characters each part holds (a page, in a PDF), so a book can say how long it is before it's been opened.
+    var lengths: [Int]?
 
     var folder: URL { Library.root.appending(path: id) }
     var files: URL { folder.appending(path: "files") }
     var coverURL: URL? { cover.map { files.appending(path: $0) } }
     var byline: String { author.isEmpty ? site : author }
+
+    /// Academic work, however it arrived. A PDF counts when it came from arXiv or is too short to be a book.
+    var isPaper: Bool { kind == .paper || (kind == .pdf && (link?.host()?.hasSuffix("arxiv.org") == true || (lengths?.count ?? 0) <= 60)) }
+    /// Who wrote it, short enough for a cover.
+    var writers: String { Jacket.names(author) }
 
     /// The headings a place sits under, outermost first.
     func headings(at place: Place) -> [Heading] {
@@ -55,33 +65,64 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }
 
+/// Something on its way in. It holds its place on the shelf until it's ready to read.
+struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?; var trouble: String? }
+
 @Observable final class Library {
     nonisolated static let root = URL.applicationSupportDirectory.appending(path: "Books")
-    /// Everything ever read. `items` is what's on the shelf.
+    /// Everything ever read, as it is right now.
     private(set) var all: [Item] = []
-    var items: [Item] { all.filter { $0.gone != true } }
-    var working: [String] = []      // what's being brought in right now
-    var problem: String?
+
+    /// What the library shows. It holds perfectly still while a book is open, whatever happens to `all`.
+    struct Shelf: Equatable { var items: [Item] = [], arriving: [Arrival] = [] }
+    private(set) var shelf = Shelf()
+    var items: [Item] { shelf.items }
+    @ObservationIgnored private var coming: [Arrival] = []
+    @ObservationIgnored var reading = false { didSet { if !reading { arrange() } } }
+    /// A finished thing keeps the place it was given while it was on its way, so the one turns into the other.
+    @ObservationIgnored private var places: [String: String] = [:]
+    func place(_ item: Item) -> String { places[item.id] ?? item.id }
+
     var arrived: Item?              // a book just opened from another app
 
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? []
         all = folders.compactMap { try? JSONDecoder().decode(Item.self, from: Data(contentsOf: $0.appending(path: "item.json"))) }
-        sort()
-        if folders.isEmpty, let gift = Bundle.main.url(forResource: "beyond-good-and-evil", withExtension: "epub") {
+        arrange()
+        Plates.shared.warm(items)
+        measure()
+        if folders.isEmpty, !UserDefaults.standard.bool(forKey: "gift"), let gift = Bundle.main.url(forResource: "beyond-good-and-evil", withExtension: "epub") {
+            UserDefaults.standard.set(true, forKey: "gift")
             Task { await add(file: gift) }
         }
     }
 
-    private func sort() { all.sort { ($0.opened ?? $0.added) > ($1.opened ?? $1.added) } }
+    /// Last opened first; something new goes in front until you open something else.
+    private func arrange() {
+        guard !reading else { return }
+        func last(_ i: Item) -> Date { max(i.opened ?? i.added, i.added) }
+        let now = Shelf(items: all.filter { $0.gone != true }.sorted { last($0) > last($1) }, arriving: coming)
+        if now != shelf { shelf = now }
+    }
 
-    func item(_ id: String) -> Item? { items.first { $0.id == id } }
+    func item(_ id: String) -> Item? { all.first { $0.id == id && $0.gone != true } }
 
     func save(_ item: Item) {
         if let i = all.firstIndex(where: { $0.id == item.id }) { all[i] = item } else { all.append(item) }
-        sort()
+        arrange()
         keep(item)
+    }
+
+    /// Books that came in before we knew how long they were.
+    private func measure() {
+        for item in all where item.lengths == nil && item.gone != true {
+            Task {
+                let found = await Self.lengths(item)
+                guard var now = self.item(item.id), !found.isEmpty else { return }
+                now.lengths = found; save(now)
+            }
+        }
     }
 
     private nonisolated static let disk = DispatchQueue(label: "folio.disk", qos: .utility)
@@ -90,28 +131,31 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
         Self.disk.async { try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic) }
     }
 
+    /// Takes a book off the shelf. If you marked anything in it, the marks are kept.
     func remove(_ item: Item) {
-        guard var kept = all.first(where: { $0.id == item.id }), !kept.marks.isEmpty else {
+        guard var kept = all.first(where: { $0.id == item.id }) else { return }
+        if kept.marks.isEmpty {
             all.removeAll { $0.id == item.id }
-            try? FileManager.default.removeItem(at: item.folder)
-            return
+            arrange()
+            Self.disk.async { try? FileManager.default.removeItem(at: item.folder) }
+        } else {
+            kept.gone = true
+            save(kept)
+            Self.disk.async { try? FileManager.default.removeItem(at: item.files) }
         }
-        kept.gone = true
-        save(kept)
-        try? FileManager.default.removeItem(at: item.files)
     }
 
     // MARK: Bringing things in
 
     func collect() async {
         for note in Inbox.empty() {
-            if note.isLink { if let url = URL(string: note.body) { await add(link: url) } }
-            else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { await add(page: page) }
+            if note.isLink { if let url = URL(string: note.body) { Task { await add(link: url) } } }
+            else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { Task { await add(page: page) } }
         }
     }
 
     @discardableResult func add(file: URL) async -> Item? {
-        await bring(file.deletingPathExtension().lastPathComponent) {
+        await bring(Self.spoken(file.deletingPathExtension().lastPathComponent), nil) {
             let open = file.startAccessingSecurityScopedResource()
             defer { if open { file.stopAccessingSecurityScopedResource() } }
             return try await file.pathExtension.lowercased() == "pdf" ? Self.pdf(file) : Self.book(file)
@@ -119,28 +163,72 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
     }
 
     func add(link: URL) async {
-        await bring(link.host() ?? "link") { try await Fetcher.item(from: link) }
+        await bring(link.site, link) { try await Fetcher.item(from: link) }
     }
 
     func add(page: Capture) async {
-        await bring(page.title ?? "page") {
-            guard let url = URL(string: page.url) else { throw URLError(.badURL) }
+        let link = URL(string: page.url)
+        await bring(page.title ?? link?.site ?? "", link) {
+            guard let link else { throw URLError(.badURL) }
             // Papers have better sources than whatever page happened to be open.
-            if page.html == nil || Fetcher.arxivID(url) != nil { return try await Fetcher.item(from: url) }
+            if page.html == nil || Fetcher.arxivID(link) != nil { return try await Fetcher.item(from: link) }
             return try await Fetcher.article(page)
         }
     }
 
-    @discardableResult private func bring(_ name: String, _ make: () async throws -> Item) async -> Item? {
-        working.append(name)
-        defer { working.removeAll { $0 == name } }
+    @discardableResult private func bring(_ name: String, _ link: URL?, _ make: () async throws -> Item) async -> Item? {
+        if let link, coming.contains(where: { $0.link == link && $0.trouble == nil }) { return nil }
+        let arrival = Arrival(name: name, link: link)
+        coming.removeAll { $0.link != nil && $0.link == link }
+        coming.insert(arrival, at: 0)
+        withAnimation(Motion.settle) { arrange() }
         do {
-            let item = try await make()
-            if let link = item.link, let old = all.first(where: { $0.link == link }), old.marks.isEmpty { remove(old) }
-            withAnimation { save(item) }
+            var item = try await make()
+            if let link = item.link, let old = all.first(where: { $0.link == link && $0.kind == item.kind && $0.gone != true }) {
+                // It's already here. If you've started or marked it, that's the one to keep; otherwise the fresh copy takes over.
+                if old.marks.isEmpty, old.progress < 0.005 { all.removeAll { $0.id == old.id }; Self.disk.async { try? FileManager.default.removeItem(at: old.folder) } }
+                else { try? FileManager.default.removeItem(at: item.folder); item = old; item.added = .now }
+            }
+            _ = await Plates.shared.make(item)
+            places[item.id] = arrival.id
+            coming.removeAll { $0.id == arrival.id }
+            withAnimation(Motion.settle) { save(item) }
+            if !reading { Feel.keep() }
             return item
-        } catch { problem = "Couldn't add \(name). \(error.localizedDescription)"; return nil }
+        } catch {
+            if let i = coming.firstIndex(where: { $0.id == arrival.id }) { coming[i].trouble = Fetcher.words(for: error, link) }
+            withAnimation(Motion.settle) { arrange() }
+            return nil
+        }
     }
+
+    /// Takes whatever was dropped on the page.
+    func take(_ things: [NSItemProvider]) -> Bool {
+        var took = false
+        for thing in things {
+            if let kind = [UTType.epub, .pdf].first(where: { thing.hasItemConformingToTypeIdentifier($0.identifier) }) {
+                took = true
+                _ = thing.loadFileRepresentation(for: kind) { file, _, _ in
+                    guard let file else { return }
+                    // The dropped file is only lent to us until this returns.
+                    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), copy = folder.appending(path: thing.suggestedName ?? file.lastPathComponent).deletingPathExtension().appendingPathExtension(for: kind)
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    guard (try? FileManager.default.copyItem(at: file, to: copy)) != nil else { return }
+                    Task { @MainActor in await self.add(file: copy); try? FileManager.default.removeItem(at: folder) }
+                }
+            } else if thing.canLoadObject(ofClass: URL.self) || thing.canLoadObject(ofClass: String.self) {
+                took = true
+                _ = thing.loadObject(ofClass: String.self) { words, _ in
+                    guard let words, let url = URL(typed: words) else { return }
+                    Task { @MainActor in await self.add(link: url) }
+                }
+            }
+        }
+        return took
+    }
+
+    /// Clears away something that didn't arrive.
+    func forget(_ arrival: Arrival) { coming.removeAll { $0.id == arrival.id }; withAnimation(Motion.settle) { arrange() } }
 
     @concurrent nonisolated static func book(_ file: URL) async throws -> Item {
         var item = Item(kind: .book, title: file.deletingPathExtension().lastPathComponent)
@@ -148,9 +236,12 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
             try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
             try Zip.extract(file, to: item.files)
             let epub = try Epub(folder: item.files)
-            if !epub.title.isEmpty { item.title = epub.title }
+            if !epub.title.isEmpty { item.title = epub.title.curled.calm }
             item.author = epub.author; item.language = epub.language; item.cover = epub.cover
-            item.spine = epub.spine; item.contents = epub.contents; item.place.section = epub.start
+            item.spine = epub.spine; item.contents = epub.contents
+            // Not every file says where the book begins. Failing that, it's the first thing on the contents page.
+            item.place.section = epub.start > 0 ? epub.start : item.chapters.first?.section ?? 0
+            item.lengths = await lengths(item)
             return item
         } catch { try? FileManager.default.removeItem(at: item.folder); throw error }
     }
@@ -158,14 +249,26 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
     @concurrent nonisolated static func pdf(_ file: URL, title: String? = nil, author: String = "", link: URL? = nil) async throws -> Item {
         guard let doc = PDFDocument(url: file) else { throw Zip.Problem() }
         let info = doc.documentAttributes ?? [:]
-        let named = (info[PDFDocumentAttribute.titleAttribute] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
-        var item = Item(kind: .pdf, title: title ?? (named.count > 3 ? named : file.deletingPathExtension().lastPathComponent), link: link)
-        item.author = author.isEmpty ? (info[PDFDocumentAttribute.authorAttribute] as? String ?? "") : author
+        func said(_ key: PDFDocumentAttribute) -> String { (info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        // A paper from arXiv says so down the side of its first page, which is enough to know exactly what it is.
+        var title = title, author = author, link = link
+        if link == nil, let id = doc.page(at: 0)?.string?.firstMatch(of: /arXiv:\s?(\d{4}\.\d{4,5}|[a-z\-.]+\/\d{7})/).map({ String($0.1) }) {
+            link = URL(string: "https://arxiv.org/abs/\(id)")
+            if let known = await Fetcher.card(id) { title = known.title; author = known.author }
+        }
+        // The name in the file is often a leftover ("Microsoft Word - draft3.doc"); the big letters on page one aren't.
+        let named = said(.titleAttribute), junk = named.count < 4 || named.contains(/(?i)^(microsoft |untitled|slide|layout|pii:|doi:)|\.(docx?|pdf|tex|dvi|indd|rtf|qxd)\b|^[\w.\-\/]*\d[\w.\-\/]*$/)
+        var item = Item(kind: .pdf, title: (title ?? (junk ? doc.page(at: 0).flatMap(headline) ?? spoken(file.deletingPathExtension().lastPathComponent) : named)).curled.calm, link: link)
+        // One word in the author's place is nearly always whoever's computer it was.
+        item.author = author.isEmpty ? (said(.authorAttribute).contains(" ") ? said(.authorAttribute) : "") : author
         try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: file, to: item.files.appending(path: "document.pdf"))
-        if let page = doc.page(at: 0) {
-            try? page.thumbnail(of: CGSize(width: 600, height: 900), for: .cropBox).jpegData(compressionQuality: 0.8)?
-                .write(to: item.files.appending(path: "cover.jpg"))
+        let pages = (0..<doc.pageCount).map { SectionText(title: "Page \($0 + 1)", text: doc.page(at: $0)?.string ?? "") }
+        try JSONEncoder().encode(pages).write(to: item.folder.appending(path: "text.json"))
+        item.lengths = pages.map(\.text.count)
+        // A book's first page is usually its cover. A paper's is just page one, and gets a cover of its own.
+        if !item.isPaper, let first = doc.page(at: 0), pages[0].text.count < 300 {
+            try? first.thumbnail(of: CGSize(width: 900, height: 1350), for: .cropBox).jpegData(compressionQuality: 0.85)?.write(to: item.files.appending(path: "cover.jpg"))
             item.cover = "cover.jpg"
         }
         func visit(_ node: PDFOutline, _ depth: Int) {
@@ -176,8 +279,107 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
             }
         }
         doc.outlineRoot.map { visit($0, 0) }
-        let pages = (0..<doc.pageCount).map { SectionText(title: "Page \($0 + 1)", text: doc.page(at: $0)?.string ?? "") }
-        try JSONEncoder().encode(pages).write(to: item.folder.appending(path: "text.json"))
         return item
+    }
+
+    /// The largest words near the top of a page.
+    private nonisolated static func headline(_ page: PDFPage) -> String? {
+        guard let text = page.attributedString?.attributedSubstring(from: NSRange(location: 0, length: min(1500, page.attributedString?.length ?? 0))), text.length > 0 else { return nil }
+        var runs: [(size: Double, words: String)] = []
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, range, _ in
+            let size = ((font as? UIFont)?.pointSize ?? 0).rounded(), words = (text.string as NSString).substring(with: range)
+            if let last = runs.last, last.size == size || words.allSatisfy(\.isWhitespace) { runs[runs.count - 1].words += words } else { runs.append((size, words)) }
+        }
+        let tidy = runs.map { (size: $0.size, words: $0.words.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }.filter { (8...220).contains($0.words.count) && $0.words.contains(" ") && !$0.words.hasPrefix("arXiv:") }
+        guard let top = tidy.map(\.size).max(), let body = tidy.map(\.size).min(), top > body * 1.12 else { return nil }
+        return tidy.first { $0.size == top }?.words
+    }
+
+    /// "attention_is_all-you-need" as you'd say it.
+    nonisolated static func spoken(_ name: String) -> String {
+        guard !name.contains(" ") else { return name }
+        let words = name.replacing(/[_\-]+/, with: " ").trimmingCharacters(in: .whitespaces)
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// Counts the letters in each part of a book without laying any of it out.
+    @concurrent nonisolated static func lengths(_ item: Item) async -> [Int] {
+        if item.kind == .pdf { return (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: item.folder.appending(path: "text.json"))))?.map(\.text.count) ?? [] }
+        return item.spine.map { file in
+            guard let data = try? Data(contentsOf: item.files.appending(path: file)) else { return 0 }
+            return data.withUnsafeBytes { bytes in
+                let body = data.firstRange(of: Data("<body".utf8))?.lowerBound ?? 0
+                var n = 0, tag = false, space = true
+                for b in bytes[body...] {
+                    if b == 0x3C { tag = true } else if b == 0x3E { tag = false }
+                    else if !tag, b & 0xC0 != 0x80 { let blank = b <= 0x20; if !blank || !space { n += 1 }; space = blank }
+                }
+                return n
+            }
+        }
+    }
+}
+
+nonisolated extension Item {
+    /// A contents page as a printer would set it: chapters, and what's directly inside them. No title page, imprint or
+    /// colophon, no numbered paragraphs.
+    var chapters: [Heading] {
+        // Some books list themselves and hang their chapters underneath. The chapters move up.
+        var own: Int?
+        let told = contents.compactMap { h -> Heading? in
+            var h = h
+            if let at = own, h.depth <= at { own = nil }
+            if h.title == title { own = h.depth; return nil }
+            if own != nil { h.depth -= 1 }
+            return h
+        }.filter { h in
+            !h.title.contains(/(?i)^(\d+[a-z]?|cover|title ?page|half ?title( page)?|imprint|copyright( page)?|colophon|uncopyright|(table of )?contents)$/)
+        }
+        let top = told.map(\.depth).min() ?? 0
+        return told.filter { $0.depth <= top + 1 }.map { var h = $0; h.depth -= top; return h }
+    }
+    /// The page a chapter starts on. Nobody knows until the pages have been counted, which happens the first time a book is open.
+    func page(of h: Heading, _ counted: Reader.Numbers?) -> Int? {
+        if kind == .pdf { return h.section + 1 }
+        guard let counted, let i = contents.filter({ $0.section == h.section }).firstIndex(where: { $0.title == h.title && $0.offset == h.offset }),
+              counted.places.indices.contains(h.section), counted.places[h.section].indices.contains(i) else { return nil }
+        return counted.cols.prefix(h.section).reduce(0, +) + counted.places[h.section][i] + 1
+    }
+    var counted: Reader.Numbers? { (try? JSONDecoder().decode([Reader.Numbers].self, from: Data(contentsOf: folder.appending(path: "pages.json"))))?.first }
+    /// "Page 5 of 12", or "34%, about 6 hours left".
+    var standing: String {
+        guard let lengths, !lengths.isEmpty else { return progress > 0 ? "\(Int(progress * 100))%" : "" }
+        if kind == .pdf { return opened == nil ? "\(lengths.count) pages" : "Page \(place.section + 1) of \(lengths.count)" }
+        let pace = UserDefaults.standard.object(forKey: "reading pace") as? Double ?? 1100
+        let minutes = Double(lengths.reduce(0, +)) * (1 - progress) / pace, hours = Int((minutes / 60).rounded())
+        let left = minutes >= 90 ? "about \(hours) hours" : minutes >= 50 ? "about an hour" : "\(max(1, Int(minutes.rounded()))) min"
+        return progress < 0.005 ? left.prefix(1).uppercased() + left.dropFirst() : "\(Int(progress * 100))%, \(left) left"
+    }
+}
+
+nonisolated extension String {
+    /// Apostrophes and quotation marks as a printer has them.
+    var curled: String {
+        replacing(/(^|[\s(\[—–-])"/) { "\($0.1)“" }.replacing("\"", with: "”").replacing(/(^|[\s(\[—–“-])'/) { "\($0.1)‘" }.replacing("'", with: "’")
+    }
+}
+
+nonisolated extension String {
+    /// A title that shouts, said normally.
+    var calm: String {
+        guard contains(" "), contains(where: \.isLetter), !contains(where: \.isLowercase) else { return self }
+        let small: Set = ["a", "an", "the", "of", "to", "in", "on", "and", "or", "for", "by", "at", "with", "as", "from"]
+        return lowercased().split(separator: " ").enumerated().map { $0 > 0 && small.contains(String($1)) ? String($1) : $1.prefix(1).uppercased() + $1.dropFirst() }.joined(separator: " ")
+    }
+}
+
+nonisolated extension URL {
+    var site: String { (host() ?? absoluteString).replacing(/^(www|m)\./, with: "") }
+    /// A link as people type and paste them: with or without the beginning, or in the middle of a sentence.
+    init?(typed words: String) {
+        let all = NSRange(words.startIndex..., in: words)
+        guard let found = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue).firstMatch(in: words, range: all)?.url, ["http", "https"].contains(found.scheme) else { return nil }
+        // Anything without a beginning is tried the safe way first.
+        self = found.scheme == "http" && !words.contains("http://") ? URL(string: found.absoluteString.replacing("http://", with: "https://", maxReplacements: 1)) ?? found : found
     }
 }
