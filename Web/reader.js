@@ -238,6 +238,7 @@ function shrink(s) {
 function grid(s) {
   const L = parseFloat(root.style.getPropertyValue('--line')), up = v => Math.ceil(v / L - .02) * L, near = v => Math.min(2, Math.round(v / L)) * L
   const body = parseFloat(getComputedStyle(s.flow).fontSize), jobs = []
+  const tallPage = parseFloat(root.style.getPropertyValue('--h')) > 17 * L
   let below = false          // right under a heading, whose own space is the only space there is
   const visit = el => {
     const c = getComputedStyle(el)
@@ -247,7 +248,7 @@ function grid(s) {
     if (wraps) { jobs.push([el, below ? 0 : near(top), near(bottom)]); kids.forEach(visit); return }
     const plain = Math.abs(parseFloat(c.fontSize) - body) < body * .3 && !el.querySelector('img, table, math, svg') && !/^(h[1-6]|hgroup|figure|table|hr|img|header)$/.test(el.localName)
     const h = el.getBoundingClientRect().height
-    if (el.classList.contains('opening')) { jobs.push([el, (book.web ? 0 : 4) * L, up(h + 1.5 * L) - h]); below = true; return }
+    if (el.classList.contains('opening')) { jobs.push([el, (book.web ? 0 : tallPage ? 4 : 1) * L, up(h + 1.5 * L) - h]); below = true; return }
     if (/^(h[1-6]|hgroup)$/.test(el.localName)) { jobs.push([el, below ? 0 : 2 * L, up(h + .7 * L) - h]); below = true; return }
     // Body lines are already on the grid. Anything else is given enough room below to put the next line back on it.
     const even = plain && Math.abs(h / L - Math.round(h / L)) < .03, z = parseFloat(el.style.zoom) || 1
@@ -293,9 +294,10 @@ function paginate(s) {
     if (a.n > 3 && a.k === a.n - 1) k--
     if (atoms[k].k === 1) k--
     // A chapter's first capital stands beside three lines, and they all stay with it.
-    if (atoms[k].k > 0 && atoms[k].k < 3 && atoms[k].el.parentElement.classList.contains('initial')) k -= atoms[k].k
+    let first = i
+    if (atoms[k].k < 3 && atoms[k].el.parentElement.classList.contains('initial')) first = k -= atoms[k].k
     while (k > from && atoms[k - 1].keep) k--
-    if (k <= from) k = i
+    if (k <= from) k = first > from ? first : i
     if (k === from && a.rows > R) { top = a.row + a.rows; from = i + 1; continue }
     breaks.push(atoms[k].el); top = atoms[k].row; from = k; i = k
   }
