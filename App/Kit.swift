@@ -73,7 +73,7 @@ struct InkButton: View {
     init(_ words: String, action: @escaping () -> Void) { self.words = words; self.action = action }
     var body: some View {
         Button(action: action) {
-            Text(words).font(.book(18, .medium)).foregroundStyle(desk.look.paper.color).padding(.horizontal, 26).frame(minHeight: 48).background(desk.look.ink.color, in: .capsule)
+            Text(words).font(.book(18, .medium)).lineLimit(1).foregroundStyle(desk.look.paper.color).padding(.horizontal, 26).frame(minHeight: 48).background(desk.look.ink.color, in: .capsule)
         }.buttonStyle(Press())
     }
 }
@@ -103,6 +103,128 @@ struct Heading: View {
     let words: String
     init(_ words: String) { self.words = words }
     var body: some View { Text(words).font(.label).tracking(1.2).foregroundStyle(desk.look.faint.color) }
+}
+
+/// One of a few words to choose from. The chosen one is in full ink over a printed rule.
+struct Choice: View {
+    @Environment(Desk.self) private var desk
+    let words: String
+    var on = false, font = Font.text, tracking = 0.0
+    let action: () -> Void
+    var body: some View {
+        Button { if !on { Feel.notch() }; action() } label: {
+            Text(words).font(font).tracking(tracking).lineLimit(1).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color).fixedSize()
+                .padding(.bottom, 1).overlay(alignment: .bottom) { Rectangle().fill(desk.look.ink.color).frame(height: 0.75).scaleEffect(x: on ? 1 : 0, anchor: .leading) }
+                .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(Press()).animation(Motion.touch, value: on).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Something you can do, said in a word.
+struct Act: View {
+    @Environment(Desk.self) private var desk
+    let words: String
+    var quiet = false, font = Font.small
+    let action: () -> Void
+    init(_ words: String, quiet: Bool = false, font: Font = .small, action: @escaping () -> Void) { self.words = words; self.quiet = quiet; self.font = font; self.action = action }
+    var body: some View {
+        Button(action: action) { Text(words).font(font).lineLimit(1).fixedSize().foregroundStyle(quiet ? desk.look.faint.color : desk.look.ink.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press())
+    }
+}
+
+/// A value on a printed scale: a rule with notches you can feel, the longest one being where it started. The mark follows
+/// your finger exactly; the value moves only from notch to notch.
+struct Scale<Mark: View>: View {
+    @Environment(Desk.self) private var desk
+    let name: String, reading: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>, step: Double
+    var home: Double?
+    /// How much of the rule to leave open around the mark.
+    var clear = 11.0
+    @ViewBuilder let mark: Mark
+    @State private var hand: Double?            // where the finger holds the mark, 0 to 1
+    @State private var began: Double?
+    @State private var width = 1.0
+
+    private var notches: Int { Int(((range.upperBound - range.lowerBound) / step).rounded()) }
+    private func part(_ v: Double) -> Double { min(1, max(0, (v - range.lowerBound) / (range.upperBound - range.lowerBound))) }
+    private var inset: Double { 11 }
+    private func x(_ part: Double) -> Double { inset + part * (width - inset * 2) }
+
+    var body: some View {
+        let at = hand ?? part(value)
+        Rules(at: x(at), clear: clear, notches: notches, home: home.map { Int((part($0) * Double(notches)).rounded()) }, inset: inset, ink: desk.look.ink.color, hair: desk.look.hair.mix(desk.look.ink, 0.12).color)
+            .overlay(alignment: .leading) { mark.scaleEffect(hand == nil ? 1 : 1.25).animation(Motion.touch, value: hand == nil).frame(width: 60).offset(x: x(at) - 30).allowsHitTesting(false) }
+            .frame(height: 44).contentShape(.rect)
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = max(1, $0) }
+            .gesture(DragGesture(minimumDistance: 0).onChanged(drag).onEnded { _ in
+                withAnimation(Motion.settle) { hand = nil }
+                began = nil
+            })
+            .accessibilityElement().accessibilityLabel(name).accessibilityValue(reading)
+            .accessibilityAdjustableAction { way in set(value + (way == .increment ? step : -step)) }
+    }
+
+    private func drag(_ g: DragGesture.Value) {
+        let long = width - inset * 2
+        if began == nil {
+            // Take the mark where it is if you touched it; otherwise it comes to your finger.
+            let from = part(value), touched = (g.startLocation.x - inset) / long
+            began = abs(from - touched) * long < 26 ? from : touched
+            withAnimation(Motion.touch) { hand = min(1, max(0, began!)) }
+        }
+        let now = min(1, max(0, began! + g.translation.width / long))
+        if abs(g.translation.width) > 0 { hand = now }
+        set(range.lowerBound + now * (range.upperBound - range.lowerBound))
+    }
+    private func set(_ v: Double) {
+        let snapped = min(range.upperBound, max(range.lowerBound, range.lowerBound + ((v - range.lowerBound) / step).rounded() * step))
+        guard abs(snapped - value) > step / 4 else { return }
+        value = snapped
+        home.map { abs($0 - snapped) < step / 4 } == true ? Feel.mark() : Feel.notch()
+    }
+
+    private struct Rules: View, Animatable {
+        var at: Double
+        let clear: Double, notches: Int, home: Int?, inset: Double, ink: Color, hair: Color
+        var animatableData: Double { get { at } set { at = newValue } }
+        var body: some View {
+            Canvas { ctx, size in
+                let mid = size.height / 2, long = size.width - inset * 2
+                func line(_ a: CGPoint, _ b: CGPoint, _ colour: Color, _ w: Double) { ctx.stroke(Path { $0.move(to: a); $0.addLine(to: b) }, with: .color(colour), lineWidth: w) }
+                if at - clear > inset { line(.init(x: inset, y: mid), .init(x: at - clear, y: mid), ink, 1) }
+                if at + clear < size.width - inset { line(.init(x: at + clear, y: mid), .init(x: size.width - inset, y: mid), hair, 1) }
+                for i in 0...max(1, notches) {
+                    let x = inset + long * Double(i) / Double(max(1, notches)), tall = i == home ? 7.0 : 3.0
+                    guard abs(x - at) > clear else { continue }
+                    line(.init(x: x, y: mid - tall), .init(x: x, y: mid + tall), x < at ? ink : hair, i == home ? 1 : 0.5)
+                }
+            }
+        }
+    }
+}
+extension Scale where Mark == Dot {
+    init(_ name: String, reading: String, value: Binding<Double>, in range: ClosedRange<Double>, step: Double, home: Double? = nil) {
+        self.init(name: name, reading: reading, value: value, range: range, step: step, home: home) { Dot() }
+    }
+}
+/// The plain mark on a scale: a drop of ink.
+struct Dot: View {
+    @Environment(Desk.self) private var desk
+    var body: some View { Circle().fill(desk.look.ink.color).frame(width: 13, height: 13) }
+}
+
+extension View {
+    /// Lines come and go softly at the edges of something that scrolls. Give the content the same margins, so nothing at rest is faded.
+    func soft(top: Double, bottom: Double = 0) -> some View {
+        mask { VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: top)
+            Color.black
+            if bottom > 0 { LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: bottom) }
+        }.padding(.bottom, bottom > 0 ? 0 : -Gap.page) }
+    }
 }
 
 /// A slip of paper lying on the page.
