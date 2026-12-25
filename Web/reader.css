@@ -41,6 +41,8 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .ruler { position: absolute; visibility: hidden; white-space: pre; text-indent: 0; word-spacing: 0; hanging-punctuation: none; }
 .ruler > span { display: inline-block; white-space: pre; }
 /* A line is a line tall whatever is raised or lowered in it; only formulas and pictures may claim more. */
+/* Our own boxes take nothing from the publisher, or a book that styles every span would bend the measurements. */
+.ruler, .ruler > span, .l, .caps { margin: 0; padding: 0; border: 0; float: none; min-width: 0; }
 .l { height: var(--line); }
 .l.tall { height: auto; }
 .l { display: block; white-space: nowrap; text-indent: 0; text-align: justify; text-align-last: justify; }

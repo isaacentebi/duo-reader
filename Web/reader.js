@@ -241,6 +241,14 @@ function grid(s) {
   const tall = [...s.flow.querySelectorAll('.l.tall')].map(l => { const h = l.getBoundingClientRect().height; return [l, h < L * 1.5 ? L : up(h)] })
   for (const [l, h] of tall) l.style.height = `${h}px`
   for (const [el, top, bottom] of jobs) { el.style.marginTop = `${top}px`; el.style.marginBottom = `${bottom}px` }
+  // Whatever the book put in between (boxes, borders, tables), the next line of text goes back on the grid.
+  const base = s.flow.getBoundingClientRect().top + s.over / 2, nudges = []
+  let shift = 0
+  for (const p of s.flow.querySelectorAll('.set')) {
+    const y = p.getBoundingClientRect().top - base + shift, need = up(y) - y
+    if (need > .6) { nudges.push([p, need]); shift += need }
+  }
+  for (const [p, need] of nudges) p.style.paddingTop = `${need}px`
 }
 
 // Decides where each page ends. A heading stays with its text, and a paragraph never leaves one line alone on a page.
@@ -282,7 +290,7 @@ function paginate(s) {
     // take a page to itself. The same goes for space below the last thing on the page.
     const outer = [el]
     while (outer[0].parentElement !== s.flow && !outer[0].previousElementSibling) outer.unshift(outer[0].parentElement)
-    for (const o of outer) o.style.marginTop = '0px'
+    for (const o of outer) { o.style.marginTop = '0px'; if (o.classList.contains('set')) o.style.paddingTop = '0px' }
     for (let above = outer[0].previousElementSibling; above && !above.closest('math, svg'); above = above.lastElementChild) above.style.marginBottom = '0px'
     outer[0].style.breakBefore = 'column'; outer[0].style.marginTop = `${s.over / 2}px`
     if (pushes[k]) el.style.marginBottom = `${parseFloat(el.style.marginBottom) - pushes[k]}px`

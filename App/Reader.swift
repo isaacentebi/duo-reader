@@ -166,9 +166,12 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var joints: [Double] {
         let sizes = text.map { $0.text.utf16.count }, total = Double(sizes.reduce(0, +))
         guard total > 0 else { return [] }
-        // The outermost level with a few entries in it: some books nest every chapter under their own title.
-        let depth = (0...4).first { d in item.contents.count { $0.depth == d } > 2 } ?? 0
-        return item.contents.filter { $0.depth == depth && text.indices.contains($0.section) }.map { Double(sizes.prefix($0.section).reduce(0, +) + $0.offset) / total }
+        // The outermost level that really divides the book up: some nest every chapter under the book's own title.
+        for depth in 0...3 {
+            let at = item.contents.filter { $0.depth == depth && text.indices.contains($0.section) }.map { Double(sizes.prefix($0.section).reduce(0, +) + $0.offset) / total }
+            if at.count > 2, zip([0] + at, at + [1]).allSatisfy({ $1 - $0 < 0.45 }) { return at }
+        }
+        return []
     }
     /// What lies at a point in the book: its chapter and, once pages are counted, its number.
     func spot(at fraction: Double) -> (chapter: String, page: Int?) {
