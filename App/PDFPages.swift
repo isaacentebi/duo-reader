@@ -2,16 +2,9 @@ import PDFKit
 import SwiftUI
 
 private final class PaperPDF: PDFView {
-    var act: (Reader.Ask) -> Void = { _ in }
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
-        guard builder.system == .context else { return }
-        builder.remove(menu: .share)
-        builder.insertSibling(UIMenu(options: .displayInline, children: [
-            UIAction(title: "Explain") { [weak self] _ in self?.act(.explain) },
-            UIAction(title: "Ask…") { [weak self] _ in self?.act(.ask) },
-            UIAction(title: "Highlight") { [weak self] _ in self?.act(.mark) },
-        ]), beforeMenu: .standardEdit)
+        if builder.system == .context { builder.replaceChildren(ofMenu: .root) { _ in [] } }
     }
 }
 
@@ -23,7 +16,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     let view = UIView()
     private var drawn: [PDFAnnotation] = []
     private var spoken: PDFAnnotation?
-    private var placed = false, sheet = Sheet()
+    private var placed = false, sheet = Sheet(), flashing = false
 
     init(_ reader: Reader) {
         self.reader = reader
@@ -32,7 +25,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.displayDirection = .horizontal
         pdf.pageShadowsEnabled = false
         pdf.backgroundColor = .white
-        pdf.act = { [weak self] in self?.act($0) }
         for v in [pdf, tint] { v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(v) }
         tint.isUserInteractionEnabled = false
         tint.layer.compositingFilter = "multiplyBlendMode"
@@ -44,6 +36,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
             swipe.direction = direction; swipe.delegate = self
             pdf.addGestureRecognizer(swipe)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: .PDFViewPageChanged, object: pdf)
         paint(reader.item.marks)
     }
@@ -53,12 +46,10 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         guard pdf.currentSelection == nil else { return }
         let p = g.location(in: pdf), x = p.x / pdf.bounds.width
-        if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.companion.showMark(id) }
-        withAnimation(.easeOut(duration: 0.2)) {
-            if reader.chrome { reader.chrome = false }
-            else if p.y < pdf.bounds.height * 0.14 || 0.38...0.62 ~= x { reader.chrome = true }
-            else { Task { await turn(x > 0.5) } }
-        }
+        if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.pick(id, at: pdf.convert(hit.bounds, from: page)) }
+        if reader.chrome || reader.held != nil || p.y < pdf.bounds.height * 0.15 { reader.touched() }
+        else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
+        else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
     }
     @objc private func swiped(_ g: UISwipeGestureRecognizer) { if pdf.scaleFactor <= pdf.scaleFactorForSizeToFit * 1.05 { Task { await turn(g.direction == .left) } } }
     @objc private func moved() {
@@ -69,11 +60,22 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: doc.pageCount, up: sheet.pages)
     }
 
-    private func act(_ ask: Reader.Ask) {
-        guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return }
+    private var wait: Task<Void, Never>?
+    @objc private func choosing() {
+        wait?.cancel()
+        withAnimation(Motion.touch) { reader.chosen = nil }
+        guard pdf.currentSelection?.string?.isEmpty == false, !flashing else { return }
+        wait = Task {
+            try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled, let s = pdf.currentSelection, let page = s.pages.first else { return }
+            withAnimation(Motion.settle) { reader.chosen = pdf.convert(s.bounds(for: page), from: page) }
+        }
+    }
+    func take() async -> Passage? {
+        guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return nil }
         let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page)
         pdf.clearSelection()
-        reader.act(ask, on: Passage(section: doc.index(for: page), start: r.location, end: last.upperBound, text: text))
+        return Passage(section: doc.index(for: page), start: r.location, end: last.upperBound, text: text)
     }
 
     func arrange(_ look: Look, _ sheet: Sheet) {
@@ -96,9 +98,10 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func flash(_ p: Passage) async {
         await go(p.section, p.start)
         guard let s = pdf.document?.page(at: p.section)?.selection(for: NSRange(location: p.start, length: p.end - p.start)) else { return }
+        flashing = true
         pdf.setCurrentSelection(s, animate: true)
         try? await Task.sleep(for: .seconds(1))
-        pdf.clearSelection()
+        pdf.clearSelection(); flashing = false
     }
     private func draw(_ section: Int, _ start: Int, _ end: Int, _ kind: PDFAnnotationSubtype, id: String) -> [PDFAnnotation] {
         guard let page = pdf.document?.page(at: section), let s = page.selection(for: NSRange(location: start, length: end - start)) else { return [] }
@@ -109,6 +112,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
             return a
         }
     }
+    func hold(_: Bool) {}
+    func press(_: String?) {}
     func paint(_ marks: [Item.Mark]) {
         drawn.forEach { $0.page?.removeAnnotation($0) }
         drawn = marks.flatMap { draw($0.section, $0.start, $0.end, $0.talk ? .underline : .highlight, id: $0.id) }
@@ -128,6 +133,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         return out
     }
     func say(_ section: Int, _ s: Sentence?) async {
+        flashing = s != nil
         guard let s else { return pdf.clearSelection() }
         if pdf.visiblePages.allSatisfy({ pdf.document?.index(for: $0) != section }) { await go(section, 0) }
         pdf.setCurrentSelection(pdf.document?.page(at: section)?.selection(for: NSRange(location: s.start, length: s.end - s.start)), animate: false)

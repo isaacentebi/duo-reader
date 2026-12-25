@@ -93,6 +93,7 @@ const words = s => s.nodes.map(n => n.node.data).join('')
 // Setting a chapter takes a tenth of a second or so. When it's only being got ready, it's done a few milliseconds at a
 // time, so a finger always comes first. Asking for it in earnest makes it hurry.
 const hurry = new Set()
+const ready = new Map()   // chapters that are set and can be shown this instant
 async function section(i, calm = false) {
   if (!calm) hurry.add(i)
   if (live.has(i)) return live.get(i)
@@ -113,28 +114,60 @@ async function section(i, calm = false) {
     stage.append(el)
     const s = { i, el, flow, under, clean, lang }
     await compose(s)
+    ready.set(i, s)
     return s
   })()
   live.set(i, made)
   return made
 }
 
-async function compose(s) {
-  s.flow.replaceChildren(s.clean.cloneNode(true))
-  Object.assign(s, walk(s.flow))
+// Everything is worked out on a hidden copy and swapped in whole, so a half-set page is never seen.
+async function compose(was) {
+  const flow = was.flow.cloneNode(false), s = { ...was, flow }
+  flow.style.cssText = ''
+  flow.classList.add('draft')
+  flow.append(s.clean.cloneNode(true))
+  s.el.append(flow)
+  open(s)
+  Object.assign(s, walk(flow))
   fit(s)
   // Pictures change the layout when they arrive; wait for them so page counts are true.
-  await Promise.race([Promise.all([...s.flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
+  await Promise.race([Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
   overhang(s)
-  s.flow.classList.add('measuring')
+  flow.classList.add('measuring')
   shrink(s)
   if (justify) await typeset(s)
   grid(s)
   paginate(s)
-  s.flow.classList.remove('measuring')
-  Object.assign(s, walk(s.flow))
+  flow.classList.remove('measuring')
+  Object.assign(s, walk(flow))
   s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
-  s.cols = Math.max(1, Math.round((s.flow.scrollWidth + gap()) / stride()))
+  s.cols = Math.max(1, Math.round((flow.scrollWidth + gap()) / stride()))
+  was.flow.remove()
+  flow.classList.remove('draft')
+  Object.assign(was, s)
+}
+
+// How a chapter begins: its title stands lower on the page, and its first words are set in small capitals.
+function open(s) {
+  let head = s.flow.querySelector('h1, h2, h3, h4, h5, h6, hgroup')
+  if (!head) return
+  head = head.closest('hgroup') ?? head
+  const before = document.createRange()
+  before.setStart(s.flow, 0); before.setEndBefore(head)
+  if (before.toString().trim()) return
+  head.classList.add('opening')
+  const p = [...s.flow.querySelectorAll('p')].find(p => head.compareDocumentPosition(p) & 4 && !head.contains(p) && !p.closest('blockquote, li, figure, table, header, .ltx_abstract, .ltx_authors') && !p.classList.contains('byline'))
+  if (!p || p.textContent.trim().length < 160) return
+  p.classList.add('lead')
+  const first = walk(p).nodes.find(n => n.node.data.trim())?.node
+  if (!first || !root.classList.contains('literata') || first.parentElement !== p) return
+  const text = first.data, phrase = text.match(/^\s*[^\s]+(?:\s+[^\s,;:.!?—]+){1,4}/)?.[0]
+  if (!phrase || phrase.length < 8 || phrase.length > 40) return
+  const caps = document.createElement('span')
+  caps.className = 'caps'
+  first.splitText(phrase.length)
+  first.before(caps); caps.append(first)
 }
 
 // Publishers size body text differently. Scale each section so its main text is exactly the size the reader chose.
@@ -187,17 +220,21 @@ function shrink(s) {
 function grid(s) {
   const L = parseFloat(root.style.getPropertyValue('--line')), up = v => Math.ceil(v / L - .02) * L, near = v => Math.min(2, Math.round(v / L)) * L
   const body = parseFloat(getComputedStyle(s.flow).fontSize), jobs = []
+  let below = false          // right under a heading, whose own space is the only space there is
   const visit = el => {
     const c = getComputedStyle(el)
     if (c.display === 'none' || c.float !== 'none' || c.position === 'absolute') return
     const top = parseFloat(c.marginTop) || 0, bottom = parseFloat(c.marginBottom) || 0, kids = [...el.children]
     const wraps = kids.some(k => !k.classList.contains('l') && /^(block|flex|list-item|table)$/.test(getComputedStyle(k).display)) && !/^(figure|table|math|svg|hgroup|header)$/.test(el.localName)
-    if (wraps) { jobs.push([el, near(top), near(bottom)]); kids.forEach(visit); return }
+    if (wraps) { jobs.push([el, below ? 0 : near(top), near(bottom)]); kids.forEach(visit); return }
     const plain = Math.abs(parseFloat(c.fontSize) - body) < body * .3 && !el.querySelector('img, table, math, svg') && !/^(h[1-6]|hgroup|figure|table|hr|img|header)$/.test(el.localName)
     const h = el.getBoundingClientRect().height
+    if (el.classList.contains('opening')) { jobs.push([el, (book.web ? 0 : 4) * L, up(h + 1.5 * L) - h]); below = true; return }
+    if (/^(h[1-6]|hgroup)$/.test(el.localName)) { jobs.push([el, below ? 0 : 2 * L, up(h + .7 * L) - h]); below = true; return }
     // Body lines are already on the grid. Anything else is given enough room below to put the next line back on it.
     const even = plain && Math.abs(h / L - Math.round(h / L)) < .03, z = parseFloat(el.style.zoom) || 1
-    jobs.push([el, near(top) / z, (even ? near(bottom) : up(h + (plain ? near(bottom) : Math.min(bottom, 2 * L))) - h) / z])
+    jobs.push([el, (below ? 0 : near(top)) / z, (even ? near(bottom) : up(h + (plain ? near(bottom) : Math.min(bottom, 2 * L))) - h) / z])
+    if (h > 1) below = false
   }
   for (const el of s.flow.children) visit(el)
   if (jobs[0]) jobs[0][1] += s.over / 2
@@ -367,7 +404,7 @@ function build({ measure, indent, em, items }, ruler) {
     if (t.kind === 'glue') { if (i) breaks.push({ i, next: i + 1, cut: 0, extra: 0, cost: 0, hang: hang(i - 1, last(i - 1)) }); return }
     for (const cut of t.cuts ?? []) {
       const a = ruler.width(t.node, t.from, cut)
-      breaks.push({ i, next: i, cut, part: a, extra: a + hyphen, cost: 80, hyphen: true, hang: hyphen * HANG['-'] })
+      breaks.push({ i, next: i, cut, part: a, extra: a + hyphen, cost: cut - t.from - t.at < 3 ? 130 : 80, hyphen: true, hang: hyphen * HANG['-'] })
     }
     if (t.open && items[i + 1]?.kind === 'box') breaks.push({ i: i + 1, next: i + 1, cut: 0, extra: 0, cost: 25, hang: hang(i, last(i)) })
   })
@@ -500,28 +537,50 @@ function offsetOf(s, node, o) {
 
 // ---------- showing ----------
 
-async function show(i, place, { quiet } = {}) {
-  const s = await section(i)
-  const col = place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0)
-  here = { section: i, col: Math.floor(col / up) * up, offset: place.offset }
+// Puts a page in front of you, now.
+function put(s, col, offset) {
+  here = { section: s.i, col: Math.floor(col / up) * up, offset }
   for (const other of stage.children) other.classList.toggle('on', other === s.el)
   s.flow.style.transform = s.under.style.transform = `translate3d(${-here.col * stride()}px, 0, 0)`
-  here.offset ??= firstIn(s, here.col)
   paint()
-  if (!quiet) report(s)
-  await frame(); await frame()
+}
+
+async function show(i, place) {
+  const s = await section(i)
+  put(s, place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0), place.offset)
+  report(s)
+  await frame()
   tidy(i)
   return true
 }
 
+// A tap turns the page inside the tap itself. Everything else about it waits until you've seen it.
+let flips = 0, busy = 0
+function flip(forward) {
+  const s = ready.get(here.section)
+  if (busy || !s) return forward ? F.next() : F.prev()
+  let to = s, col = here.col + (forward ? up : -up)
+  if (col < 0 || col >= s.cols) {
+    const i = here.section + (forward ? 1 : -1)
+    if (i < 0 || i >= book.spine.length) return post(forward ? 'end' : 'start')
+    if (!(to = ready.get(i))) return forward ? F.next() : F.prev()
+    col = forward ? 0 : to.cols - 1
+  }
+  put(to, col)
+  const mine = ++flips
+  requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(to); tidy(to.i) } }))
+}
+
 function report(s) {
-  post('page', { section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up })
+  here.offset ??= firstIn(s, here.col)
+  touched = performance.now()
+  post('page', { section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up, opens: !!s.flow.querySelector('.opening') })
 }
 
 // Keep the chapters on either side ready so crossing a chapter is as fast as any other page.
 function tidy(i) {
   setTimeout(async () => {
-    for (const k of live.keys()) if (Math.abs(k - i) > 1) { (await live.get(k)).el.remove(); live.delete(k); hurry.delete(k) }
+    for (const k of live.keys()) if (Math.abs(k - i) > 1) { (await live.get(k)).el.remove(); live.delete(k); ready.delete(k); hurry.delete(k) }
     for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) await section(k, true)
   }, 60)
 }
@@ -529,7 +588,8 @@ function tidy(i) {
 async function layout() {
   if (!book) return
   // The chapter you're looking at first; its neighbours are set again when they're next needed.
-  for (const [k, p] of live) if (k !== here.section) { live.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
+  ++flips
+  for (const [k, p] of live) if (k !== here.section) { live.delete(k); ready.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
   await show(here.section, { offset: here.offset })
 }
@@ -543,28 +603,50 @@ const type = Promise.all(['400 18px Literata', 'italic 400 18px Literata'].map(f
 F.open = async (b, place, look, m) => {
   await type
   book = b; marks = m
-  stage.replaceChildren(); live.clear()
+  stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear()
   style(look)
-  const v = look.vars
-  shape = ['--size', '--line', '--font', '--align', '--weight', '--w', '--gap', '--h'].map(k => v[k]).join()
+  shape = mould(look)
   return show(Math.min(place.section, b.spine.length - 1), { offset: place.offset })
 }
 
-function style({ vars, night, pages, even }) {
+function style({ vars, night, pages, even, literata }) {
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   root.style.setProperty('--up', pages)
-  root.classList.toggle('night', night)
+  root.classList.toggle('night', night); root.classList.toggle('literata', !!literata)
   up = pages; justify = even
 }
 
 let shape = ''
+const mould = ({ vars, even }) => [even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async look => {
   style(look)
-  const { '--size': a, '--line': b, '--font': c, '--align': d, '--weight': e, '--w': f, '--gap': g, '--h': h } = look.vars, now = [a, b, c, d, e, f, g, h].join()
+  const now = mould(look)
   if (now === shape) return show(here.section, { offset: here.offset })
   shape = now
   await layout()
+  return true
 }
+
+// How many pages each chapter takes, so pages can be numbered. Done once for each way of setting the book, in the
+// moments when nothing else is happening. `places` are offsets in each chapter to find the page of.
+let touched = 0, counting = 0
+F.count = async places => {
+  const mine = ++counting, set = shape, cols = [], at = []
+  for (let i = 0; i < book.spine.length; i++) {
+    while (performance.now() - touched < 900) await new Promise(r => setTimeout(r, 200))
+    if (mine !== counting || set !== shape) return null
+    const s = await section(i, true)
+    if (mine !== counting || set !== shape) return null
+    cols.push(s.cols)
+    at.push((places[i] ?? []).map(o => columnAt(s, o)))
+    if (Math.abs(i - here.section) > 1) { s.el.remove(); live.delete(i); ready.delete(i) }
+    await new Promise(r => setTimeout(r, 8))
+  }
+  return { shape: set, cols, at }
+}
+F.shape = () => shape
+let held = false
+F.hold = on => { held = on }
 
 F.next = async () => {
   const s = await section(here.section)
@@ -586,16 +668,27 @@ F.link = async href => {
   return show(i, { offset: el ? offsetOf(s, el, 0) : 0 })
 }
 
-F.marks = m => { marks = m; paint() }
+let fresh = new Set(), pressed = null
+F.marks = m => {
+  const old = new Set(marks.map(k => k.id)), now = new Set(m.map(k => k.id))
+  fresh = new Set(m.filter(k => !old.has(k.id)).map(k => k.id))
+  const lifted = [...stage.querySelectorAll('.on .under i')].filter(i => i.dataset.id && !now.has(i.dataset.id)).map(i => i.cloneNode())
+  marks = m
+  paint()
+  // Ink that's taken away fades where it lay.
+  for (const i of lifted) { i.className += ' lifted'; ready.get(here.section)?.under.append(i); i.addEventListener('animationend', () => i.remove()) }
+  fresh.clear()
+}
+F.press = id => { pressed = id; paint() }
 let saying = null, found = null
 
-async function paint() {
-  const s = await live.get(here.section)
+function paint() {
+  const s = ready.get(here.section)
   if (!s) return
-  const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), out = document.createDocumentFragment()
-  const wash = (kind, start, end) => {
-    const lines = new Map()
-    const r = document.createRange(), boxes = []
+  const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), out = document.createDocumentFragment(), wide = stride(), text = wide - gap()
+  const near = m => m.section === s.i
+  const wash = (kind, { start, end, id, tie }) => {
+    const lines = new Map(), r = document.createRange(), boxes = []
     for (const { node, at } of s.nodes) {
       if (at + node.length <= start || at >= end || !node.data.trim()) continue
       r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
@@ -603,20 +696,31 @@ async function paint() {
     }
     for (const b of boxes) {
       if (b.width < 1) continue
-      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / stride() - .3)}:${Math.round(y / 4)}`, at = lines.get(k)
+      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / wide - .3)}:${Math.round(y / 4)}`, at = lines.get(k)
       if (at) { at.l = Math.min(at.l, b.left - f.left); at.r = Math.max(at.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
     }
-    for (const { y, l, r, h } of lines.values()) {
+    // New ink goes down the way a pen would lay it: line after line, at one speed, quicker if there's a lot of it.
+    const all = [...lines.values()], total = all.reduce((t, b) => t + b.r - b.l, 0), speed = Math.max(1500, total / .55)
+    let done = 0
+    all.forEach(({ y, l, r, h }, n) => {
       const i = document.createElement('i')
-      i.className = kind
-      const [top, tall, pad] = kind === 'talk' ? [y + h * .37, 1.5, 0] : [y - h / 2, h, 2]
-      i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px`
+      i.className = kind + (fresh.has(id) ? ' fresh' : '') + (id && id === pressed ? ' pressed' : '')
+      if (id) i.dataset.id = id
+      const [top, tall, pad] = kind === 'talk' ? [y + h * .36, 2, 0] : [y - h * .42, h * .88, 2.5]
+      i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px;--from:${(done / speed).toFixed(3)}s;--for:${((r - l) / speed).toFixed(3)}s`
+      done += r - l
       out.append(i)
-    }
+      // A point in the outer margin: something elsewhere speaks to this, or you wrote beside it.
+      if (tie && !n) {
+        const page = Math.floor((l + 8) / wide), dot = document.createElement('b')
+        dot.style.cssText = `top:${y - 2.5}px;left:${up === 2 && page % 2 ? page * wide + text + 13 : page * wide - 18}px`
+        out.append(dot)
+      }
+    })
   }
-  for (const m of marks) if (m.section === s.i) wash(m.talk ? 'talk' : 'mark', m.start, m.end)
-  if (saying?.section === s.i) wash('say', saying.start, saying.end)
-  if (found?.section === s.i) wash('find', found.start, found.end)
+  for (const m of marks) if (near(m)) wash(m.talk ? 'talk' : 'mark', m)
+  if (saying && near(saying)) wash('say', saying)
+  if (found && near(found)) wash('find', found)
   s.under.replaceChildren(out)
 }
 
@@ -683,16 +787,35 @@ F.text = async anchors => {
 
 // ---------- touch ----------
 
-document.addEventListener('selectionchange', () => post('selecting', { on: !getSelection().isCollapsed }))
+// Words are being chosen. Once they stop changing, say where they are, so what you can do with them can appear beside them.
+let choosing = 0
+document.addEventListener('selectionchange', () => {
+  const sel = getSelection(), on = !sel.isCollapsed && !!sel.toString().trim()
+  clearTimeout(choosing)
+  post('selecting', { on })
+  if (!on) return
+  choosing = setTimeout(() => {
+    if (getSelection().isCollapsed) return
+    const boxes = [...getSelection().getRangeAt(0).getClientRects()].filter(b => b.width > 1 && b.right > 0 && b.left < innerWidth)
+    if (!boxes.length) return
+    const x = Math.min(...boxes.map(b => b.left)), y = Math.min(...boxes.map(b => b.top)), r = Math.max(...boxes.map(b => b.right)), b = Math.max(...boxes.map(b => b.bottom))
+    post('chosen', { x, y, w: r - x, h: b - y })
+  }, 260)
+})
 
 document.addEventListener('copy', async e => {
   const s = await section(here.section), r = getSelection().getRangeAt(0)
   webkit.messageHandlers.folio.postMessage({ type: 'copy', text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
 })
 
+// Touching away from chosen words only lets go of them. (By the time a click arrives they're already let go.)
+let chosen = false
+document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
+
 document.addEventListener('click', async e => {
-  if (!getSelection().isCollapsed) return
-  const s = await section(here.section)
+  if (chosen || !getSelection().isCollapsed) { chosen = false; return }
+  const s = ready.get(here.section)
+  if (!s) return
   const note = e.target.closest('.ltx_note_mark')
   if (note) return post('note', { text: note.parentElement.querySelector('.ltx_note_content')?.textContent.trim() ?? '', href: '' })
   const a = e.target.closest('a[href]')
@@ -714,9 +837,15 @@ document.addEventListener('click', async e => {
   if (at && s.flow.contains(at.startContainer) && at.startContainer.nodeType === 3) {
     const o = offsetOf(s, at.startContainer, at.startOffset)
     const m = marks.find(m => m.section === s.i && m.start <= o && o <= m.end)
-    if (m) return post('mark', { id: m.id })
+    if (m && !held) {
+      const on = [...s.under.querySelectorAll(`i[data-id="${m.id}"]`)].map(i => i.getBoundingClientRect()).filter(b => b.left >= 0 && b.right <= innerWidth)
+      const top = Math.min(...on.map(b => b.top)), bottom = Math.max(...on.map(b => b.bottom)), left = Math.min(...on.map(b => b.left)), right = Math.max(...on.map(b => b.right))
+      return post('mark', { id: m.id, x: left, y: top, w: right - left, h: bottom - top })
+    }
   }
-  post('tap', { x: e.clientX / innerWidth, y: e.clientY / innerHeight })
+  // Kindle's map: the top opens the controls, the left edge goes back, everywhere else goes on.
+  if (held || e.clientY / innerHeight < .15) return post('tap')
+  flip(e.clientX / innerWidth > (up === 2 ? .2 : .27))
 })
 
 // One thing at a time: a page turn never lands in the middle of the type being set again.
@@ -725,8 +854,13 @@ for (const name of ['open', 'look', 'next', 'prev', 'go', 'link', 'flash', 'say'
   const run = F[name]
   F[name] = (...a) => {
     if (name === 'look') newest = a[0]
-    return last = last.catch(() => {}).then(() => name === 'look' && a[0] !== newest ? true : run(...a))
+    return last = last.catch(() => {}).then(async () => {
+      if (name === 'look' && a[0] !== newest) return true
+      busy++
+      try { return await run(...a) } finally { busy-- }
+    })
   }
 }
 window.F = F
+window.flip = flip
 post('ready')

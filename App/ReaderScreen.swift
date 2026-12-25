@@ -6,8 +6,6 @@ struct ReaderScreen: View {
     @Environment(\.horizontalSizeClass) private var width
     @Bindable var reader: Reader
     @State private var panel: Panel?
-    @State private var bend = 0.0
-    @State private var matte = false
     @State private var keyboard = 0.0
     @Environment(\.scenePhase) private var phase
     enum Panel: Identifiable { case look, contents; var id: Self { self } }
@@ -29,18 +27,28 @@ struct ReaderScreen: View {
             let sheet = sheet(page: page, edge: edge, camera: camera, inner: inner, wide: wide, spread: wide && !beside, stacked: beside && !wide)
 
             ZStack(alignment: .topLeading) {
-                Paper().background { ScreenReader(matte: $matte) }
+                Paper()
                 PageHost(pages: reader.pages, look: desk.look, sheet: sheet)
                     .frame(width: page.width, height: page.height)
-                    .opacity(reader.ready ? 1 : 0)
-                if let camera, !inner {
-                    Text(reader.chapter).font(.book(13)).italic().lineLimit(1).foregroundStyle(desk.look.faint.color)
-                        .padding(.leading, sheet.left).padding(.trailing, 100).frame(width: page.width, height: camera + 8, alignment: .leading)
-                        .opacity(reader.ready && !reader.chrome ? 1 : 0).allowsHitTesting(false)
+                    .opacity(reader.ready && reader.plate == nil ? 1 : 0).animation(Motion.settle, value: reader.ready)
+                margins(sheet, page: page)
+                if wide { Gutter().frame(width: size.width, height: size.height) }
+                if let plate = reader.plate {
+                    Group { if plate == .title { TitlePlate(item: reader.item, spread: sheet.pages == 2) } else { EndPlate(item: reader.item) } }
+                        .frame(width: page.width, height: page.height).contentShape(.rect)
+                        .onTapGesture { withAnimation(Motion.carry) { reader.plate = nil } }
+                        .gesture(DragGesture(minimumDistance: 20).onEnded { _ in withAnimation(Motion.carry) { reader.plate = nil } })
+                        .overlay(alignment: .topLeading) { IconButton("Library", "chevron.backward", quiet: true, action: close).padding(.leading, sheet.left - 16).frame(height: sheet.top) }
+                        .transition(.opacity)
                 }
-                Footer(reader: reader, sheet: sheet)
-                    .frame(width: page.width, height: page.height, alignment: .bottom)
-                if wide { Gutter(bend: bend).frame(width: size.width, height: size.height) }
+                if let chosen = reader.chosen, reader.held == nil {
+                    ChoiceBar(reader: reader).modifier(Beside(spot: chosen, page: page, above: true)).transition(.opacity.combined(with: .scale(scale: 0.95)))
+                }
+                if let held = reader.held {
+                    MarkSlip(reader: reader, held: held).id(held.mark.id)
+                        .modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: page.height - keyboard)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: held.at.midY < page.height * 0.5 ? .top : .bottom)))
+                }
                 if beside {
                     TalkView(reader: reader, closable: !laptop)
                         .padding(wide ? .trailing : [], edge.trailing)
@@ -48,12 +56,6 @@ struct ReaderScreen: View {
                         .padding(wide ? .top : [], wide ? edge.top : 0)
                         .frame(width: wide ? size.width - seam : size.width, height: wide ? size.height : size.height - seam)
                         .offset(x: wide ? seam : 0, y: wide ? 0 : seam)
-                        .transition(.opacity)
-                }
-                if reader.chrome || reader.narrator.on {
-                    Controls(reader: reader, panel: $panel, clear: inner ? 0 : 66, half: sheet.pages == 2 ? seam - 44 : nil, close: { reader.close(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() })
-                        .padding(.top, max(edge.top, 12)).padding(.bottom, max(edge.bottom - 8, 14)).padding(.horizontal, 16)
-                        .frame(width: page.width, height: page.height)
                         .transition(.opacity)
                 }
             }
@@ -68,10 +70,6 @@ struct ReaderScreen: View {
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)
         .preferredColorScheme(desk.look.night ? .dark : .light)
-        .onHingeChange { _, now in
-            guard let hinge = now.hinge else { return bend = 0 }
-            withAnimation(.smooth) { bend = hinge.status == .partiallyOpen ? 1 - min(1, abs(hinge.angle.degrees) / 180) : 0 }
-        }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
@@ -92,15 +90,28 @@ struct ReaderScreen: View {
         .sheet(item: $reader.note) { note in
             NoteView(note: note) { reader.note = nil; if let web = reader.pages as? WebPages { Task { await web.follow(note.href) } } }
         }
+        .sheet(item: $reader.term) { Meaning(term: $0.id).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .fullScreenCover(item: $reader.picture) { PictureView(url: $0.id) }
-        .confirmationDialog(reader.companion.marked?.text.prefix(120).description ?? "", isPresented: Binding { reader.companion.marked != nil } set: { if !$0 { reader.companion.marked = nil } }, titleVisibility: .visible, presenting: reader.companion.marked) { mark in
-            Button("Ask about this") { reader.unmark(mark.id); reader.act(.ask, on: .init(section: mark.section, start: mark.start, end: mark.end, text: mark.text)) }
-            Button("Copy") { UIPasteboard.general.string = mark.text }
-            Button("Remove highlight", role: .destructive) { reader.unmark(mark.id) }
-        }
         .focusable().focusEffectDisabled()
         .onKeyPress(.rightArrow) { Task { await reader.pages.turn(true) }; return .handled }
         .onKeyPress(.leftArrow) { Task { await reader.pages.turn(false) }; return .handled }
+    }
+
+    private func close() { reader.close(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() }
+
+    @ViewBuilder private func margins(_ sheet: Sheet, page: CGSize) -> some View {
+        let quiet = reader.ready && reader.plate == nil && !reader.turning && !reader.chrome
+        ZStack {
+            Head(reader: reader, sheet: sheet).opacity(quiet ? 1 : 0)
+            TopControls(reader: reader, sheet: sheet, panel: $panel, close: close).opacity(reader.chrome ? 1 : 0).allowsHitTesting(reader.chrome)
+        }
+        .frame(width: page.width, height: sheet.top)
+        ZStack {
+            Foot(reader: reader, sheet: sheet).opacity(quiet && !reader.narrator.on ? 1 : 0)
+            BottomControls(reader: reader, sheet: sheet).opacity(reader.chrome ? 1 : 0).allowsHitTesting(reader.chrome)
+            if reader.narrator.on, !reader.chrome { NarratorBar(reader: reader).transition(.opacity) }
+        }
+        .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom)
     }
 
     /// The page: a comfortable line length, clear of the camera on the outer screen and of the curve at the fold inside.
@@ -113,7 +124,21 @@ struct ReaderScreen: View {
         let outer = max((inner ? 50 : 35.25) * desk.look.margin, spare), fold = wide ? max(29.5 * desk.look.margin, 24, spare) : outer
         let top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 24, bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
         return Sheet(pages: spread ? 2 : 1, left: outer, width: across - outer - fold, gap: wide ? fold * 2 : outer * 2 + 12,
-                     top: top, height: page.height - top - bottom, bottom: bottom, matte: matte)
+                     top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66, matte: inner)
+    }
+}
+
+/// Puts a slip just under a passage, or just over it when there's no room below.
+private struct Beside: ViewModifier {
+    let spot: CGRect, page: CGSize
+    var above = false               // prefer to sit over it
+    @State private var size = CGSize(width: 332, height: 130)
+    func body(content: Content) -> some View {
+        let over = spot.minY - 14 - size.height > 8, under = spot.maxY + 16 + size.height < page.height - 12
+        let below = above ? !over && under : under
+        content.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .position(x: min(max(spot.midX, size.width / 2 + 14), page.width - size.width / 2 - 14),
+                      y: below ? spot.maxY + 16 + size.height / 2 : over ? spot.minY - 14 - size.height / 2 : page.height - size.height / 2 - 14)
     }
 }
 
@@ -123,92 +148,14 @@ private struct PageHost: UIViewRepresentable {
     func updateUIView(_: UIView, context _: Context) { Task { pages.arrange(look, sheet) } }
 }
 
-/// The dip where two pages meet. It deepens as you close the phone.
+/// The dip where two pages meet. It deepens, with your hands, as you close the phone.
 private struct Gutter: View {
     @Environment(Desk.self) private var desk
-    let bend: Double
+    @State private var bend = 0.0
     var body: some View {
-        let dark = (desk.look.night ? Color.white : .black).opacity(0.035 + 0.13 * bend)
-        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: dark, location: 0.5), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-            .frame(width: 56 + 50 * bend).frame(maxWidth: .infinity).allowsHitTesting(false)
+        let dark = (desk.look.night ? Color.white : Color(red: 0.2, green: 0.14, blue: 0.06)).opacity((desk.look.night ? 0.03 : 0.055) + 0.13 * bend)
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: dark.opacity(0.35), location: 0.34), .init(color: dark, location: 0.5), .init(color: dark.opacity(0.35), location: 0.66), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+            .frame(width: 64 + 56 * bend).frame(maxWidth: .infinity).allowsHitTesting(false)
+            .onHingeChange { _, now in bend = now.hinge.map { $0.status == .partiallyOpen ? 1 - min(1, abs($0.angle.degrees) / 180) : 0 } ?? 0 }
     }
-}
-
-private struct Footer: View {
-    @Environment(Desk.self) private var desk
-    let reader: Reader, sheet: Sheet
-    var body: some View {
-        HStack(spacing: 0) {
-            Text(reader.item.kind == .pdf ? "\(reader.col + 1) of \(reader.cols)" : "\(reader.minutesLeft) min left\(reader.item.kind == .book ? " in chapter" : "")")
-            Spacer()
-            Text("\(Int(reader.item.progress * 100))%")
-        }
-        .frame(width: Double(sheet.pages) * sheet.width + Double(sheet.pages - 1) * sheet.gap)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .font(.book(12)).foregroundStyle(desk.look.faint.color).monospacedDigit()
-        .padding(.leading, sheet.left).padding(.bottom, max(6, sheet.bottom - 30))
-        .opacity(reader.ready && !reader.chrome && !reader.narrator.on && !reader.turning ? 1 : 0).allowsHitTesting(false)
-    }
-}
-
-/// Appears when you tap the middle of the page.
-private struct Controls: View {
-    @Environment(Desk.self) private var desk
-    let reader: Reader
-    @Binding var panel: ReaderScreen.Panel?
-    let clear: CGFloat              // room for the outer camera
-    let half: CGFloat?              // on a spread, controls keep to one page, off the fold
-    let close: () -> Void
-    @State private var spot: Double?
-
-    var body: some View {
-        VStack {
-            if reader.chrome {
-                HStack(spacing: 10) {
-                    icon("Library", "chevron.backward", close)
-                    Spacer()
-                    HStack(spacing: 2) {
-                        icon("Contents", "list.bullet", plain: true) { panel = .contents }
-                        icon("Text", "textformat", plain: true) { panel = .look; withAnimation { reader.chrome = false } }
-                        icon("Read aloud", "headphones", plain: true) { reader.narrator.toggle(); withAnimation { reader.chrome = false } }
-                        icon("Talk", "bubble.left.and.text.bubble.right", plain: true) { reader.open() }
-                    }
-                    .padding(.horizontal, 4).glassEffect(.regular.interactive(), in: .capsule)
-                }
-                .padding(.trailing, clear)
-            }
-            Spacer()
-            if reader.narrator.on {
-                HStack(spacing: 4) {
-                    icon(reader.narrator.paused ? "Play" : "Pause", reader.narrator.paused ? "play.fill" : "pause.fill", plain: true) { reader.narrator.toggle() }
-                    Button("\(reader.narrator.speed.formatted())×") { reader.narrator.speed = [1: 1.25, 1.25: 1.5, 1.5: 2, 2: 0.75, 0.75: 1][reader.narrator.speed] ?? 1 }.font(.book(15)).frame(minWidth: 48, minHeight: 44).accessibilityLabel("Speed")
-                    icon("Stop", "xmark", plain: true) { reader.narrator.stop() }
-                }
-                .padding(.horizontal, 6).glassEffect(.regular.interactive(), in: .capsule)
-                .frame(maxWidth: half ?? .infinity).frame(maxWidth: .infinity, alignment: half == nil ? .center : .trailing)
-            }
-            if reader.chrome {
-                VStack(spacing: 6) {
-                    HStack { Text(reader.chapter).lineLimit(1); Spacer(); Text(Date.now, style: .time).foregroundStyle(desk.look.faint.color) }.font(.book(14))
-                    HStack(spacing: 14) {
-                        Slider(value: Binding { spot ?? reader.item.progress } set: { spot = $0 }) { editing in
-                            if !editing, let to = spot { Task { await reader.scrub(to: to); spot = nil } }
-                        }
-                        .accessibilityLabel("Place in book")
-                        Text("\(Int((spot ?? reader.item.progress) * 100))%").font(.book(14)).monospacedDigit().frame(width: 40, alignment: .trailing)
-                    }
-                }
-                .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: half ?? 520).glassEffect(.regular, in: .rect(cornerRadius: 26))
-                .frame(maxWidth: .infinity, alignment: half == nil ? .center : .trailing)
-            }
-        }
-    }
-
-    private func icon(_ name: String, _ symbol: String, plain: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 46, height: 46).contentShape(.rect) }
-            .buttonStyle(.plain).accessibilityLabel(name)
-            .modifier(Lens(on: !plain))
-    }
-    private func icon(_ name: String, _ symbol: String, _ action: @escaping () -> Void) -> some View { icon(name, symbol, plain: false, action) }
-    private struct Lens: ViewModifier { let on: Bool; func body(content: Content) -> some View { if on { content.glassEffect(.regular.interactive(), in: .circle) } else { content } } }
 }

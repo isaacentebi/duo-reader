@@ -29,7 +29,9 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var spine: [String] = []
     var contents: [Heading] = []
     var added = Date.now
+    var begun: Date?
     var opened: Date?
+    var finished: Date?
     var place = Place()
     var progress = 0.0
     var marks: [Mark] = []

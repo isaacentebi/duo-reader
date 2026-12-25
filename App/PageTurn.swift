@@ -10,7 +10,7 @@ final class PageTurn: UIView {
     private let strips = (0..<18).map { _ in Strip() }
     private let still = CALayer(), shadow = CAGradientLayer(), air = CALayer()
     let spread: Bool, forward: Bool
-    private let paper: CGColor
+    private let paper: CGColor, depth: Double
     var blocked = false                 // there's no page that way
     var changed = false                 // the real page underneath has already moved on
     private var link: CADisplayLink?
@@ -22,8 +22,15 @@ final class PageTurn: UIView {
     private var spine: CGFloat { spread ? bounds.midX : 0 }
     private var leaf: CGFloat { spread ? bounds.width / 2 : bounds.width }
 
-    init(frame: CGRect, spread: Bool, forward: Bool, paper: UIColor) {
-        self.spread = spread; self.forward = forward; self.paper = paper.cgColor
+    /// How far the finger travels to carry the sheet all the way over.
+    var reach = 1.0
+
+    init(frame: CGRect, spread: Bool, forward: Bool, look: Look) {
+        self.spread = spread; self.forward = forward
+        paper = UIColor(look.paper.color).cgColor
+        // On dark paper a shadow can't be seen, so the sheet catches a little light instead.
+        let shadeColor = look.night ? UIColor(look.ink.color).cgColor : UIColor(red: 0.16, green: 0.11, blue: 0.05, alpha: 1).cgColor
+        depth = look.night ? 0.6 : 1
         super.init(frame: frame)
         isUserInteractionEnabled = false
         clipsToBounds = true
@@ -38,12 +45,12 @@ final class PageTurn: UIView {
                 face.isDoubleSided = false
                 face.backgroundColor = self.paper
                 face.anchorPoint = CGPoint(x: 0, y: 0.5)
-                shade.backgroundColor = UIColor(red: 0.16, green: 0.11, blue: 0.05, alpha: 1).cgColor
+                shade.backgroundColor = shadeColor
                 face.addSublayer(shade)
                 air.addSublayer(face)
             }
         }
-        turned = forward ? 0 : 1
+        turned = forward ? 0 : spread ? 1 : 0.5
     }
     required init?(coder _: NSCoder) { fatalError() }
 
@@ -85,8 +92,8 @@ final class PageTurn: UIView {
             s.front.transform = place
             // The back of the same strip, facing the other way.
             s.back.transform = CATransform3DRotate(CATransform3DTranslate(place, w, 0, 0), .pi, 0, 1, 0)
-            s.frontShade.opacity = Float(0.13 * pow(sin(min(a, .pi / 2)), 1.8))
-            s.backShade.opacity = Float(0.10 * pow(sin(max(a, .pi / 2)), 1.4))
+            s.frontShade.opacity = Float(depth * 0.13 * pow(sin(min(a, .pi / 2)), 1.8))
+            s.backShade.opacity = Float(depth * 0.10 * pow(sin(max(a, .pi / 2)), 1.4))
             x += w * cos(a); z += w * sin(a)
         }
         // Its shadow falls on the page being uncovered.
@@ -106,7 +113,7 @@ final class PageTurn: UIView {
         link?.add(to: .main, forMode: .common)
     }
     @objc private func fall(_ link: CADisplayLink) {
-        let dt = min(1 / 30, link.targetTimestamp - link.timestamp), stiffness = 150.0, damping = 2 * stiffness.squareRoot()
+        let dt = min(1 / 30, link.targetTimestamp - link.timestamp), stiffness = 260.0, damping = 2 * stiffness.squareRoot()
         velocity += (stiffness * (goal - turned) - damping * velocity) * dt
         let next = turned + velocity * dt
         if abs(goal - next) < 0.0015 && abs(velocity) < 0.05 || (goal == 1 ? next >= 1 : next <= 0) { finish() } else { pose(next) }

@@ -48,6 +48,10 @@ nonisolated struct Look: Codable, Equatable {
     var hair: RGB { RGB(palette.3).lit(warmth) }
     var wash: RGB { RGB(palette.4).lit(warmth) }
     var select: RGB { RGB(palette.5).lit(warmth) }
+    /// The highlighter itself, strong enough for a line or a handle.
+    var pen: RGB { night ? RGB(0xC79A3C).lit(warmth) : RGB(0xC08A1E).lit(warmth) }
+    /// Amber words on ink.
+    var lit: RGB { night ? RGB(0x7A5410) : RGB(0xF3CE6E).lit(warmth) }
     /// A sheet lying on the page: the same paper, a shade nearer the lamp.
     var leaf: RGB { night ? paper.mix(ink, 0.075) : paper.mix(RGB(0xFFFFFF), 0.35) }
 
@@ -57,7 +61,10 @@ nonisolated struct Look: Codable, Equatable {
     }
 }
 
-@Observable final class Desk { var look = Look.saved { didSet { Look.saved = look } } }
+@Observable final class Desk {
+    var look = Look.saved { didSet { Look.saved = look } }
+    init() { Task { WebPages.warm() } }
+}
 
 /// What the glass is like. The Duo's inner screen is etched matte and scales its picture to fit the panel; the outer
 /// one is glossy and shows every pixel exactly.

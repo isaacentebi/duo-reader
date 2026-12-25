@@ -19,6 +19,7 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 
 .section { position: absolute; inset: 0; overflow: clip; visibility: hidden; contain: strict; }
 .section.on { visibility: visible; background: var(--paper); }      /* pictures print onto this */
+.flow.draft { visibility: hidden !important; }
 .flow {
   margin: 0; padding: 0; border: 0; background: none; max-width: none; min-width: 0; text-indent: 0;     /* whatever the book wanted its page to be */
   position: absolute; top: var(--top); left: var(--l);
@@ -54,6 +55,14 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .flow pre { white-space: pre-wrap; text-align: left; margin-inline: 0; padding: 0; overflow-wrap: anywhere; }
 .flow a { text-decoration: none; }
 .flow a[href]:not([data-note]) { text-decoration: underline; text-decoration-color: var(--faint); text-decoration-thickness: .5px; text-underline-offset: .18em; }
+/* Headings share the page's one scale, whatever the publisher wanted. */
+.flow :is(h1, h2) { font-size: calc(var(--size) * 1.22); font-weight: 560; }
+.flow :is(h3, h4, h5, h6) { font-size: var(--size); font-weight: 580; }
+.flow .opening, .flow .opening * { font-size: calc(var(--size) * 1.56); font-weight: 470; line-height: 1.18; letter-spacing: -.008em; font-variation-settings: "opsz" 17; }
+.flow hgroup.opening > :first-child:not(:last-child) { font-size: calc(var(--size) * .89); font-weight: 480; font-variant-caps: small-caps; letter-spacing: .06em; color: var(--faint); margin-bottom: .5em; font-variation-settings: "opsz" 10; }
+.flow hgroup.opening > * { margin-block: 0; }
+.literata .flow .caps { font-variant-caps: small-caps; letter-spacing: .045em; }
+.flow .lead { text-indent: 0; }
 .flow :is(h1, h2, h3, h4, h5, h6) { line-height: 1.2; text-wrap: balance; -webkit-hyphens: none; hyphens: none; break-after: avoid; break-inside: avoid; }
 .flow :is(img, svg, video) { max-width: 100%; max-height: calc(var(--h) - 3 * var(--line)); object-fit: contain; break-inside: avoid; }
 .flow img { mix-blend-mode: multiply; filter: grayscale(1) contrast(1.04); }
@@ -66,7 +75,9 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .flow table { max-width: 100%; font-size: .82em; line-height: 1.35; border-collapse: collapse; text-align: left; }
 .flow math { font-family: "STIX Two Math", math; letter-spacing: 0; word-spacing: 0; }
 .flow math, .flow math * { hanging-punctuation: none; text-indent: 0; }
-.flow sup, .flow sub { line-height: 0; font-size: .68em; }
+.flow sup, .flow sub, .flow a[data-note] { line-height: 0; font-size: .68em; }
+.literata .flow :is(sup, a[data-note]):not(:has(math)) { font-size: 1em; vertical-align: baseline; font-variant-position: super; }
+.literata .flow sup a[data-note] { font-variant-position: inherit; }
 
 /* Articles and papers bring no design of their own, so this is it. */
 @layer pub {
@@ -75,7 +86,6 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
   .web :is(h1, h2, h3, h4, h5, h6, figure, .ltx_title) + .ltx_para > p:first-child, .web .ltx_abstract p { text-indent: 0; }
   .web ul, .web ol, .web blockquote, .web figure, .web pre, .web table { margin: 1em 0; }
   .web :is(h1, h2, h3, h4, h5, h6) { text-align: left; }
-  .web h1 { font-size: 1.75em; font-weight: 560; margin: 0 0 .4em; letter-spacing: -.012em; }
   .web h2 { font-size: 1.28em; font-weight: 600; margin: 1.5em 0 .5em; }
   .web h3 { font-size: 1.08em; font-weight: 640; margin: 1.3em 0 .4em; }
   .web h4, .web h5, .web h6 { font-size: 1em; font-weight: 640; margin: 1.1em 0 .3em; }
@@ -111,11 +121,18 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .flow .ltx_note_outer { display: none; }
 .flow .ltx_note_mark { cursor: pointer; }
 
-/* Highlights lie under the ink, one even wash per line. */
-.under { position: absolute; top: var(--top); left: var(--l); width: 0; height: 0; }
-.under i { position: absolute; border-radius: 3px; background: var(--mark); }
-.under i.talk { background: var(--faint); border-radius: 1px; }
-.under i.say { background: var(--select); opacity: .7; }
-.under i.find { background: var(--mark); animation: found 1.4s ease-out forwards; }
-@keyframes found { 0%, 45% { opacity: 1.6; background: var(--faint); } 100% { opacity: 0; } }
+/* Highlights lie under the ink, one stroke to a line, with a little paper left between strokes. */
+.under { position: absolute; top: var(--top); left: var(--l); width: 0; height: 0; --mine: var(--pen); }
+.under i { position: absolute; border-radius: 3px; background: var(--mark); transition: filter .16s; }
+.under i.pressed { filter: saturate(1.35) brightness(.965); }
+.night .under i.pressed { filter: brightness(1.35); }
+.under i.talk { background: var(--mine); border-radius: 1px; }
+.under i.say { background: var(--select); opacity: .75; }
+.under i.fresh { transform-origin: left; animation: ink var(--for) var(--from) cubic-bezier(.3, .1, .5, 1) backwards; }
+.under i.lifted { animation: lift .2s ease-out forwards; }
+.under i.find { animation: lift .9s .6s ease-in-out forwards; }
+.under b { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--mine); }
+@keyframes ink { from { transform: scaleX(0); } }
+@keyframes lift { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .under i.fresh { animation: none; } }
 ::selection { background: var(--select); }
