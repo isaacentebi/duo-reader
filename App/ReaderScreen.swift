@@ -145,7 +145,7 @@ private struct Footer: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.book(12)).foregroundStyle(desk.look.faint.color).monospacedDigit()
         .padding(.leading, sheet.left).padding(.bottom, max(6, sheet.bottom - 30))
-        .opacity(reader.ready && !reader.chrome && !reader.narrator.on ? 1 : 0).allowsHitTesting(false)
+        .opacity(reader.ready && !reader.chrome && !reader.narrator.on && !reader.turning ? 1 : 0).allowsHitTesting(false)
     }
 }
 

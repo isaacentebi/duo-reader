@@ -44,6 +44,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var up = 1
     var ready = false
     var chrome = false
+    var turning = false             // a sheet is in the air
     var talking = false             // the conversation is open
     var note: Note?
     var picture: Picture?

@@ -669,6 +669,8 @@ F.text = async anchors => {
 
 // ---------- touch ----------
 
+document.addEventListener('selectionchange', () => post('selecting', { on: !getSelection().isCollapsed }))
+
 document.addEventListener('copy', async e => {
   const s = await section(here.section), r = getSelection().getRangeAt(0)
   webkit.messageHandlers.folio.postMessage({ type: 'copy', text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
