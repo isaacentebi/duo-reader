@@ -118,9 +118,9 @@ private struct Actions: View {
     var body: some View {
         HStack(spacing: 0) {
             if library.item(passage.item.id) != nil {
-                word("Open book") { volume.open(passage, in: library) }
+                word("Open book") { volume.open(passage, from: book) }
                 Spacer(minLength: 0)
-                word("Ask") { volume.open(passage, in: library) { $0.act(.ask, on: .init(section: passage.mark.section, start: passage.mark.start, end: passage.mark.end, text: passage.mark.text)) } }
+                word("Ask") { volume.open(passage, from: book) { $0.act(.ask, on: .init(section: passage.mark.section, start: passage.mark.start, end: passage.mark.end, text: passage.mark.text)) } }
                 Spacer(minLength: 0)
             }
             word(copied ? "Copied" : "Copy") {

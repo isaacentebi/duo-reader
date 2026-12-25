@@ -210,7 +210,7 @@ struct Pen: View {
     /// Where a stroke lies, for words that stand on `base`. It never quite touches the lines above and below.
     static func stroke(from: CGFloat, to: CGFloat, base: CGFloat, cut: Cut) -> CGRect {
         let tall = min(cut.size * 1.24, cut.line * 0.9), over = max(2.5, cut.size * 0.11)
-        return CGRect(x: from - over, y: base - cut.size * 0.36 - tall / 2, width: to - from + over * 2, height: tall)
+        return CGRect(x: from - over, y: base - cut.size * 0.36 - tall / 2, width: to - from + over * 2 + cut.size * 0.04, height: tall)
     }
 }
 

@@ -98,6 +98,8 @@ import SwiftUI
     func answers(to id: String) -> [(Passage, why: String)] {
         saved.links.compactMap { l in (l.a == id ? byID[l.b] : l.b == id ? byID[l.a] : nil).map { ($0, why: l.why) } }
     }
+    /// The passages in a book that speak to something elsewhere, for the points in its margins.
+    func ties(in item: Item) -> Set<String> { Set(saved.links.filter { byID[$0.a] != nil && byID[$0.b] != nil }.flatMap { [$0.a, $0.b] }).intersection(item.marks.map(\.id)) }
     func why(_ a: String, _ b: String) -> String? { saved.links.first { $0.joins(a, b) }?.why }
     func threads(with id: String) -> [Thread] { threads.filter { $0.passages.contains(id) } }
     /// The books that have something in here, the one with the latest passage first.
@@ -165,7 +167,8 @@ extension Commonplace {
     static func search(_ words: String, in library: Library, besides open: Item) -> String {
         func terms(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let wanted = Set(terms(words).filter { $0.count > 2 }.map { String($0.prefix(max(4, $0.count - 2))) })
-        let all = library.all.flatMap { item in item.marks.map { Passage(mark: $0, item: item.id == open.id ? open : item, place: item.whereabouts(.init(section: $0.section, offset: $0.start))) } }
+        // The open book's own copy has whatever was marked a moment ago.
+        let all = ([open] + library.all.filter { $0.id != open.id }).flatMap { item in item.marks.map { Passage(mark: $0, item: item, place: item.whereabouts(.init(section: $0.section, offset: $0.start))) } }
         guard !all.isEmpty else { return "The reader hasn't marked anything yet." }
         let scored = all.map { p -> (Passage, Int) in
             let there = terms("\(p.plain) \(p.mark.thought ?? "") \(p.item.title) \(p.item.author)")

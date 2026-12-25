@@ -68,10 +68,10 @@ struct Quotation: View {
     }
     private func strokes(_ layout: Text.Layout, _ hang: CGFloat) -> [CGRect] {
         layout.enumerated().map { n, line in
-            let r = line.typographicBounds
             // The space a line was broken at has no ink over it, so it gets no wash under it.
-            let space = n < layout.count - 1 ? line.last?.last?.typographicBounds.width ?? 0 : 0
-            return Pen.stroke(from: r.origin.x - (n == 0 ? hang : 0), to: r.origin.x + r.width - (space < cut.size * 0.4 ? space : 0), base: r.origin.y, cut: cut)
+            let letters = line.flatMap { $0.map(\.typographicBounds) }, broken = n < layout.count - 1 && letters.last.map { $0.width < cut.size * 0.4 } == true
+            let end = (broken ? letters.dropLast() : letters[...]).last?.rect.maxX ?? line.typographicBounds.rect.maxX
+            return Pen.stroke(from: line.typographicBounds.origin.x - (n == 0 ? hang : 0), to: end, base: line.typographicBounds.origin.y, cut: cut)
         }
     }
     private var paragraphs: [String] {
@@ -107,21 +107,24 @@ struct Running: View {
     init(_ words: String, on: Bool = false) { self.words = words; self.on = on }
     var body: some View {
         // "I: Prejudices" is how a file says it. A page would put a point between them.
-        Text(words.replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " }).font(.book(14).smallCaps()).tracking(1.1).lineLimit(1).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color)
+        let said = words.replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " }
+        // Garamond's small 1 is an I, so figures keep their ordinary shape.
+        said.matches(of: /\d+|\D+/).reduce(Text("")) { so, m in Text("\(so)\(Text(String(m.0)).font(m.0.first!.isNumber ? .book(14) : .book(14).smallCaps()))") }.tracking(1.1).lineLimit(1).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color)
     }
 }
 
 /// A page that scrolls. Words fade out as they reach the head and the foot, and what hangs in the margins isn't cut off.
 struct Column: ViewModifier {
-    @Environment(Desk.self) private var desk
     var foot: CGFloat = 28
-    private struct Slot: Shape { func path(in r: CGRect) -> Path { Path(r.insetBy(dx: -28, dy: 0)) } }
     func body(content: Content) -> some View {
-        content.scrollIndicators(.hidden).scrollClipDisabled().clipShape(Slot())
-            .overlay(alignment: .top) { edge(.top).frame(height: 14) }.overlay(alignment: .bottom) { edge(.bottom).frame(height: foot) }
-    }
-    private func edge(_ side: UnitPoint) -> some View {
-        LinearGradient(colors: [desk.look.paper.color, desk.look.paper.color.opacity(0)], startPoint: side, endPoint: side == .top ? .bottom : .top).padding(.horizontal, -28).allowsHitTesting(false)
+        content.scrollIndicators(.hidden).scrollClipDisabled().mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: foot)
+            }
+            .padding(.horizontal, -28)
+        }
     }
 }
 

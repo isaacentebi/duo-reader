@@ -36,12 +36,14 @@ import SwiftUI
     }
 
     /// Opens the book where the passage is. Looking something up doesn't move your bookmark, unless you read on from there.
-    func open(_ p: Commonplace.Passage, in library: Library, then act: ((Reader) -> Void)? = nil) {
+    func open(_ p: Commonplace.Passage, from book: Commonplace, then act: ((Reader) -> Void)? = nil) {
+        let library = book.library
         guard let was = library.item(p.item.id) else { return }
         var there = was
         there.place = p.spot; there.opened = there.opened ?? .now      // no title page: you're here for the passage
         visit = (was, p.spot)
         let reader = Reader(there, library: library)
+        reader.ties = book.ties(in: was)
         self.reader = reader
         act?(reader)
     }
