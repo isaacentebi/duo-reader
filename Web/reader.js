@@ -170,14 +170,17 @@ function open(s) {
   p.classList.add('lead')
   const first = walk(p).nodes.find(n => n.node.data.trim())?.node
   if (!first || !root.classList.contains('complete') || first.parentElement !== p) return
-  const text = first.data, phrase = text.match(/^\s*[^\s]+(?:\s+[^\s,;:.!?—]+){1,4}/)?.[0]
-  if (!phrase || phrase.length < 8 || phrase.length > 40) return
+  const text = first.data, all = text.match(/^\s*[^\s]+(?:\s+[^\s,;:.!?—]+){0,4}/)?.[0]
+  // As many whole words as make about half a line; more would leave the line nowhere to give.
+  let phrase = all
+  while (phrase?.trim().length > 20 && /\S\s+\S/.test(phrase.trim())) phrase = phrase.replace(/\s+\S+$/, '')
+  if (!phrase || phrase.length > 24) return
   const caps = document.createElement('span')
   caps.className = 'caps'
   first.splitText(phrase.length)
   first.before(caps); caps.append(first)
   // In a book, justified, with room for it: a capital three lines deep.
-  if (book.web || !justify || !/^\p{Lu}/u.test(first.data) || p.textContent.trim().length < 260) return
+  if (book.web || !justify || !/^\p{Lu}/u.test(first.data) || p.textContent.trim().length < 190) return
   const drop = document.createElement('span')
   drop.className = 'drop'
   first.splitText(1)
