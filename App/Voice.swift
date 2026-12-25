@@ -3,12 +3,51 @@ import MediaPlayer
 import Speech
 import SwiftUI
 
-/// The best voice installed for a language. (Settings → Accessibility → Spoken Content has lovelier ones to download.)
-private func voice(for language: String) -> AVSpeechSynthesisVoice? {
-    let short = String(language.prefix(2))
-    let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(short) && !$0.voiceTraits.contains(.isNoveltyVoice) }
-    let home = Locale.current.identifier(.bcp47)
-    return all.max { ($0.quality.rawValue, $0.language == home ? 1 : 0) < ($1.quality.rawValue, $1.language == home ? 1 : 0) } ?? AVSpeechSynthesisVoice(language: language)
+/// The voices this iPhone can read with, best first. Yours, once you've chosen one.
+enum Speakers {
+    static func good(for language: String) -> [AVSpeechSynthesisVoice] {
+        let home = Locale.current.identifier(.bcp47), usual = AVSpeechSynthesisVoice(language: language.count > 2 ? language : home.hasPrefix(language) ? home : language)?.identifier
+        // Leaves out the joke voices and the robots, and keeps only the best recording of each person.
+        let all = AVSpeechSynthesisVoice.speechVoices().filter { v in
+            v.language.hasPrefix(language.prefix(2)) && v.voiceTraits.isDisjoint(with: [.isNoveltyVoice, .isPersonalVoice]) && !v.identifier.contains("eloquence") && !v.identifier.contains("speech.synthesis")
+        }
+        func rank(_ v: AVSpeechSynthesisVoice) -> (Int, Int, Int) { (v.quality.rawValue, v.identifier == usual ? 1 : 0, v.language == home ? 1 : 0) }
+        let sorted = all.sorted { a, b in rank(a) == rank(b) ? a.name < b.name : rank(a) > rank(b) }
+        var seen = Set<String>()
+        let each = sorted.filter { seen.insert(person($0) + $0.language).inserted }
+        // Once a really good voice is installed, the plain ones aren't worth offering.
+        let fine = each.filter { $0.quality != .default }
+        return fine.isEmpty ? each : fine
+    }
+    static func person(_ v: AVSpeechSynthesisVoice) -> String { v.name.replacing(/\s*\(.*\)/, with: "") }
+    private static func key(_ language: String) -> String { "voice." + language.prefix(2) }
+    static func pick(for language: String) -> AVSpeechSynthesisVoice? {
+        UserDefaults.standard.string(forKey: key(language)).flatMap(AVSpeechSynthesisVoice.init(identifier:)) ?? good(for: language).first ?? AVSpeechSynthesisVoice(language: language)
+    }
+    static func choose(_ v: AVSpeechSynthesisVoice) { UserDefaults.standard.set(v.identifier, forKey: key(v.language)) }
+}
+
+/// Lets you hear a voice before you choose it, reading a first line worth hearing.
+@Observable final class Audition: NSObject, AVSpeechSynthesizerDelegate {
+    private(set) var speaking = false
+    private(set) var level: Float = 0
+    @ObservationIgnored private let speaker = AVSpeechSynthesizer()
+    override init() { super.init(); speaker.delegate = self }
+    func hear(_ v: AVSpeechSynthesisVoice) {
+        hush()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+        let u = AVSpeechUtterance(string: [
+            "en": "Call me Ishmael. Some years ago, never mind how long precisely, I thought I would sail about a little and see the watery part of the world.",
+            "es": "En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo.",
+            "fr": "Longtemps, je me suis couché de bonne heure.", "de": "Jemand musste Josef K. verleumdet haben.", "it": "Nel mezzo del cammin di nostra vita mi ritrovai per una selva oscura.",
+        ][String(v.language.prefix(2))] ?? Speakers.person(v))
+        u.voice = v
+        speaking = true
+        speaker.speak(u)
+    }
+    func hush() { if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }; speaking = false; level = 0 }
+    nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { Task { @MainActor in speaking = false; level = 0 } }
+    nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, willSpeakRangeOfSpeechString _: NSRange, utterance _: AVSpeechUtterance) { Task { @MainActor in level = level > 0.6 ? 0.45 : 0.85 } }
 }
 
 /// Talking with the book: it listens until you stop, answers out loud, then listens again.
@@ -33,11 +72,14 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
     func start() {
         guard mode == .off else { return }
         Task {
-            guard await AVAudioApplication.requestRecordPermission() else { problem = "Folio needs the microphone. You can allow it in Settings."; return }
+            problem = nil
+            guard await AVAudioApplication.requestRecordPermission() else { problem = "To talk, let Folio use the microphone in the iPhone’s Settings."; return }
             listen()
         }
     }
     func stop() { hush(); listening?.cancel(); listening = nil; quiet(); mode = .off; heard = "" }
+    /// Something went wrong with the answer. The page says what; the voice bows out.
+    func fail() { if mode != .off { stop() } }
 
     /// Tapping while it talks interrupts it and gives you the floor.
     func interrupt() { hush(); if mode != .off { listen() } }
@@ -131,19 +173,21 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
 
     func begin() { pending = ""; open = true; queued = 0 }
     func feed(_ piece: String) {
+        guard open else { return }          // you've interrupted; the rest is only written
         pending += piece
         while let end = pending.firstMatch(of: /[.!?…]["”’)]?\s+|\n+/)?.range.upperBound {
             speak(String(pending[..<end])); pending = String(pending[end...])
         }
     }
-    func finish() { speak(pending); pending = ""; open = false; if queued == 0 { done() } }
-    func hush() { open = false; pending = ""; queued = 0; speaker.stopSpeaking(at: .immediate) }
+    func finish() { guard open else { return }; speak(pending); pending = ""; open = false; if queued == 0 { done() } }
+    func hush() { open = false; pending = ""; queued = 0; level = 0; speaker.stopSpeaking(at: .immediate) }
 
     private func speak(_ s: String) {
+        heard = ""
         let clean = s.replacing(/[*_`#>]+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let u = AVSpeechUtterance(string: clean)
-        u.voice = voice(for: Locale.current.identifier(.bcp47))
+        u.voice = Speakers.pick(for: Locale.current.identifier(.bcp47))
         u.rate = 0.52
         queued += 1
         if mode != .off { mode = .speaking }
@@ -152,7 +196,11 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
     private func done() { if mode != .off { listen() } }
 
     nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) {
-        Task { @MainActor in queued = max(0, queued - 1); if queued == 0, !open { done() } }
+        Task { @MainActor in queued = max(0, queued - 1); if queued == 0 { level = 0; if !open { done() } } }
+    }
+    /// Each word gives the line of ink a push.
+    nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, willSpeakRangeOfSpeechString _: NSRange, utterance _: AVSpeechUtterance) {
+        Task { @MainActor in if mode == .speaking { level = level > 0.6 ? 0.45 : 0.85 } }
     }
 }
 
@@ -197,7 +245,7 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
         let (section, sentence) = line[at]
         Task { await reader.pages.say(section, sentence) }
         let u = AVSpeechUtterance(string: sentence.text)
-        u.voice = voice(for: reader.item.language)
+        u.voice = Speakers.pick(for: reader.item.language)
         u.rate = Float(0.5 * (0.6 + 0.4 * speed))
         u.postUtteranceDelay = 0.12
         speaker.speak(u)

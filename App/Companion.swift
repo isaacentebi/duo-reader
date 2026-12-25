@@ -27,14 +27,23 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         var passage: Passage?
         var failed = false
         var spoken = false
+        var problem: String?        // what went wrong, kept apart from what was said before it did
     }
+    /// A question and what came of it.
+    struct Exchange: Identifiable { let question: Turn; var answer: Turn?; var id: String { question.id } }
 
     private unowned let reader: Reader
     private(set) var turns: [Turn] = []
-    var attached: Passage?
+    var attached: Passage? { didSet { if let attached { show(attached) } } }
+    var asking = ""                 // what you've typed so far; it stays when the phone folds
     var showing: String?            // turn to scroll to
+    private(set) var asked = 0      // goes up with every question
     private(set) var busy = false
     private(set) var doing: String?
+    /// The answer being written. Only the paragraph under the pen watches this, so nothing else is redrawn as it grows.
+    private(set) var writing = ""
+    @ObservationIgnored private var well = ""           // words that have arrived but aren't on the page yet
+    @ObservationIgnored private var pouring: Task<Void, Never>?
     @ObservationIgnored private var wire: [JSON] = []
     @ObservationIgnored private var wireBrain = ""
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -51,10 +60,27 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         }
     }
 
+    @ObservationIgnored private var found: Finder?
+    /// Finds things in the book, once the book has been read through.
+    func finder() async -> Finder? {
+        await reader.loaded()
+        if found == nil, !reader.text.isEmpty { found = Finder(reader.item, reader.text) }
+        return found
+    }
+
     private func save() {
         try? JSONEncoder().encode(turns).write(to: turnsFile, options: .atomic)
         try? JSONSerialization.data(withJSONObject: ["brain": wireBrain, "messages": wire]).write(to: wireFile, options: .atomic)
     }
+
+    var exchanges: [Exchange] {
+        turns.reduce(into: []) { all, turn in
+            if turn.you { all.append(.init(question: turn)) } else if !all.isEmpty { all[all.count - 1].answer = turn }
+        }
+    }
+
+    /// Opening the conversation takes one of the two pages away. The one that stays is the one you're asking about.
+    private func show(_ p: Passage) { Task { try? await Task.sleep(for: .milliseconds(80)); await reader.pages.go(p.section, p.start) } }
 
     func showMark(_ id: String) {
         guard let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
@@ -67,31 +93,54 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     }
 
     func ask(_ words: String, about passage: Passage? = nil, aloud: Bool = false) {
+        if let passage { show(passage) }
         let passage = passage ?? attached
         attached = nil
+        // A question put before anyone was there to answer it, then put again, is one question.
+        if let last = turns.last, last.you, last.text == words, last.passage == passage { turns.removeLast() }
         turns.append(.init(you: true, text: words, passage: passage, spoken: aloud))
+        asked += 1
         if let passage { reader.mark(passage, talk: true) }
-        reply(aloud: aloud)
+        save()
+        if Accounts.shared.brain != nil { reply(aloud: aloud) }
     }
 
-    func retry() { turns.removeAll { $0.failed }; reply(aloud: false) }
+    /// Puts the last question again: after something went wrong, after you stopped it, or once there's someone to ask.
+    func retry() {
+        guard !busy, turns.contains(where: \.you) else { return }
+        while turns.last?.you == false { turns.removeLast() }
+        reply(aloud: false)
+    }
 
     func stop() { work?.cancel(); voice.hush() }
 
     private func reply(aloud: Bool) {
         work?.cancel()
-        busy = true; doing = nil
+        busy = true; doing = nil; writing = ""
         guard let question = turns.last(where: \.you) else { return }
         let answer = Turn(you: false, text: "")
-        turns.append(answer)
         let before = work
         work = Task {
             await before?.value
+            // Ask, put the phone away, and the answer is there when you come back.
+            let time = UIApplication.shared.beginBackgroundTask { self.work?.cancel() }
+            defer { UIApplication.shared.endBackgroundTask(time) }
+            busy = true; doing = nil; writing = ""
+            turns.append(answer)
             await respond(to: question, in: answer.id, aloud: aloud)
+            // Another question may already be waiting its turn.
             busy = false; doing = nil
             save()
         }
     }
+
+    /// Words go onto the page about thirty times a second, however fast they come.
+    private func pour(_ piece: String) {
+        well += piece
+        guard pouring == nil else { return }
+        pouring = Task { try? await Task.sleep(for: .milliseconds(33)); pouring = nil; empty() }
+    }
+    private func empty() { if !well.isEmpty { writing += well; well = "" } }
 
     private func respond(to question: Turn, in id: String, aloud: Bool) async {
         func update(_ change: (inout Turn) -> Void) { if let i = turns.firstIndex(where: { $0.id == id }) { change(&turns[i]) } }
@@ -113,24 +162,37 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
             var draft = wire + [brain.you(words)]
             if aloud { voice.begin() }
             try await brain.answer(&draft, system: system, tools: tools, book: reader.item.id) { piece in
-                update { $0.text += piece }
-                self.doing = nil
-                if aloud { self.voice.feed(piece) }
+                pour(piece)
+                if doing != nil { doing = nil }
+                if aloud { voice.feed(piece) }
             } doing: { what in
-                update { if !$0.text.isEmpty, !$0.text.hasSuffix("\n\n") { $0.text += "\n\n" } }
-                self.doing = what
+                empty()
+                if !writing.isEmpty, !writing.hasSuffix("\n\n") { writing += "\n\n" }
+                doing = what
             }
+            empty()
+            update { $0.text = writing }
             if aloud { voice.finish() }
             wire = draft
         } catch {
             // Keep what was said. If it was cut short, the provider's transcript gets the plain version so nothing is lost.
-            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
-                if let said = turns.first(where: { $0.id == id })?.text, !said.isEmpty, let brain = Accounts.shared.brain { wire += [brain.you(question.text), brain.them(said)] }
-                else { turns.removeAll { $0.id == id } }
-            } else {
-                voice.hush()
-                update { $0.failed = true; $0.text = error.localizedDescription }
-            }
+            empty()
+            let said = writing.trimmingCharacters(in: .whitespacesAndNewlines), stopped = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+            if !said.isEmpty, stopped, let brain = Accounts.shared.brain { wire += [brain.you(question.text), brain.them(said)] }
+            if stopped, said.isEmpty { turns.removeAll { $0.id == id } }
+            else { update { $0.text = said; if !stopped { $0.failed = true; $0.problem = Self.plain(error) } } }
+            if !stopped { voice.fail() }
+        }
+    }
+
+    /// What went wrong, in words worth reading.
+    private static func plain(_ error: Error) -> String {
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff: "You’re offline."
+        case .networkConnectionLost: "The connection dropped."
+        case .timedOut: "That took too long."
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed: "There’s no way through just now."
+        default: error.localizedDescription.localizedCaseInsensitiveContains("overloaded") ? "It’s very busy just now." : error.localizedDescription
         }
     }
 
@@ -189,6 +251,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         switch tool {
         case "search": "Looking for “\(input["words"] as? String ?? "")”"
         case "read": "Reading further"
+        case "commonplace": "Looking through your other books"
         default: "Looking through your highlights"
         }
     }
