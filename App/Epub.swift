@@ -142,5 +142,10 @@ nonisolated struct Epub {
             visit(map, 0)
         }
         begin(opf.first("guide")?.all("reference").first { ["text", "start"].contains($0.attributes["type"]) }?.attributes["href"], from: base)
+        // Nobody said where the book begins, so step past the pages that are plainly front matter.
+        if start == 0, let first = spine.firstIndex(where: { path in
+            let name = (path.split(separator: "/").last ?? "").lowercased()
+            return !["cover", "title", "imprint", "copyright", "colophon", "toc", "contents", "nav", "wrap"].contains { name.contains($0) }
+        }), first < 8 { start = first }
     }
 }

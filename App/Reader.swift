@@ -10,6 +10,9 @@ protocol Pages: AnyObject {
     func flash(_ passage: Passage) async
     func paint(_ marks: [Item.Mark])
     func visible() async -> (section: Int, offset: Int, text: String)
+    func take() async -> Passage?       // the words you've chosen, letting go of them
+    func hold(_ on: Bool)               // taps go to the controls, not the page
+    func press(_ id: String?)           // a highlight answering your finger
     func sentences(_ section: Int, from offset: Int) async -> [Sentence]
     func say(_ section: Int, _ sentence: Sentence?) async
 }
@@ -20,6 +23,7 @@ nonisolated struct Sheet: Equatable {
     var left = 30.0, width = 400.0, gap = 60.0        // outer margin, line length, and the space between two pages' text
     var top = 40.0, height = 600.0
     var bottom = 44.0
+    var clear = 0.0                                    // room for the camera at the end of the top line
     var matte = false
 }
 nonisolated struct Sentence: Hashable { var start: Int, end: Int, text: String }
@@ -27,7 +31,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case explain, ask, mark }
+    enum Ask { case explain, ask, mark, copy, look }
 
     let library: Library
     private(set) var item: Item
@@ -42,14 +46,29 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var col = 0
     private(set) var cols = 1
     private(set) var up = 1
+    private(set) var opens = false      // the page you're on begins a chapter
+    private(set) var numbers: Numbers?
     var ready = false
-    var chrome = false
+    var chrome = false { didSet { pages.hold(chrome || held != nil) } }
+    var held: Held? { didSet { pages.hold(chrome || held != nil); pages.press(held?.mark.id) } }
+    var plate: Plate?
+    var chosen: CGRect?             // where the words you're choosing are
+    var term: Term?
+    struct Term: Identifiable { let id: String }
     var turning = false             // a sheet is in the air
     var talking = false             // the conversation is open
     var note: Note?
     var picture: Picture?
     struct Note: Identifiable { let text, href: String; var id: String { text } }
     struct Picture: Identifiable { let id: URL }
+    /// A highlight you've touched, and where it is on the screen.
+    struct Held: Equatable { var mark: Item.Mark, at: CGRect }
+    /// Pages that aren't in the file: the title page the first time, the last page at the end.
+    enum Plate { case title, end }
+    /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
+    struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
+    /// What a highlight speaks to elsewhere. Set by the commonplace book.
+    var ties: Set<String> = []
 
     private var pace = UserDefaults.standard.object(forKey: "pace") as? Double ?? 1100   // characters a minute
     private var turned: (at: Date, end: Int)?
@@ -57,17 +76,30 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     init(_ item: Item, library: Library) {
         self.library = library
         self.item = item
+        if item.opened == nil, item.kind == .book { plate = .title }
         self.item.opened = .now
-        text = (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: item.folder.appending(path: "text.json")))) ?? []
+        self.item.begun = item.begun ?? .now
         pages = item.kind == .pdf ? PDFPages(self) : WebPages(self)
         companion = Companion(self)
         narrator = Narrator(self)
-        library.save(self.item)
+        library.keep(self.item)
+        Task { await loaded() }
     }
+
+    /// The book's plain text, read in the background so opening it waits for nothing.
+    func loaded() async {
+        if reading == nil {
+            let file = item.folder.appending(path: "text.json")
+            reading = Task.detached(priority: .userInitiated) { (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: file))) ?? [] }
+        }
+        let found = await reading!.value
+        if text.isEmpty { text = found; measure() }
+    }
+    private var reading: Task<[SectionText], Never>?
 
     // MARK: Where you are
 
-    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int) {
+    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false) {
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
             // Learn your pace from real page turns, ignoring skims and coffee breaks.
@@ -75,7 +107,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
         turned = (.now, end)
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
+        self.opens = opens && col == 0
         ready = true
+        held = nil
         item.place = .init(section: section, offset: offset)
         measure()
         library.keep(item)
@@ -99,6 +133,83 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// The book goes back on the shelf, with its place marked.
     func close() { narrator.stop(); companion.voice.stop(); library.save(item) }
 
+    // MARK: Page numbers
+
+    private var numbersFile: URL { item.folder.appending(path: "pages.json") }
+    /// True if this way of setting the book has been counted before.
+    func numbered(for shape: String) -> Bool {
+        if numbers?.shape == shape { return true }
+        numbers = nil
+        let known = (try? JSONDecoder().decode([Numbers].self, from: Data(contentsOf: numbersFile))) ?? []
+        guard let match = known.first(where: { $0.shape == shape }), match.cols.count == item.spine.count else { return false }
+        withAnimation(Motion.settle) { numbers = match }
+        return true
+    }
+    func number(_ n: Numbers) {
+        withAnimation(Motion.settle) { numbers = n }
+        let known = (try? JSONDecoder().decode([Numbers].self, from: Data(contentsOf: numbersFile))) ?? []
+        try? JSONEncoder().encode(([n] + known.filter { $0.shape != n.shape }).prefix(4).map { $0 }).write(to: numbersFile, options: .atomic)
+    }
+    /// The number printed on a page. A PDF brings its own.
+    func number(section: Int, col: Int) -> Int? {
+        item.kind == .pdf ? col + 1 : numbers.map { $0.cols.prefix(section).reduce(0, +) + col + 1 }
+    }
+    var number: Int? { number(section: item.place.section, col: col) }
+    var last: Int? { item.kind == .pdf ? cols : numbers.map { $0.cols.reduce(0, +) } }
+    func number(of heading: Item.Heading) -> Int? {
+        if item.kind == .pdf { return heading.section + 1 }
+        guard let numbers, let i = item.contents.filter({ $0.section == heading.section }).firstIndex(of: heading), numbers.places.indices.contains(heading.section), numbers.places[heading.section].indices.contains(i) else { return nil }
+        return number(section: heading.section, col: numbers.places[heading.section][i])
+    }
+
+    /// Where the main chapters begin, from 0 to 1 through the book.
+    var joints: [Double] {
+        let sizes = text.map { $0.text.utf16.count }, total = Double(sizes.reduce(0, +))
+        guard total > 0 else { return [] }
+        // The outermost level that really divides the book up: some nest every chapter under the book's own title.
+        for depth in 0...3 {
+            let at = item.contents.filter { $0.depth == depth && text.indices.contains($0.section) }.map { Double(sizes.prefix($0.section).reduce(0, +) + $0.offset) / total }
+            if at.count > 2, zip([0] + at, at + [1]).allSatisfy({ $1 - $0 < 0.45 }) { return at }
+        }
+        return []
+    }
+    /// What lies at a point in the book: its chapter and, once pages are counted, its number.
+    func spot(at fraction: Double) -> (chapter: String, page: Int?) {
+        var left = Int(Double(text.reduce(0) { $0 + $1.text.utf16.count }) * fraction)
+        for (i, s) in text.enumerated() {
+            let n = s.text.utf16.count
+            if left < n || i == text.count - 1 {
+                let page = numbers.flatMap { $0.cols.indices.contains(i) ? number(section: i, col: Int(Double($0.cols[i]) * Double(left) / Double(max(1, n)))) : nil }
+                return (item.chapter(at: .init(section: i, offset: left)), item.kind == .pdf ? i + 1 : page)
+            }
+            left -= n
+        }
+        return (item.title, nil)
+    }
+
+    // MARK: Being touched
+
+    /// The top of the page, or anywhere while something is open over it.
+    func touched() {
+        if held != nil { withAnimation(Motion.touch) { held = nil } }
+        else { withAnimation(chrome ? Motion.touch : Motion.settle) { chrome.toggle() } }
+    }
+    func pick(_ id: String, at spot: CGRect) {
+        guard let mark = item.marks.first(where: { $0.id == id }) else { return }
+        if mark.talk { companion.showMark(id) } else { withAnimation(Motion.settle) { held = .init(mark: mark, at: spot) } }
+    }
+    /// You've reached the end.
+    func finished() {
+        if item.finished == nil { item.finished = .now; library.keep(item) }
+        withAnimation(Motion.carry) { plate = .end }
+    }
+    func tied(_ id: String) -> Bool { ties.contains(id) }
+    func think(_ words: String, on id: String) {
+        guard let i = item.marks.firstIndex(where: { $0.id == id }) else { return }
+        item.marks[i].thought = words.isEmpty ? nil : words
+        pages.paint(item.marks); library.keep(item)
+    }
+
     var chapter: String { item.chapter(at: item.place) }
     var minutesLeft: Int {
         let next = item.contents.first { $0.depth == 0 && $0.section == item.place.section && $0.offset > item.place.offset }
@@ -118,23 +229,32 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     // MARK: Marks
 
+    func act(_ ask: Ask) {
+        withAnimation(Motion.touch) { chosen = nil }
+        Task {
+            guard let words: Passage = await pages.take() else { return }
+            act(ask, on: words)
+        }
+    }
     func act(_ ask: Ask, on passage: Passage) {
         switch ask {
-        case .mark: mark(passage, talk: false)
+        case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
+        case .look: term = .init(id: passage.text)
+        case .mark: mark(passage, talk: false); Feel.mark()
         case .ask: companion.attached = passage; open()
         case .explain: open(); companion.ask("Explain this to me.", about: passage)
         }
     }
 
-    func open() { withAnimation(.smooth(duration: 0.3)) { talking = true; chrome = false } }
+    func open() { withAnimation(Motion.settle) { talking = true; chrome = false; held = nil } }
 
     func mark(_ p: Passage, talk: Bool) {
         item.marks.append(.init(section: p.section, start: p.start, end: p.end, text: p.text, talk: talk))
-        pages.paint(item.marks); library.save(item)
+        pages.paint(item.marks); library.keep(item)
     }
     func unmark(_ id: String) {
         item.marks.removeAll { $0.id == id }
-        pages.paint(item.marks); library.save(item)
+        pages.paint(item.marks); library.keep(item)
     }
 
     /// Finds words anywhere in the book, forgiving quote marks and spacing.
