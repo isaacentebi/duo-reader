@@ -73,7 +73,13 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
     func save(_ item: Item) {
         if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = item } else { items.append(item) }
         sort()
-        try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic)
+        keep(item)
+    }
+
+    private nonisolated static let disk = DispatchQueue(label: "folio.disk", qos: .utility)
+    /// Writes it down without disturbing anything on screen. This is what happens on every page turn.
+    func keep(_ item: Item) {
+        Self.disk.async { try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic) }
     }
 
     func remove(_ item: Item) {

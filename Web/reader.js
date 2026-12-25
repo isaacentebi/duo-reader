@@ -90,7 +90,11 @@ function walk(el) {
 
 const words = s => s.nodes.map(n => n.node.data).join('')
 
-async function section(i) {
+// Setting a chapter takes a tenth of a second or so. When it's only being got ready, it's done a few milliseconds at a
+// time, so a finger always comes first. Asking for it in earnest makes it hurry.
+const hurry = new Set()
+async function section(i, calm = false) {
+  if (!calm) hurry.add(i)
   if (live.has(i)) return live.get(i)
   const made = (async () => {
     const { body, css, lang } = await parse(i)
@@ -256,6 +260,15 @@ function paginate(s) {
 const HANG = { '.': .7, ',': .6, '-': .6, '‐': .6, ':': .4, ';': .35, '–': .3, '—': .2, '”': .5, '’': .6, '"': .5, "'": .6, '!': .15, '?': .1, ')': .1 }
 const HANG_LEFT = { '“': .5, '‘': .6, '"': .5, "'": .6, '(': .1, '«': .3 }
 
+function breather(i) {
+  let since = performance.now()
+  return async () => {
+    if (hurry.has(i) || performance.now() - since < 5) return
+    await new Promise(r => setTimeout(r))
+    since = performance.now()
+  }
+}
+
 async function typeset(s) {
   const paragraphs = new Set()
   for (const { node } of s.nodes) {
@@ -264,8 +277,9 @@ async function typeset(s) {
     while (el !== s.flow && getComputedStyle(el).display.startsWith('inline')) el = el.parentElement
     if (el !== s.flow) paragraphs.add(el)
   }
-  const ruler = new Ruler(), jobs = []
+  const ruler = new Ruler(), jobs = [], breathe = breather(s.i)
   for (const p of paragraphs) {
+    await breathe()
     if (p.closest('table, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
     const c = getComputedStyle(p)
     if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg')) return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
@@ -281,8 +295,8 @@ async function typeset(s) {
     for (const c of t.cuts) ruler.want(t.node, t.from, c)
   }
   ruler.measure()
-  for (const j of jobs) { for (const t of j.items) t.width ??= ruler.width(t.node, t.from, t.to); j.lines = build(j, ruler) }
-  for (const j of jobs) if (j.lines) pour(j)
+  for (const j of jobs) { for (const t of j.items) t.width ??= ruler.width(t.node, t.from, t.to); j.lines = build(j, ruler); await breathe() }
+  for (const j of jobs) if (j.lines) { pour(j); await breathe() }
 }
 
 // Measures words to a fraction of a pixel. (Asking for the box of a stretch of text is simpler, but WebKit rounds it.)
@@ -507,15 +521,15 @@ function report(s) {
 // Keep the chapters on either side ready so crossing a chapter is as fast as any other page.
 function tidy(i) {
   setTimeout(async () => {
-    for (const k of live.keys()) if (Math.abs(k - i) > 1) { (await live.get(k)).el.remove(); live.delete(k) }
-    for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) await section(k)
+    for (const k of live.keys()) if (Math.abs(k - i) > 1) { (await live.get(k)).el.remove(); live.delete(k); hurry.delete(k) }
+    for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) await section(k, true)
   }, 60)
 }
 
 async function layout() {
   if (!book) return
   // The chapter you're looking at first; its neighbours are set again when they're next needed.
-  for (const [k, p] of live) if (k !== here.section) { live.delete(k); p.then(s => s.el.remove()) }
+  for (const [k, p] of live) if (k !== here.section) { live.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
   await show(here.section, { offset: here.offset })
 }

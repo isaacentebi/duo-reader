@@ -78,7 +78,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         ready = true
         item.place = .init(section: section, offset: offset)
         measure()
-        library.save(item)
+        library.keep(item)
     }
 
     private func measure() {
@@ -95,6 +95,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         measure()
         library.save(item)
     }
+
+    /// The book goes back on the shelf, with its place marked.
+    func close() { narrator.stop(); companion.voice.stop(); library.save(item) }
 
     var chapter: String { item.chapter(at: item.place) }
     var minutesLeft: Int {

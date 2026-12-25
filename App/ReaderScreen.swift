@@ -51,7 +51,7 @@ struct ReaderScreen: View {
                         .transition(.opacity)
                 }
                 if reader.chrome || reader.narrator.on {
-                    Controls(reader: reader, panel: $panel, clear: inner ? 0 : 66, half: sheet.pages == 2 ? seam - 44 : nil, close: { reader.narrator.stop(); reader.companion.voice.stop(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() })
+                    Controls(reader: reader, panel: $panel, clear: inner ? 0 : 66, half: sheet.pages == 2 ? seam - 44 : nil, close: { reader.close(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() })
                         .padding(.top, max(edge.top, 12)).padding(.bottom, max(edge.bottom - 8, 14)).padding(.horizontal, 16)
                         .frame(width: page.width, height: page.height)
                         .transition(.opacity)
