@@ -53,15 +53,10 @@ final class Composition {
         let xs = breaks.map { (end: x($0.end), next: x($0.next)) }, dash = Self.wide("-", font), space = Self.wide(" ", font)
         var spaces = [Int](repeating: 0, count: n + 1)
         for i in 0..<n { spaces[i + 1] = spaces[i] + (text.character(at: i) == 32 ? 1 : 0) }
-        func hang(_ b: Break) -> CGFloat {
-            if b.hyphen { return dash * 0.62 }
-            guard b.end > 0, let c = Unicode.Scalar(text.character(at: b.end - 1)) else { return 0 }
-            return ",.’”-".unicodeScalars.contains(c) ? Self.wide(String(c), font) * 0.62 : 0
-        }
-        func lean(_ i: Int) -> CGFloat {
-            guard i < n, let c = Unicode.Scalar(text.character(at: i)), "“‘".unicodeScalars.contains(c) else { return 0 }
-            return Self.wide(String(c), font) * 0.8
-        }
+        // What may hang in the margins, measured once: the whole sum below is made of these.
+        let outer = Dictionary(uniqueKeysWithValues: ",.’”-".utf16.map { ($0, Self.wide(String(utf16CodeUnits: [$0], count: 1), font) * 0.62) })
+        let inner = Dictionary(uniqueKeysWithValues: "“‘".utf16.map { ($0, Self.wide(String(utf16CodeUnits: [$0], count: 1), font) * 0.8) })
+        let hangs = breaks.map { $0.hyphen ? dash * 0.62 : $0.end > 0 ? outer[text.character(at: $0.end - 1)] ?? 0 : 0 }, leans = breaks.map { $0.next < n ? inner[text.character(at: $0.next)] ?? 0 : 0 }
         /// Beside the capital, or set in a little where one paragraph follows another.
         func dent(_ line: Int) -> CGFloat { capital != nil ? (line < 3 ? indent : 0) : follows && line == 0 ? em : 0 }
         func room(_ line: Int) -> CGFloat { measure - dent(line) }
@@ -75,7 +70,7 @@ final class Composition {
                 if natural > measure * 1.12 { break }
                 let gaps = max(0, spaces[b.end] - spaces[min(b.end, breaks[i].next)])
                 for (line, way) in best[i] {
-                    let slack = room(line) + hang(b) + lean(breaks[i].next) - natural, r = slack / (max(0.5, CGFloat(gaps)) * space)
+                    let slack = room(line) + hangs[j] + leans[i] - natural, r = slack / (max(0.5, CGFloat(gaps)) * space)
                     guard r > -0.24 || (gaps == 0 && slack > -1) else { continue }
                     let bad = last && r > 0 ? (natural < measure * 0.14 ? 30 : 0) : pow(Double(r < 0 ? -r / 0.24 : r / 0.75), 3) * 100
                     var cost = pow(1 + bad, 2)
@@ -94,12 +89,12 @@ final class Composition {
         }
         var behind = 0
         for (k, j) in ends.reversed().enumerated() {
-            let b = breaks[j], from = breaks[behind].next, last = j == breaks.count - 1
+            let b = breaks[j], from = breaks[behind].next, last = j == breaks.count - 1, left = leans[behind]
             behind = j
             guard b.end > from else { continue }
             let run = NSMutableAttributedString(attributedString: words.attributedSubstring(from: NSRange(location: from, length: b.end - from)))
             if b.hyphen { run.append(NSAttributedString(string: "-", attributes: run.attributes(at: run.length - 1, effectiveRange: nil))) }
-            let natural = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(run), nil, nil, nil), left = lean(from), slack = room(k) + hang(b) + left - natural
+            let natural = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(run), nil, nil, nil), slack = room(k) + hangs[j] + left - natural
             let gaps = spaces[b.end] - spaces[from]
             if gaps > 0, !last || slack < 0 { for i in from..<b.end where text.character(at: i) == 32 { run.addAttribute(.kern, value: slack / CGFloat(gaps), range: NSRange(location: i - from, length: 1)) } }
             let at = CGPoint(x: dent(k) - left, y: foot + CGFloat(k) * lead)
@@ -129,6 +124,8 @@ final class Composition {
 
     /// `words` may lean on *italics*. `marks` are stretches of them to be washed, each with a name of its own.
     static func of(_ words: AttributedString, cut: Cut, measure: CGFloat, opens: Bool = false, follows: Bool = false, marks: [(NSRange, String)] = [], fonts: Font.Context) -> Composition {
+        // Only a letter can stand as a capital. An essay that starts with a quotation starts plainly.
+        let opens = opens && words.characters.first?.isUppercase == true
         let key = Key(words: String(words.characters), cut: cut, measure: measure, opens: opens, follows: follows, marks: marks.map(\.0))
         if let set = known[key] { return set }
         let roman = Font.book(cut.size).resolve(in: fonts).ctFont, italic = Font.book(cut.size, italic: true).resolve(in: fonts).ctFont

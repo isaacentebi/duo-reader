@@ -121,7 +121,7 @@ private struct Voices: View {
         VStack(alignment: .leading, spacing: 40) {
             ForEach(Array(passages.enumerated()), id: \.element.id) { i, p in
                 if i > 0, let why = book.why(passages[i - 1].id, p.id) {
-                    Text(why).font(.book(17, italic: true)).lineHeight(.exact(points: 24)).foregroundStyle(desk.look.faint.color)
+                    Even(least: 0.7) { Text(why).font(.book(17, italic: true)).lineHeight(.exact(points: 24)) }.foregroundStyle(desk.look.faint.color)
                 }
                 Button { volume.take(p.id) } label: {
                     VStack(alignment: .leading, spacing: Gap.step) {

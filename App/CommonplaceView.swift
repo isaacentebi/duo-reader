@@ -8,7 +8,8 @@ import SwiftUI
     var way = Way.newest
     var path: [Stop] = []
     var sharing: Commonplace.Passage?
-    var removing: Commonplace.Passage?
+    /// Taken out a moment ago. It can be put back until you turn away.
+    var removed: Commonplace.Passage?
     var reader: Reader?
     var settings = false
     /// The passage at the head of each wall, kept so it's still there after a fold.
@@ -34,6 +35,12 @@ import SwiftUI
         guard held != id else { return }
         withAnimation(Motion.settle) { path.removeLast(followed); path.append(.passage(id)) }
     }
+
+    func remove(_ p: Commonplace.Passage, from book: Commonplace) {
+        take(p.id)
+        withAnimation(Motion.settle) { removed = p; book.remove(p) }
+    }
+    func passage(_ id: String, in book: Commonplace) -> Commonplace.Passage? { book.passage(id) ?? (removed?.id == id ? removed : nil) }
 
     /// Opens the book where the passage is. Looking something up doesn't move your bookmark, unless you read on from there.
     func open(_ p: Commonplace.Passage, from book: Commonplace, then act: ((Reader) -> Void)? = nil) {
@@ -77,9 +84,6 @@ struct CommonplaceView: View {
         .fullScreenCover(item: $volume.reader, onDismiss: { volume.returned(to: library); book.weaveIfNeeded() }) { ReaderScreen(reader: $0) }
         .sheet(item: $volume.sharing) { SharePassage(passage: $0) }
         .sheet(isPresented: $volume.settings, onDismiss: { book.weaveIfNeeded() }) { SettingsView() }
-        .confirmationDialog("Remove this passage?", isPresented: Binding { volume.removing != nil } set: { if !$0 { volume.removing = nil } }, titleVisibility: .visible, presenting: volume.removing) { p in
-            Button("Remove", role: .destructive) { if volume.held == p.id { volume.back() }; withAnimation(Motion.settle) { book.remove(p) } }
-        } message: { p in Text(p.mark.thought == nil ? "The highlight goes from \(p.item.title) too." : "The highlight goes from \(p.item.title) too, and so does your note.") }
     }
 
     // MARK: Open: two facing pages
@@ -113,7 +117,7 @@ struct CommonplaceView: View {
         }
     }
     @ViewBuilder private var right: some View {
-        if let id = volume.held, let p = book.passage(id) { PassagePage(passage: p, back: volume.followed > 1 || threadID != nil).id(id) }
+        if let id = volume.held, let p = volume.passage(id, in: book) { PassagePage(passage: p, back: volume.followed > 1 || threadID != nil).id(id) }
         else if let id = threadID, let t = book.threads.first(where: { $0.id == id }) { ThreadVoices(thread: t).id(id) }
         else if let p = first { PassagePage(passage: p, back: false).id(p.id) }
     }
@@ -147,7 +151,7 @@ struct CommonplaceView: View {
             .modifier(Page(measure: wall))
             .navigationDestination(for: Volume.Stop.self) { stop in
                 switch stop {
-                case .passage(let id): Group { if let p = book.passage(id) { PassagePage(passage: p, back: true) } }.modifier(Page(measure: line))
+                case .passage(let id): Group { if let p = volume.passage(id, in: book) { PassagePage(passage: p, back: true) } }.modifier(Page(measure: line))
                 case .book(let id): VStack(spacing: 0) { PageHead(back: "Books") { volume.back() }; BookWall(id: id, columns: columns) }.modifier(Page(measure: wall))
                 case .thread(let id): Group { if let t = book.threads.first(where: { $0.id == id }) { VStack(spacing: 0) { PageHead(back: "Threads") { volume.back() }; ThreadPage(thread: t) } } }.modifier(Page(measure: line))
                 }

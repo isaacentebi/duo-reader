@@ -61,6 +61,8 @@ import SwiftUI
     init(_ library: Library) {
         self.library = library
         saved = (try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: Self.file))) ?? Saved()
+        // A book that is off the shelf was only kept for its passages.
+        for item in library.all where item.gone == true && item.marks.isEmpty { library.remove(item) }
         gather()
         Task { [weak self] in
             for await _ in Observations({ library.all }) { guard let self else { return }; gather() }
@@ -117,18 +119,21 @@ import SwiftUI
         guard var item = library.all.first(where: { $0.id == p.item.id }) else { return }
         how(&item.marks)
         library.save(item)
-        // A book that is off the shelf was only here for its passages.
-        if item.gone == true, item.marks.isEmpty { library.remove(item) }
         gather()
     }
     /// What you write beside a passage.
     func write(_ thought: String, beside p: Passage) {
         let thought = thought.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard thought != (byID[p.id]?.mark.thought ?? "") else { return }
+        guard let now = byID[p.id], thought != now.mark.thought ?? "" else { return }
         change(p) { marks in for i in marks.indices where marks[i].covers(p.mark) { marks[i].thought = thought.isEmpty ? nil : thought } }
         saved.woven.remove(p.id); keep()        // the threads should hear what you think
     }
-    func remove(_ p: Passage) { change(p) { marks in marks.removeAll { $0.covers(p.mark) } } }
+    func remove(_ p: Passage) {
+        // An essay that quotes it has to be written again without it.
+        saved.woven.subtract(threads(with: p.id).flatMap(\.passages)); keep()
+        change(p) { marks in marks.removeAll { $0.covers(p.mark) } }
+    }
+    func putBack(_ p: Passage) { change(p) { marks in marks.append(p.mark) } }
 
     // MARK: Weaving
 

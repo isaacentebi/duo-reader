@@ -16,7 +16,7 @@ struct PassagePage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 40) {
                         VStack(alignment: .leading, spacing: Gap.room) {
-                            Quotation(words: passage.words, cut: cut, washed: true)
+                            Quotation(words: passage.words, cut: cut, washed: !gone)
                             VStack(alignment: .leading, spacing: 0) {
                                 Source(passage: passage, size: 17)
                                 Text(passage.mark.date.formatted(.dateTime.day().month(.wide).year())).font(.fine).lineHeight(.exact(points: 21)).foregroundStyle(desk.look.faint.color)
@@ -24,16 +24,23 @@ struct PassagePage: View {
                         }
                         // A short line starts lower on its page, as a chapter does.
                         .padding(.top, cut.size > 25 ? 76 : Gap.wide)
-                        Note(passage: passage, writing: $writing) { withAnimation(Motion.settle) { scroll.scrollTo("note", anchor: .bottom) } }.id("note")
-                        if !asked.isEmpty { questions }
-                        if !answers.isEmpty { speaks }
-                        if !threads.isEmpty { woven }
+                        if !gone { Note(passage: passage, writing: $writing) { withAnimation(Motion.settle) { scroll.scrollTo("note", anchor: .bottom) } }.id("note") }
+                        if !gone, !asked.isEmpty { questions }
+                        if !gone, !answers.isEmpty { speaks }
+                        if !gone, !threads.isEmpty { woven }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Gap.page)
                 }
                 .modifier(Column()).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
             }
-            if !writing { Actions(passage: passage).transition(.opacity) }
+            if gone {
+                HStack {
+                    Text("Removed").font(.book(17, italic: true)).foregroundStyle(desk.look.faint.color)
+                    Spacer()
+                    Button { withAnimation(Motion.settle) { book.putBack(passage) } } label: { Text("Put back").font(.book(17)).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
+                }
+                .padding(.bottom, Gap.room).transition(.opacity)
+            } else if !writing { Actions(passage: passage).transition(.opacity) }
         }
         // Read again on the way back from the book, where you may have asked something.
         .task(id: volume.reader == nil) {
@@ -41,6 +48,7 @@ struct PassagePage: View {
             asked = await Task.detached { Commonplace.asked(p) }.value
         }
     }
+    private var gone: Bool { book.passage(passage.id) == nil }
     private var cut: Cut { .of(passage.words, alone: true) }
     private var answers: [(Commonplace.Passage, why: String)] { book.answers(to: passage.id) }
     private var threads: [Commonplace.Thread] { book.threads(with: passage.id) }
@@ -58,7 +66,7 @@ struct PassagePage: View {
                 Button { volume.turn(to: .passage(other.id)) } label: {
                     VStack(alignment: .leading, spacing: Gap.near) {
                         if i == 0 { Running("Speaks to") }
-                        Text(why).font(.book(19)).lineHeight(.exact(points: 27))
+                        Even(least: 0.7) { Text(why).font(.book(19)).lineHeight(.exact(points: 27)) }
                         Text(other.words).font(.book(16)).lineHeight(.exact(points: 22)).lineLimit(3).foregroundStyle(desk.look.faint.color).padding(.top, 2)
                         Source(passage: other)
                     }
@@ -73,7 +81,7 @@ struct PassagePage: View {
             Running(threads.count == 1 ? "In a thread" : "In threads")
             ForEach(threads) { t in
                 Button { volume.turn(to: .thread(t.id)) } label: {
-                    Text(t.title).font(.book(23)).lineHeight(.exact(points: 29)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Gap.near).contentShape(.rect)
+                    Even(least: 0.6) { Text(t.title).font(.book(23)).lineHeight(.exact(points: 29)).multilineTextAlignment(.leading) }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Gap.near).contentShape(.rect)
                 }
                 .buttonStyle(Press())
             }
@@ -131,7 +139,7 @@ private struct Actions: View {
             Spacer(minLength: 0)
             word("Share") { volume.sharing = passage }
             Spacer(minLength: 0)
-            word("Remove") { volume.removing = passage }
+            word("Remove") { volume.remove(passage, from: book) }
         }
         .padding(.bottom, Gap.room)
     }

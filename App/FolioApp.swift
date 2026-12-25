@@ -16,9 +16,10 @@ import SwiftUI
                 .preferredColorScheme(desk.look.night ? .dark : .light)
                 .onOpenURL { url in
                     guard url.isFileURL else { return }
-                    // A copy handed over by another app is ours to clear away. A file opened where it lies is not.
+                    // A copy another app handed over is ours to clear away. A file opened where it lies belongs to the reader.
+                    let file = url.resolvingSymlinksInPath(), ours = file.path.hasPrefix(URL.homeDirectory.resolvingSymlinksInPath().path) && file.deletingLastPathComponent().lastPathComponent.hasSuffix("Inbox")
                     commonplace.open = false
-                    Task { library.arrived = await library.add(file: url); if url.pathComponents.contains("Inbox") { try? FileManager.default.removeItem(at: url) } }
+                    Task { library.arrived = await library.add(file: url); if ours { try? FileManager.default.removeItem(at: url) } }
                 }
                 #if DEBUG
                 // -seed "path or link, path or link" fills the library, for working on the design. -marks 1 marks passages in it.
