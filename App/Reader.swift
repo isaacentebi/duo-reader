@@ -59,8 +59,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var talking = false             // the conversation is open
     var note: Note?
     var picture: Picture?
-    struct Note: Identifiable { let text, href: String; var id: String { text } }
-    struct Picture: Identifiable { let id: URL }
+    struct Note: Identifiable { let text, href: String; var at: CGPoint?; var id: String { text } }
+    struct Picture: Identifiable { let id: URL; var from: CGRect? }
     /// A highlight you've touched, and where it is on the screen.
     struct Held: Equatable { var mark: Item.Mark, at: CGRect }
     /// Pages that aren't in the file: the title page the first time, the last page at the end.

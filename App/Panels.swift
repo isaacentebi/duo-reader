@@ -48,12 +48,12 @@ struct Panels: ViewModifier {
             .overlay {
                 ZStack {
                     if let note = reader.note {
-                        NoteView(note: note, spread: spread, close: { reader.note = nil }) { reader.note = nil; if let web = reader.pages as? WebPages { Task { await web.follow(note.href) } } }.id(note.id)
+                        NoteView(note: note, at: note.at, spread: spread, close: { reader.note = nil }) { reader.note = nil; if let web = reader.pages as? WebPages { Task { await web.follow(note.href) } } }.id(note.id)
                     }
                 }
                 .ignoresSafeArea().animation(Motion.settle, value: reader.note?.id)
             }
-            .overlay { if let picture = reader.picture { PictureView(url: picture.id) { reader.picture = nil } } }
+            .overlay { if let picture = reader.picture { PictureView(url: picture.id, from: picture.from) { reader.picture = nil } } }
             .onGeometryChange(for: CGSize.self) { let e = $0.safeAreaInsets; return CGSize(width: $0.size.width + e.leading + e.trailing, height: $0.size.height + e.top + e.bottom) } action: { size = $0 }
             .sheet(item: Binding { spread ? nil : panel } set: { if !spread { panel = $0 } }) { which in
                 what(which, page: false).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().environment(desk)

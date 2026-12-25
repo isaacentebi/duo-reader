@@ -176,10 +176,10 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         case "page": photograph(); reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false)
         case "tap": reader.touched()
         case "end": reader.finished()
-        case "note": reader.note = .init(text: s("text"), href: s("href"))
+        case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")))
         case "jump": Task { await follow(s("href")) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
-        case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file) }
+        case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
         case "copy": UIPasteboard.general.string = s("text")
         case "mark": reader.pick(s("id"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         default: break

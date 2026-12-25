@@ -50,7 +50,7 @@ struct ReaderScreen: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: held.at.midY < page.height * 0.5 ? .top : .bottom)))
                 }
                 if beside {
-                    TalkView(reader: reader, closable: !laptop)
+                    TalkView(reader: reader, closable: !laptop, sheet: wide ? sheet : nil)
                         .padding(wide ? .trailing : [], edge.trailing)
                         .padding(.bottom, keyboard > 0 ? keyboard : wide ? 0 : edge.bottom)
                         .padding(wide ? .top : [], wide ? edge.top : 0)
@@ -74,24 +74,8 @@ struct ReaderScreen: View {
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
-        .sheet(item: $panel) { which in
-            switch which {
-            case .look: LookPanel().ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
-            case .contents: ContentsPanel(reader: reader).statusBarHidden()
-            }
-        }
-        .sheet(isPresented: Binding { reader.talking && width != .regular } set: { on in
-            // Opening the phone takes this sheet away too, but then the conversation moves to the facing page.
-            if (reader.pages.view.window?.windowScene?.screen.bounds.width ?? 0) < 600 { reader.talking = on }
-        }) {
-            TalkView(reader: reader, closable: true).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().presentationDetents([.medium, .large]).presentationBackground { Leaf() }.environment(desk)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationContentInteraction(.scrolls)
-        }
-        .sheet(item: $reader.note) { note in
-            NoteView(note: note) { reader.note = nil; if let web = reader.pages as? WebPages { Task { await web.follow(note.href) } } }
-        }
+        .modifier(Panels(reader: reader, panel: $panel))
         .sheet(item: $reader.term) { Meaning(term: $0.id).ignoresSafeArea().presentationDetents([.medium, .large]) }
-        .fullScreenCover(item: $reader.picture) { PictureView(url: $0.id) }
         .focusable().focusEffectDisabled()
         .onKeyPress(.rightArrow) { Task { await reader.pages.turn(true) }; return .handled }
         .onKeyPress(.leftArrow) { Task { await reader.pages.turn(false) }; return .handled }

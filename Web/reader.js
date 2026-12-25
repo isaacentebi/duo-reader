@@ -292,6 +292,8 @@ function paginate(s) {
     let k = i
     if (a.n > 3 && a.k === a.n - 1) k--
     if (atoms[k].k === 1) k--
+    // A chapter's first capital stands beside three lines, and they all stay with it.
+    if (atoms[k].k > 0 && atoms[k].k < 3 && atoms[k].el.parentElement.classList.contains('initial')) k -= atoms[k].k
     while (k > from && atoms[k - 1].keep) k--
     if (k <= from) k = i
     if (k === from && a.rows > R) { top = a.row + a.rows; from = i + 1; continue }
@@ -863,7 +865,7 @@ document.addEventListener('click', async e => {
   const s = ready.get(here.section)
   if (!s) return
   const note = e.target.closest('.ltx_note_mark')
-  if (note) return post('note', { text: note.parentElement.querySelector('.ltx_note_content')?.textContent.trim() ?? '', href: '' })
+  if (note) return post('note', { text: note.parentElement.querySelector('.ltx_note_content')?.textContent.trim() ?? '', href: '', x: e.clientX, y: e.clientY })
   const a = e.target.closest('a[href]')
   if (a) {
     e.preventDefault()
@@ -874,11 +876,11 @@ document.addEventListener('click', async e => {
       const t = await section(i), el = t.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
       const text = (el?.closest('li, aside, p, dd, div') ?? el)?.textContent.replace(/↩.*$/s, '').trim()
       tidy(here.section)
-      if (text) return post('note', { text, href: a.href })
+      if (text) return post('note', { text, href: a.href, x: e.clientX, y: e.clientY })
     }
     return post('jump', { href: a.href })
   }
-  if (e.target.localName === 'img' && !e.target.classList.contains('formula')) return post('image', { url: e.target.src })
+  if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
   const at = document.caretRangeFromPoint(e.clientX, e.clientY)
   if (at && s.flow.contains(at.startContainer) && at.startContainer.nodeType === 3) {
     const o = offsetOf(s, at.startContainer, at.startOffset)
