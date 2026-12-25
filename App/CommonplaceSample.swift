@@ -53,7 +53,7 @@ enum CommonplaceSample {
         You asked who Nietzsche can be arguing with if thinking just happens. It is the right question, and Ahab is a better answer to it than anything in Nietzsche. He knows all this, and goes on saying I.
         """, passages: ["bg-it", "md-who", "bg-memory", "bg-confession"], updated: .now.addingTimeInterval(-86400 * 3), seen: true),
         .init(id: "gaze", title: "You become what you keep looking at", note: """
-        “The soul is dyed by the thoughts,” writes Marcus Aurelius, and he means it as good news. Choose what you think about and the colour takes.
+        Marcus Aurelius writes that “the soul is dyed by the thoughts,” and he means it as good news. Choose what you think about and the colour takes.
 
         Nietzsche has the same dye and a darker vat: “if thou gaze long into an abyss, the abyss will also gaze into thee.” Ishmael learns it at the helm, staring into the fire until he has turned the ship around without knowing it. “There is a wisdom that is woe,” he decides, “but there is a woe that is madness.”
 
@@ -129,6 +129,7 @@ enum CommonplaceSample {
 
     /// A book has no text to search until its pages have been laid out once, so do that out of sight.
     private static func read(_ reader: Reader) async {
+        await reader.loaded()
         guard reader.text.isEmpty, let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
         let view = reader.pages.view
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)

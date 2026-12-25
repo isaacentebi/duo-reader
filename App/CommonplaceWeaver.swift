@@ -68,7 +68,7 @@ private final class Loom {
 
     A thread is an idea that several passages are really about, whether they agree, quarrel or see it from different sides.
     Its title is a claim or a tension, never a topic: "Truth as something we need, not something we find", not "Truth".
-    Its note is two or three short paragraphs, about 120 to 200 words, for this one reader. Say what these authors actually say to each other: who answers whom, where they part, what one sees that the other misses. Name them in the sentence. Rest every step on the words they marked, quoting short stretches exactly, in “curly quotation marks”. Where the reader's own notes or questions show what they keep coming back to, say it plainly. End on what is still open. Do not flatter, summarise the books, or tell the reader what to feel.
+    Its note is two or three short paragraphs, about 120 to 200 words, for this one reader. It is set as a small chapter with a large first letter, so open on a plain sentence of your own and not on a quotation. Say what these authors actually say to each other: who answers whom, where they part, what one sees that the other misses. Name them in the sentence. Rest every step on the words they marked, quoting short stretches exactly, in “curly quotation marks”. Where the reader's own notes or questions show what they keep coming back to, say it plainly. End on what is still open. Do not flatter, summarise the books, or tell the reader what to feel.
     Its passages are listed in the order they should be read, each answering the one before it.
 
     A link joins two passages that speak to each other, with one plain sentence saying how, naming the authors. It must be about these two passages and no others.
@@ -110,8 +110,10 @@ private final class Loom {
     private func take(_ input: JSON) -> String {
         tries += 1
         var wrong: [String] = [], made: [Commonplace.Thread] = [], pairs: [Commonplace.Link] = []
+        // Printer's quotation marks, whatever was typed.
+        func curl(_ s: Any?) -> String { (s as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).replacing(/"([^"\n]+)"/) { "“\($0.1)”" }.replacing("'", with: "’") }
         for t in input["threads"] as? [JSON] ?? [] {
-            let title = (t["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), note = (t["note"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = curl(t["title"]), note = curl(t["note"])
             let ids = t["passages"] as? [String] ?? [], known = ids.reduce(into: [String]()) { if passages[$1] != nil, !$0.contains($1) { $0.append($1) } }
             var faults: [String] = []
             for id in ids where passages[id] == nil { faults.append("There is no passage \(id).") }
@@ -131,7 +133,7 @@ private final class Loom {
             } else { wrong.append("“\(title)”: " + faults.joined(separator: " ")) }
         }
         for l in input["links"] as? [JSON] ?? [] {
-            let a = l["a"] as? String ?? "", b = l["b"] as? String ?? "", why = (l["why"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let a = l["a"] as? String ?? "", b = l["b"] as? String ?? "", why = curl(l["why"])
             guard let from = passages[a], let to = passages[b], a != b, !why.isEmpty else { wrong.append("The link between \(a) and \(b) needs two different passages from the list and a sentence."); continue }
             pairs.append(.init(a: from.id, b: to.id, why: why))
         }

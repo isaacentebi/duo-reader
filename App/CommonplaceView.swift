@@ -39,7 +39,7 @@ import SwiftUI
     func open(_ p: Commonplace.Passage, in library: Library, then act: ((Reader) -> Void)? = nil) {
         guard let was = library.item(p.item.id) else { return }
         var there = was
-        there.place = p.spot
+        there.place = p.spot; there.opened = there.opened ?? .now      // no title page: you're here for the passage
         visit = (was, p.spot)
         let reader = Reader(there, library: library)
         self.reader = reader
@@ -48,7 +48,7 @@ import SwiftUI
     func returned(to library: Library) {
         defer { visit = nil }
         guard let visit, var item = library.item(visit.was.id), item.place.section == visit.at.section, abs(item.place.offset - visit.at.offset) < 4000 else { return }
-        item.place = visit.was.place; item.progress = visit.was.progress
+        item.place = visit.was.place; item.progress = visit.was.progress; item.opened = visit.was.opened
         library.save(item)
     }
 }
@@ -64,7 +64,7 @@ struct CommonplaceView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if width == .regular, geo.size.width > 760 { spread(geo.size.width / 2) } else { single(columns: width == .regular ? 2 : 1) }
+            if width == .regular, geo.size.width > 760 { spread(geo.size.width) } else { single(geo.size.width, columns: width == .regular ? 2 : 1) }
         }
         .ignoresSafeArea(.container)
         .background { Paper() }
@@ -82,28 +82,25 @@ struct CommonplaceView: View {
 
     // MARK: Open: two facing pages
 
-    private func spread(_ half: CGFloat) -> some View {
-        ZStack {
-            if volume.way == .threads, volume.path.isEmpty {
-                VStack(spacing: 0) {
-                    Head(back: "Library", ways: true) { dismiss() }.padding(.leading, Gap.page)
-                    ThreadList(columns: 2)
-                }
-                .transition(.opacity)
-            } else {
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        Head(back: volume.section == nil ? "Library" : "Back", ways: true) { if volume.section == nil { dismiss() } else { volume.up() } }
-                        ZStack { left.transition(.opacity) }.frame(maxHeight: .infinity)
-                    }
-                    .padding(.leading, Gap.page).padding(.trailing, Gap.wide).frame(width: half)
-                    ZStack { right.transition(.opacity) }
-                        .padding(.leading, Gap.wide).padding(.trailing, Gap.page).frame(width: half)
-                }
-                .transition(.opacity)
+    /// The margins are the reader's own: wide outside, narrower at the fold, where two of them meet and read as one.
+    private static let outer: CGFloat = 50, inner: CGFloat = 29.5
+
+    private func spread(_ whole: CGFloat) -> some View {
+        let half = whole / 2, measure = half - Self.outer - Self.inner
+        return ZStack {
+            VStack(spacing: 0) {
+                PageHead(back: volume.section == nil ? "Library" : "Back", ways: true) { if volume.section == nil { dismiss() } else { volume.up() } }.frame(width: measure)
+                ZStack { if volume.way != .threads || !volume.path.isEmpty { left.transition(.opacity) } }.frame(width: measure).frame(maxHeight: .infinity)
             }
-            Fold()
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, Self.outer)
+            if volume.way == .threads, volume.path.isEmpty {
+                ThreadList(spread: true).padding(.horizontal, Self.outer).padding(.top, PageHead<EmptyView>.tall(true)).transition(.opacity)
+            } else {
+                ZStack { right.transition(.opacity) }.frame(width: measure).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Self.outer)
+            }
+            Gutter().frame(width: whole).ignoresSafeArea()
         }
+        .environment(\.measure, measure)
         .onChange(of: first?.id, initial: true) { volume.lead = first?.id }.onDisappear { volume.lead = nil }
     }
     @ViewBuilder private var left: some View {
@@ -130,43 +127,39 @@ struct CommonplaceView: View {
 
     // MARK: Closed, or held upright: one page at a time
 
-    private func single(columns: Int) -> some View {
-        NavigationStack(path: $volume.path) {
+    private func single(_ whole: CGFloat, columns: Int) -> some View {
+        // Held upright the glass is wide, but a line of reading isn't, so passages take one measure and walls take two.
+        let line = columns == 2 ? 440 : min(395.5, whole - 70.5), wall = columns == 2 ? whole - Self.outer * 2 : line
+        return NavigationStack(path: $volume.path) {
             VStack(spacing: 0) {
-                Head(back: "Library", ways: true) { dismiss() }.padding(.horizontal, columns == 2 ? Gap.page : Gap.wide)
+                PageHead(back: "Library", ways: true) { dismiss() }
                 ZStack {
                     switch volume.way {
                     case .newest: Wall(columns: columns).transition(.opacity)
                     case .books: BookList().transition(.opacity)
-                    case .threads: ThreadList(columns: 1, margin: columns == 2 ? Gap.page : Gap.wide).transition(.opacity)
+                    case .threads: ThreadList().transition(.opacity)
                     }
                 }
-                .padding(.horizontal, volume.way == .threads ? 0 : columns == 2 ? Gap.page : Gap.wide)
             }
             .background { SwipeBack() }
-            .modifier(Page())
+            .modifier(Page(measure: wall))
             .navigationDestination(for: Volume.Stop.self) { stop in
-                Group {
-                    switch stop {
-                    case .passage(let id): if let p = book.passage(id) { PassagePage(passage: p, back: true) }
-                    case .book(let id): VStack(spacing: 0) { Head(back: "Books") { volume.back() }; BookWall(id: id, columns: columns) }
-                    case .thread(let id): if let t = book.threads.first(where: { $0.id == id }) { VStack(spacing: 0) { Head(back: "Threads") { volume.back() }; ThreadPage(thread: t) } }
-                    }
+                switch stop {
+                case .passage(let id): Group { if let p = book.passage(id) { PassagePage(passage: p, back: true) } }.modifier(Page(measure: line))
+                case .book(let id): VStack(spacing: 0) { PageHead(back: "Books") { volume.back() }; BookWall(id: id, columns: columns) }.modifier(Page(measure: wall))
+                case .thread(let id): Group { if let t = book.threads.first(where: { $0.id == id }) { VStack(spacing: 0) { PageHead(back: "Threads") { volume.back() }; ThreadPage(thread: t) } } }.modifier(Page(measure: line))
                 }
-                .padding(.horizontal, margin(stop, columns))
-                .modifier(Page())
             }
         }
         // Swiping goes back a page. Only from the first one does it put the book away.
         .interactiveDismissDisabled(!volume.path.isEmpty)
     }
-    /// Held upright the glass is wide, but a line of reading isn't.
-    private func margin(_ stop: Volume.Stop, _ columns: Int) -> CGFloat { if columns == 1 { return Gap.wide }; if case .book = stop { return Gap.page }; return 104 }
 
     private struct Page: ViewModifier {
         @Environment(Desk.self) private var desk
+        let measure: CGFloat
         func body(content: Content) -> some View {
-            content.frame(maxWidth: .infinity, maxHeight: .infinity).background { Paper() }.foregroundStyle(desk.look.ink.color)
+            content.frame(width: measure).environment(\.measure, measure).frame(maxWidth: .infinity, maxHeight: .infinity).background { Paper() }.foregroundStyle(desk.look.ink.color)
                 .ignoresSafeArea(.container).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
         }
     }
@@ -190,33 +183,38 @@ private struct SwipeBack: UIViewControllerRepresentable {
     func updateUIViewController(_: Hand, context _: Context) {}
 }
 
-/// The line across the head of a page: the way back, and the three ways in.
-struct Head: View {
+/// The line above the page, where a book has its running head: the way back, the three ways in, and where you are.
+struct PageHead<Trail: View>: View {
     @Environment(Desk.self) private var desk
     @Environment(Volume.self) private var volume
     @Environment(Commonplace.self) private var book
+    @Environment(\.horizontalSizeClass) private var width
     let back: String?
     var ways = false
     let go: () -> Void
-    @Namespace private var line
+    @ViewBuilder let trail: Trail
+    static func tall(_ inner: Bool) -> CGFloat { inner ? 48 : 58 }
+
+    init(back: String?, ways: Bool = false, go: @escaping () -> Void, @ViewBuilder trail: () -> Trail = { EmptyView() }) { self.back = back; self.ways = ways; self.go = go; self.trail = trail() }
 
     var body: some View {
         HStack(spacing: Gap.room) {
-            if let back { IconButton(back, "chevron.backward", quiet: true, action: go).padding(.leading, -14) }
+            if let back { IconButton(back, "chevron.backward", quiet: true, action: go).padding(.leading, -16).padding(.trailing, -Gap.near) }
             if ways {
                 ForEach(Volume.Way.allCases, id: \.self) { way in
-                    let on = volume.way == way
+                    let on = volume.way == way, new = way == .threads && !book.fresh.isEmpty
                     Button { volume.turn(to: way) } label: {
-                        Text(way.rawValue).font(.label).tracking(0.9).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color)
-                            .overlay(alignment: .bottom) { if on { Rectangle().fill(desk.look.ink.color).frame(height: 1).offset(y: 5).matchedGeometryEffect(id: "line", in: line) } }
-                            .overlay(alignment: .trailing) { if way == .threads, !book.fresh.isEmpty { Circle().fill(desk.look.ink.color).frame(width: 5, height: 5).offset(x: 10, y: 1) } }
+                        Running(way.rawValue, on: on)
+                            .overlay(alignment: .trailing) { if new { Circle().fill(desk.look.pen.color).frame(width: 5, height: 5).offset(x: 10, y: 0.5).transition(.opacity) } }
                             .frame(minHeight: 44).contentShape(.rect)
                     }
-                    .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : []).accessibilityHint(way == .threads && !book.fresh.isEmpty ? "Something new" : "")
+                    .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : []).accessibilityHint(new ? "Something new" : "")
                 }
             }
             Spacer(minLength: 0)
+            // The outer camera has the corner to itself.
+            trail.padding(.trailing, width == .regular ? 0 : 40)
         }
-        .padding(.top, Gap.step)
+        .frame(height: Self.tall(width == .regular), alignment: width == .regular ? .center : .bottom)
     }
 }

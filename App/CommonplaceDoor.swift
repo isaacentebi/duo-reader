@@ -23,26 +23,28 @@ struct CommonplaceRoom: ViewModifier {
 
 extension EnvironmentValues { @Entry var commonplaceShelf: Namespace.ID? }
 
-/// Its cover: the one title in the library with your highlighter across it.
+/// Its cover: a ruled notebook in the library's own series, and the one title on the shelf with your highlighter across it.
 struct CommonplaceCover: View {
     @Environment(Commonplace.self) private var book
     @Environment(Desk.self) private var desk
     var body: some View {
-        Color.clear.aspectRatio(0.66, contentMode: .fit).overlay {
+        Color.clear.aspectRatio(2 / 3, contentMode: .fit).overlay {
             GeometryReader { g in
-                let w = g.size.width, size = w * 0.106, small = w * 0.07
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Commonplace").font(.book(size, .medium)).fixedSize().modifier(Wash(size: size))
-                    Spacer(minLength: 0)
-                    if let new = book.fresh.first { Text(new.title).font(.book(small)).italic().lineHeight(.multiple(factor: 1.25)).lineLimit(5).padding(.bottom, w * 0.06) }
-                    Rectangle().fill(desk.look.ink.color.opacity(0.5)).frame(height: 0.5).padding(.bottom, w * 0.035)
-                    Text(book.count).font(.book(small)).foregroundStyle(desk.look.faint.color).lineLimit(1).minimumScaleFactor(0.7)
+                let w = g.size.width, edge = w * 0.09, rule = w * 0.148, type = w * 0.116, new = book.fresh.first
+                Canvas { page, _ in for i in 1...(new == nil ? 7 : 5) { page.fill(Path(CGRect(x: edge, y: ((edge + rule * CGFloat(i)) * 2).rounded() / 2, width: w - edge * 2, height: 0.5)), with: .color(desk.look.hair.color)) } }
+                Text("Commonplace").font(.book(type)).lineHeight(.exact(points: rule)).fixedSize()
+                    .background { GeometryReader { t in Pen(strokes: [CGRect(x: -w * 0.02, y: t.size.height / 2 - type * 0.6, width: t.size.width + w * 0.04, height: type * 1.2)]) } }
+                    .offset(x: edge + w * 0.02, y: edge - type * 0.14)
+                VStack(alignment: .leading, spacing: w * 0.045) {
+                    if let new { Text(new.title).font(.book(w * 0.076, italic: true)).lineHeight(.exact(points: w * 0.094)).lineLimit(4) }
+                    Text(book.count).font(.book(w * 0.068)).foregroundStyle(desk.look.faint.color).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                .foregroundStyle(desk.look.ink.color).multilineTextAlignment(.leading)
-                .padding(w * 0.1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading).padding(edge).frame(width: w, height: g.size.height, alignment: .bottomLeading)
             }
+            .foregroundStyle(desk.look.ink.color)
         }
-        .overlay { Rectangle().strokeBorder(desk.look.ink.color.opacity(0.3), lineWidth: 0.5) }
+        .background(desk.look.leaf.color)
+        .overlay { Rectangle().strokeBorder(desk.look.ink.color.opacity(0.22), lineWidth: 0.5) }
         .contentShape(.rect)
     }
 }

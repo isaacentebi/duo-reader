@@ -11,10 +11,12 @@ extension Font {
 }
 
 /// How a quotation is cut: a few words get large type and room, a long paragraph is set small and calm.
-struct Cut { let size: CGFloat, line: CGFloat
-    private static let steps = [Cut(size: 35, line: 44), Cut(size: 28, line: 37), Cut(size: 22, line: 31), Cut(size: 18, line: 27), Cut(size: 16, line: 24)]
+struct Cut: Hashable { let size: CGFloat, line: CGFloat
+    private static let steps = [Cut(size: 44, line: 51), Cut(size: 33, line: 40), Cut(size: 25, line: 32), Cut(size: 19, line: 27), Cut(size: 17, line: 24)]
+    /// Past this it's a paragraph, and set as one: justified, with its words broken where a printer would.
+    static let paragraph = 330
     /// `alone` is for a page that holds nothing else. In company everything goes a step quieter.
-    static func of(_ words: String, alone: Bool) -> Cut { steps[(words.count < 64 ? 0 : words.count < 150 ? 1 : words.count < 330 ? 2 : 3) + (alone ? 0 : 1)] }
+    static func of(_ words: String, alone: Bool) -> Cut { steps[(words.count < 64 ? 0 : words.count < 150 ? 1 : words.count < paragraph ? 2 : 3) + (alone ? 0 : 1)] }
 }
 
 /// Distances, on the same four-point grid everywhere.
