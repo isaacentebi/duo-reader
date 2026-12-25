@@ -40,11 +40,12 @@ async function parse(i) {
   // Paragraphs are separated in the text as well as on the page, so nothing downstream runs them together.
   for (const el of body.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, div, section, blockquote, figure, figcaption, tr, td, th, dt, dd, pre, header')) if (el.nextSibling?.nodeType !== 3 && el.parentElement.localName !== 'math') el.after('\n')
   let before = ' '
+  const typed = book.web || !/[“”]/.test(body.textContent)
   for (const { node } of walk(body).nodes) {
     if (node.parentElement.closest('pre, code, math')) { before = 'x'; continue }
     node.data = node.data.trim() ? node.data.replace(/[ \t\r\n\u00a0]{2,}|[\t\r\n]/g, ' ') : '\n'
-    // The web types straight quotes. Print doesn't.
-    if (book.web) node.data = node.data.replace(/["']/g, (q, i, all) => {
+    // The web, and plenty of ebooks, type straight quotes. Print doesn't.
+    if (typed) node.data = node.data.replace(/["']/g, (q, i, all) => {
       const opens = /[\s([{—–“‘]/.test(i ? all[i - 1] : before) && !(q === "'" && /\d/.test(all[i + 1] ?? ''))
       return q === '"' ? (opens ? '“' : '”') : opens ? '‘' : '’'
     })

@@ -59,11 +59,10 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
     private func transcribe() async throws -> String {
         try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
         try AVAudioSession.sharedInstance().setActive(true)
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) else { throw BrainError("Speech isn't available in your language on this iPhone.") }
-        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
-        try await AssetInventory.assetInstallationRequest(supporting: [transcriber])?.downloadAndInstall()
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw BrainError("The microphone isn't ready. Try again.") }
+        let ear = try await Self.ear()
+        try await AssetInventory.assetInstallationRequest(supporting: [ear])?.downloadAndInstall()
+        let analyzer = SpeechAnalyzer(modules: [ear])
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [ear]) else { throw BrainError("The microphone isn't ready. Try again.") }
         let (audio, feed) = AsyncStream<AnalyzerInput>.makeStream()
         let engine = AVAudioEngine()
         self.engine = engine
@@ -72,12 +71,14 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
         try await analyzer.start(inputSequence: audio)
 
         var settled = "", last = Date.now
+        func hear(_ text: AttributedString, _ final: Bool) {
+            let piece = String(text.characters)
+            if final { settled += piece; heard = settled } else { heard = settled + piece }
+            last = .now
+        }
         let results = Task {
-            for try await r in transcriber.results {
-                let piece = String(r.text.characters)
-                if r.isFinal { settled += piece; heard = settled } else { heard = settled + piece }
-                last = .now
-            }
+            if let ear = ear as? SpeechTranscriber { for try await r in ear.results { hear(r.text, r.isFinal) } }
+            if let ear = ear as? DictationTranscriber { for try await r in ear.results { hear(r.text, r.isFinal) } }
         }
         defer { results.cancel(); feed.finish(); Task { await analyzer.cancelAndFinishNow() } }
         let began = Date.now
@@ -89,6 +90,19 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
         }
         try Task.checkCancellation()
         return heard.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The newest on-device recogniser that speaks your language, in whichever region's version of it there is.
+    private static func ear() async throws -> any SpeechModule {
+        let mine = [Locale.current] + Locale.preferredLanguages.map(Locale.init(identifier:))
+        func pick(_ all: [Locale]) -> Locale? {
+            for l in mine { if let same = all.first(where: { $0.identifier(.bcp47) == l.identifier(.bcp47) }) { return same } }
+            for l in mine { if let near = all.filter({ $0.language.languageCode == l.language.languageCode }).max(by: { a, _ in a.region != .unitedStates }) { return near } }
+            return nil
+        }
+        if let l = pick(await SpeechTranscriber.supportedLocales) { return SpeechTranscriber(locale: l, preset: .progressiveTranscription) }
+        if let l = pick(await DictationTranscriber.supportedLocales) { return DictationTranscriber(locale: l, preset: .progressiveLongDictation) }
+        throw BrainError("Speech recognition isn't available on this iPhone.")
     }
 
     nonisolated private static func tap(_ node: AVAudioInputNode, to format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation, level: @escaping @Sendable (Float) -> Void) throws {

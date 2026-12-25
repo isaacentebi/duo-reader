@@ -8,6 +8,7 @@ struct ReaderScreen: View {
     @State private var panel: Panel?
     @State private var bend = 0.0
     @State private var matte = false
+    @State private var keyboard = 0.0
     @Environment(\.scenePhase) private var phase
     enum Panel: Identifiable { case look, contents; var id: Self { self } }
 
@@ -42,7 +43,8 @@ struct ReaderScreen: View {
                 if wide { Gutter(bend: bend).frame(width: size.width, height: size.height) }
                 if beside {
                     TalkView(reader: reader, closable: !laptop)
-                        .padding(wide ? .trailing : .bottom, wide ? edge.trailing : edge.bottom)
+                        .padding(wide ? .trailing : [], edge.trailing)
+                        .padding(.bottom, keyboard > 0 ? keyboard : wide ? 0 : edge.bottom)
                         .padding(wide ? .top : [], wide ? edge.top : 0)
                         .frame(width: wide ? size.width - seam : size.width, height: wide ? size.height : size.height - seam)
                         .offset(x: wide ? seam : 0, y: wide ? 0 : seam)
@@ -56,6 +58,12 @@ struct ReaderScreen: View {
                 }
             }
             .ignoresSafeArea()
+        }
+        // The page holds still while you type; only the conversation makes room.
+        .ignoresSafeArea(.keyboard)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let window = reader.pages.view.window else { return }
+            withAnimation(.smooth(duration: 0.25)) { keyboard = max(0, window.bounds.height - window.convert(frame, from: nil).minY) }
         }
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)
