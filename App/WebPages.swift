@@ -190,14 +190,14 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     }
 
     private var style: [String: Any] {
-        let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), ink = look.ink(matte: sheet.matte), literata = look.face == .literata
-        return ["night": look.night, "glide": look.glide, "pages": sheet.pages, "even": look.justify, "vars": [
-            "--paper": look.paper.css, "--ink": ink.css, "--faint": look.faint.css, "--grain": sheet.matte || look.night ? "0" : "1",
-            "--mark": look.night ? "rgba(168,163,154,.26)" : "rgba(60,52,32,.17)", "--say": look.night ? "rgba(168,163,154,.2)" : "rgba(60,52,32,.11)",
+        let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), literata = look.face == .literata
+        return ["night": look.night, "pages": sheet.pages, "even": look.justify, "vars": [
+            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--mark": look.wash.css, "--select": look.select.css,
+            "--grain": sheet.matte || look.night ? "0" : "0.34",
             "--size": "\(look.size)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
-            // Literata can really change weight; other faces get a hair more ink around each letter, as e-ink does. The
-            // matte screen softens thin strokes, so it gets a little extra.
-            "--weight": "\(literata ? 370 + Int(look.boldness * 260) + (sheet.matte ? 30 : 0) : 400)", "--stroke": literata ? "0" : "\(look.boldness * 0.035 + (sheet.matte ? 0.004 : 0))",
+            // Literata can really change weight; other faces get a hair more ink around each letter, as e-ink does.
+            // Light letters on dark look heavier than they are, so they're cut a little finer.
+            "--weight": "\(literata ? 340 + Int(look.boldness * 240) - (look.night ? 20 : 0) : 400)", "--stroke": literata ? "0" : "\(look.boldness * 0.03)", "--optical": "\(look.size * 0.6)",
             "--l": "\(sheet.left)px", "--w": "\(sheet.width)px", "--gap": "\(sheet.gap)px", "--top": "\(sheet.top + ((sheet.height - rows * line) / 2).rounded())px", "--h": "\(rows * line)px",
         ]]
     }
@@ -244,7 +244,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
 
     func turn(_ forward: Bool) async {
         let call = forward ? "return await F.next()" : "return await F.prev()"
-        if look.glide { await js(call) } else { await settle { await self.js(call) } }
+        await settle { await self.js(call) }
     }
     func go(_ section: Int, _ offset: Int) async { await settle { await self.js("await F.go(s, o)", ["s": section, "o": offset]) } }
     func go(_ h: Item.Heading) async {
@@ -306,7 +306,7 @@ private final class Hyphenator: NSObject, WKScriptMessageHandlerWithReply {
             while at > 0 {
                 let k = CFStringGetHyphenationLocationBeforeIndex(s, at, CFRange(location: 0, length: n), 0, locale, nil)
                 guard k != kCFNotFound, k > 0, k < at else { break }
-                if k >= 3, n - k >= 3 { found.append(k) }
+                if k >= 2, n - k >= 3 { found.append(k) }
                 at = k
             }
             if !found.isEmpty { out[word] = found.reversed() }

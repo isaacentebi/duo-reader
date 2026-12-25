@@ -3,13 +3,15 @@ import SwiftUI
 
 @main struct FolioApp: App {
     @State private var desk = Desk()
-    @State private var library = Library()
+    @State private var library: Library
+    @State private var commonplace: Commonplace
+    init() { let l = Library(); _library = State(initialValue: l); _commonplace = State(initialValue: Commonplace(l)) }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             LibraryView()
-                .environment(desk).environment(library)
+                .environment(desk).environment(library).environment(commonplace)
                 .tint(desk.look.ink.color)
                 .preferredColorScheme(desk.look.night ? .dark : .light)
                 .onOpenURL { url in

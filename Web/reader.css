@@ -4,7 +4,7 @@
 @font-face { font-family: Literata; src: url(/Literata-Italic.ttf); font-weight: 200 900; font-style: italic; }
 
 :root {
-  --paper: #dfddd6; --ink: #242320; --faint: #8b887f; --mark: rgba(60, 55, 40, .16); --say: rgba(60, 55, 40, .1);
+  --paper: #dfddd6; --ink: #242320; --faint: #8b887f; --mark: rgba(60, 55, 40, .16); --select: #cdd6dd; --hair: #dbd2c5; --optical: 11;
   --size: 18px; --line: 25px; --weight: 420; --stroke: 0; --font: Literata; --align: justify;
   --l: 30px; --w: 400px; --gap: 60px; --top: 40px; --h: 600px; --grain: 1;
   -webkit-text-size-adjust: none;
@@ -25,7 +25,7 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
   width: calc(var(--up) * var(--w) + (var(--up) - 1) * var(--gap)); height: var(--h);
   columns: var(--up) auto; column-gap: var(--gap); column-fill: auto;
   font: var(--weight) calc(var(--size) * var(--fit, 1)) / var(--line) var(--font), ui-serif, serif;
-  font-optical-sizing: auto; font-kerning: normal; font-variant-ligatures: common-ligatures;
+  font-variation-settings: "opsz" var(--optical); font-kerning: normal; font-variant-ligatures: common-ligatures;
   -webkit-text-stroke: calc(var(--stroke) * 1em) currentColor;
   color: var(--ink); text-align: var(--align);
   -webkit-hyphens: auto; hyphens: auto; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3;
@@ -33,7 +33,6 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
   text-wrap: var(--wrap, wrap);  hanging-punctuation: first last; orphans: 1; widows: 1;
   overflow-wrap: break-word;
 }
-.glide .flow { transition: transform .32s cubic-bezier(.22, .8, .24, 1); }
 
 /* One plain column, as wide as a page, while lines are being worked out. */
 .measuring { columns: auto; width: var(--w); height: auto !important; transform: none !important; }
@@ -67,7 +66,7 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .flow table { max-width: 100%; font-size: .82em; line-height: 1.35; border-collapse: collapse; text-align: left; }
 .flow math { font-family: "STIX Two Math", math; letter-spacing: 0; word-spacing: 0; }
 .flow math, .flow math * { hanging-punctuation: none; text-indent: 0; }
-.flow sup, .flow sub { line-height: 0; }
+.flow sup, .flow sub { line-height: 0; font-size: .68em; }
 
 /* Articles and papers bring no design of their own, so this is it. */
 @layer pub {
@@ -116,8 +115,7 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .under { position: absolute; top: var(--top); left: var(--l); width: 0; height: 0; }
 .under i { position: absolute; border-radius: 3px; background: var(--mark); }
 .under i.talk { background: var(--faint); border-radius: 1px; }
-.under i.say { background: var(--say); }
+.under i.say { background: var(--select); opacity: .7; }
 .under i.find { background: var(--mark); animation: found 1.4s ease-out forwards; }
 @keyframes found { 0%, 45% { opacity: 1.6; background: var(--faint); } 100% { opacity: 0; } }
-.glide .under { transition: transform .32s cubic-bezier(.22, .8, .24, 1); }
-::selection { background: rgba(120, 112, 90, .32); }
+::selection { background: var(--select); }

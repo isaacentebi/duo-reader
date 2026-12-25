@@ -114,13 +114,6 @@ struct LibraryView: View {
     }
 }
 
-private struct Heading: View {
-    @Environment(Desk.self) private var desk
-    let words: String
-    init(_ words: String) { self.words = words }
-    var body: some View { Text(words).font(.book(15)).italic().foregroundStyle(desk.look.faint.color) }
-}
-
 /// What you're in the middle of.
 private struct Now: View {
     @Environment(Desk.self) private var desk

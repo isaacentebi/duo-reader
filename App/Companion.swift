@@ -3,8 +3,9 @@ import SwiftUI
 typealias JSON = [String: Any]
 
 /// Something the companion can do with the book while it thinks.
-struct Tool { var name, description: String, input: [String: String], run: (JSON) -> String
-    var schema: JSON { ["type": "object", "properties": input.mapValues { ["type": $0.hasPrefix("#") ? "integer" : "string", "description": $0.trimmingPrefix("#")] }, "required": Array(input.keys).sorted(), "additionalProperties": false] }
+struct Tool { var name, description: String, input: [String: String], shape: JSON? = nil, run: (JSON) -> String
+    /// `shape` is a full JSON schema, for tools that take more than a few plain fields.
+    var schema: JSON { shape ?? ["type": "object", "properties": input.mapValues { ["type": $0.hasPrefix("#") ? "integer" : "string", "description": $0.trimmingPrefix("#")] }, "required": Array(input.keys).sorted(), "additionalProperties": false] }
 }
 
 /// A model provider. `messages` is the provider's own transcript, kept word for word so its built-in compaction works.

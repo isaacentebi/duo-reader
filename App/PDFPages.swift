@@ -77,7 +77,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     }
 
     func arrange(_ look: Look, _ sheet: Sheet) {
-        tint.backgroundColor = UIColor((look.night ? Look.RGB(r: 168, g: 163, b: 154).lit(look.warmth) : look.paper).color)
+        tint.backgroundColor = UIColor((look.night ? look.ink : look.paper).color)
         pdf.overrideUserInterfaceStyle = .light
         pdf.layer.filters = nil
         if self.sheet != sheet || !placed {
@@ -104,7 +104,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard let page = pdf.document?.page(at: section), let s = page.selection(for: NSRange(location: start, length: end - start)) else { return [] }
         return s.selectionsByLine().map { line in
             let a = PDFAnnotation(bounds: line.bounds(for: page), forType: kind, withProperties: nil)
-            a.color = UIColor(white: 0.55, alpha: kind == .highlight ? 0.35 : 1); a.userName = id
+            a.color = kind == .highlight ? UIColor(Look.saved.wash.color).withAlphaComponent(0.7) : UIColor(Look.saved.faint.color); a.userName = id
             page.addAnnotation(a)
             return a
         }

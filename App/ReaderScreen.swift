@@ -108,8 +108,10 @@ struct ReaderScreen: View {
         let across = spread ? page.width / 2 : page.width
         // A line much past 34 ems is hard to follow back, so extra width becomes margin.
         let spare = max(0, across - desk.look.size * 34) / 2
-        let outer = max((inner ? 36 : 24) * desk.look.margin, spare), fold = wide ? max(24 + 20 * desk.look.margin, spare) : outer
-        let top = inner ? 40 : camera.map { $0 + 6 } ?? edge.top + 24, bottom = (stacked ? 12 : max(edge.bottom, 14)) + 24
+        // Both screens set the same line, 395.5 points, so folding the phone doesn't move a single word. Inside, the two
+        // margins at the fold read as one, which is what makes two columns an open book.
+        let outer = max((inner ? 50 : 35.25) * desk.look.margin, spare), fold = wide ? max(29.5 * desk.look.margin, 24, spare) : outer
+        let top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 24, bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
         return Sheet(pages: spread ? 2 : 1, left: outer, width: across - outer - fold, gap: wide ? fold * 2 : outer * 2 + 12,
                      top: top, height: page.height - top - bottom, bottom: bottom, matte: matte)
     }

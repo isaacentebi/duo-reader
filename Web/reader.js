@@ -550,10 +550,10 @@ F.open = async (b, place, look, m) => {
   return show(Math.min(place.section, b.spine.length - 1), { offset: place.offset })
 }
 
-function style({ vars, night, glide, pages, even }) {
+function style({ vars, night, pages, even }) {
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   root.style.setProperty('--up', pages)
-  root.classList.toggle('night', night); root.classList.toggle('glide', glide)
+  root.classList.toggle('night', night)
   up = pages; justify = even
 }
 

@@ -42,7 +42,6 @@ struct LookPanel: View {
                 }.scrollIndicators(.hidden).padding(.horizontal, -24)
                 VStack(spacing: 10) {
                     Toggle("Justified lines", isOn: $desk.look.justify)
-                    Toggle("Sliding page turns", isOn: $desk.look.glide)
                 }.font(.book(16))
             }
             .padding(24).padding(.top, 8)

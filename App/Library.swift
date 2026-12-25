@@ -8,6 +8,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     /// A highlight. `talk` marks a passage you asked about.
     struct Mark: Codable, Hashable, Identifiable {
         var id = UUID().uuidString
+        /// What you wrote beside it, if anything.
+        var thought: String?
         var section: Int
         var start: Int
         var end: Int
@@ -31,6 +33,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var place = Place()
     var progress = 0.0
     var marks: [Mark] = []
+    /// The book is off the shelf, but what you marked in it is kept.
+    var gone: Bool?
 
     var folder: URL { Library.root.appending(path: id) }
     var files: URL { folder.appending(path: "files") }
@@ -51,7 +55,9 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
 
 @Observable final class Library {
     nonisolated static let root = URL.applicationSupportDirectory.appending(path: "Books")
-    private(set) var items: [Item] = []
+    /// Everything ever read. `items` is what's on the shelf.
+    private(set) var all: [Item] = []
+    var items: [Item] { all.filter { $0.gone != true } }
     var working: [String] = []      // what's being brought in right now
     var problem: String?
     var arrived: Item?              // a book just opened from another app
@@ -59,19 +65,19 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? []
-        items = folders.compactMap { try? JSONDecoder().decode(Item.self, from: Data(contentsOf: $0.appending(path: "item.json"))) }
+        all = folders.compactMap { try? JSONDecoder().decode(Item.self, from: Data(contentsOf: $0.appending(path: "item.json"))) }
         sort()
         if folders.isEmpty, let gift = Bundle.main.url(forResource: "beyond-good-and-evil", withExtension: "epub") {
             Task { await add(file: gift) }
         }
     }
 
-    private func sort() { items.sort { ($0.opened ?? $0.added) > ($1.opened ?? $1.added) } }
+    private func sort() { all.sort { ($0.opened ?? $0.added) > ($1.opened ?? $1.added) } }
 
     func item(_ id: String) -> Item? { items.first { $0.id == id } }
 
     func save(_ item: Item) {
-        if let i = items.firstIndex(where: { $0.id == item.id }) { items[i] = item } else { items.append(item) }
+        if let i = all.firstIndex(where: { $0.id == item.id }) { all[i] = item } else { all.append(item) }
         sort()
         keep(item)
     }
@@ -83,8 +89,14 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
     }
 
     func remove(_ item: Item) {
-        items.removeAll { $0.id == item.id }
-        try? FileManager.default.removeItem(at: item.folder)
+        guard var kept = all.first(where: { $0.id == item.id }), !kept.marks.isEmpty else {
+            all.removeAll { $0.id == item.id }
+            try? FileManager.default.removeItem(at: item.folder)
+            return
+        }
+        kept.gone = true
+        save(kept)
+        try? FileManager.default.removeItem(at: item.files)
     }
 
     // MARK: Bringing things in
@@ -122,7 +134,7 @@ nonisolated struct SectionText: Codable, Hashable { var title: String, text: Str
         defer { working.removeAll { $0 == name } }
         do {
             let item = try await make()
-            if let link = item.link, let old = items.first(where: { $0.link == link }) { remove(old) }
+            if let link = item.link, let old = all.first(where: { $0.link == link }), old.marks.isEmpty { remove(old) }
             withAnimation { save(item) }
             return item
         } catch { problem = "Couldn't add \(name). \(error.localizedDescription)"; return nil }
