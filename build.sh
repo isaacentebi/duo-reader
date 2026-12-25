@@ -1,6 +1,7 @@
 #!/bin/zsh
 # ./build.sh          builds Folio for the Simulator
 # ./build.sh phone    builds it signed and installs it on Isaac's iPhone Duo, waiting for the phone if it's away
+# ./build.sh archive  makes the TestFlight build; ./build.sh upload sends it
 # Shares the Mac's one-build-at-a-time lock with every other project here.
 set -e
 cd ${0:A:h}
@@ -16,7 +17,7 @@ P
 }
 build=(xcodebuild -project Folio.xcodeproj -scheme Folio -derivedDataPath build -jobs 4 -quiet ONLY_ACTIVE_ARCH=YES ARCHS=arm64)
 
-if [[ $1 != phone ]]; then
+if [[ -z $1 ]]; then
   locked $build -destination 'generic/platform=iOS Simulator' build
   exit
 fi
@@ -24,6 +25,15 @@ fi
 duo=00008160-000819E80AE80036
 key() { python3 -c "import json,os,sys; print(os.path.expanduser(json.load(open(os.path.expanduser('~/.config/corollary-personal-agent/release.json')))[sys.argv[1]]))" $1 }
 ~/.local/bin/signing-unlock
+auth=(-allowProvisioningUpdates -authenticationKeyPath $(key keyPath) -authenticationKeyID $(key keyId) -authenticationKeyIssuerID $(key issuerId))
+if [[ $1 == archive ]]; then
+  locked $build -configuration Release -destination 'generic/platform=iOS' -archivePath build/Folio.xcarchive $auth CURRENT_PROJECT_VERSION=$(date +%Y%m%d%H%M) archive
+  exit
+fi
+if [[ $1 == upload ]]; then
+  locked xcodebuild -exportArchive -archivePath build/Folio.xcarchive -exportPath build/upload -exportOptionsPlist ~/.appstoreconnect/ExportOptions.plist $auth
+  exit
+fi
 locked $build -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   -authenticationKeyPath $(key keyPath) -authenticationKeyID $(key keyId) -authenticationKeyIssuerID $(key issuerId) \
   CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) build
