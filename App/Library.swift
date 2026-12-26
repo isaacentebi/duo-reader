@@ -146,6 +146,10 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         Self.disk.async { try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic) }
     }
 
+    func index(_ text: [SectionText], for item: Item) {
+        Self.disk.async { try? JSONEncoder().encode(text).write(to: item.folder.appending(path: "text.json"), options: .atomic) }
+    }
+
     /// Takes a book off the shelf. If you marked anything in it, the marks are kept.
     func remove(_ item: Item) {
         guard var kept = all.first(where: { $0.id == item.id }) else { return }
