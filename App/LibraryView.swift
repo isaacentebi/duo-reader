@@ -1,443 +1,264 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Holds the open book. SwiftUI keeps old copies of a view about, and a book held by the view itself would stay in memory with them.
-@Observable private final class Table { var reader: Reader? }
-
+/// Every book as its line. What you've read lies to the left of the fold in black, what's ahead to the right in grey, and
+/// what you marked is red. Closed, the fold is the left edge, and your past is folded away behind it.
 struct LibraryView: View {
     @Environment(Library.self) private var library
-    @Environment(Desk.self) private var desk
     @Environment(Commonplace.self) private var commonplace
-    @Environment(\.horizontalSizeClass) private var width
-    @State private var table = Table()
-    private var reader: Reader? { get { table.reader } nonmutating set { table.reader = newValue } }
-    @State private var next: Item?          // waiting for the open book to be put down
+    @Environment(Table.self) private var table
+    @Environment(Desk.self) private var desk
+    let span: Span
     @State private var adding = false
     @State private var settings = false
     @State private var choosing = false
     @State private var dropping = false
     @State private var held: Item?
-    @State private var ledge = 0.0          // how far down the page the shelf begins
-    @Namespace private var shelf
-
-    /// What you're in the middle of: the last thing you had open and didn't finish. Failing that, whatever has waited longest.
-    private var now: Item? {
-        let items = library.shelf.items, open = items.filter { $0.opened != nil }.sorted { $0.opened! > $1.opened! }
-        return open.first { $0.progress < 1 } ?? items.filter { $0.opened == nil }.min { $0.added < $1.added } ?? open.first
-    }
+    @State private var top = ScrollPosition(edge: .top)
 
     var body: some View {
-        GeometryReader { geo in
-            let page = Leaflet(geo, inner: width == .regular), now = now
-            ZStack(alignment: .topLeading) {
-                Ground()
-                if page.spread {
-                    // Open like a book: what you're in the middle of on the left, everything else on the right.
-                    left(now, page).frame(width: page.measure, height: page.size.height).padding(.leading, page.outer)
-                    right(now, page).frame(width: page.across, height: page.size.height).offset(x: page.across)
-                } else {
-                    right(now, page).frame(width: page.across, height: page.size.height)
+        let shelf = library.shelf, now = library.now, long = drawn(shelf.items, room: span.measure + span.side), empty = now == nil && shelf.arriving.isEmpty && !dropping
+        let back = adding || held != nil
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let now { row(.here(now), long, large: true) }
+                    // Hold something over the library and a line begins for it.
+                    if dropping { Row(book: .coming(Arrival(name: "", link: nil, note: nil)), long: long, span: span).transition(.opacity) }
+                    ForEach(shelf.arriving.map(Row.Book.coming) + shelf.items.filter { $0.id != now?.id }.map(Row.Book.here)) { book in row(book, long) }
                 }
-                if adding {
-                    Color.clear.contentShape(.rect).onTapGesture { add(false) }.accessibilityHidden(true)
-                    AddSlip(choose: { choosing = true }, done: { add(false) }).frame(width: 330).modifier(Slip())
-                        .padding(.top, page.strip).padding(.trailing, page.outer - 14).frame(width: page.size.width, alignment: .trailing)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
-                }
-                if held != nil {
-                    Color.clear.contentShape(.rect).onTapGesture { hold(nil) }.gesture(DragGesture(minimumDistance: 4).onChanged { _ in hold(nil) }).accessibilityHidden(true)
-                }
+                .padding(.top, span.top - 28).padding(.bottom, 92)
             }
-            .overlayPreferenceValue(Spot.self) { spot in
-                GeometryReader { g in
-                    if let held, let spot {
-                        // It keeps to its own page, off the fold.
-                        let side = page.spread && g[spot].midX > page.across ? page.across : 0
-                        HeldSlip(item: held, drop: { hold(nil) }).id(held.id)
-                            .modifier(Beside(spot: g[spot].offsetBy(dx: -side, dy: 0), page: CGSize(width: page.across, height: page.size.height)))
-                            .frame(width: page.across, height: page.size.height).offset(x: side)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    }
-                }
+            .scrollIndicators(.hidden).scrollPosition($top).scrollDisabled(back)
+            .mask { VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                Color.clear.frame(height: 48)
+            } }
+            foot(empty).opacity(back ? Self.away : 1).frame(maxHeight: .infinity, alignment: .bottom)
+            if back { Color.clear.contentShape(.rect).onTapGesture(perform: rest).gesture(DragGesture(minimumDistance: 4).onChanged { _ in rest() }).accessibilityHidden(true) }
+            if adding || empty {
+                AddLine(span: span, bare: empty, choose: { choosing = true }, done: rest).transition(.opacity)
             }
-            .ignoresSafeArea()
+            if let held, let line = table.lines[held.id] { HeldWords(item: held, line: line.y, span: span, drop: rest).id(held.id).transition(.opacity) }
         }
-        .ignoresSafeArea(.keyboard)
-        .foregroundStyle(desk.look.ink.color)
-        .statusBarHidden().persistentSystemOverlays(.hidden)
+        .ignoresSafeArea().ignoresSafeArea(.keyboard)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.epub, .pdf], allowsMultipleSelection: true) { r in
             let files = (try? r.get()) ?? []
-            if !files.isEmpty { add(false) }
+            if !files.isEmpty { rest() }
             for url in files { Task { await library.add(file: url) } }
         }
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
         .over($settings) { SettingsView(close: $0) }
-        .fullScreenCover(item: Binding { reader } set: { if $0 == nil { put() } }, onDismiss: { WebPages.rest(); commonplace.weaveIfNeeded(); if let item = next { next = nil; open(item) } }) { reader in
-            ReaderScreen(reader: reader).navigationTransition(.zoom(sourceID: reader.id, in: shelf))
-        }
-        .onAppear {
-            // Come back to the page you left, like picking a book up again.
-            guard reader == nil, let item = UserDefaults.standard.string(forKey: "reading").flatMap(library.item) else { return }
-            var still = Transaction(); still.disablesAnimations = true
-            withTransaction(still) { open(item) }
-        }
-        .onChange(of: library.arrived) { if let item = library.arrived { library.arrived = nil; open(item) } }
-        .onOpenURL { url in if url.scheme == "folio", url.host() == "open" { (library.item(url.lastPathComponent) ?? now).map { open($0) } } }
+        // The book you're in is always first, so that's where you come back to.
+        .onChange(of: table.covered) { if table.covered { top.scrollTo(edge: .top); held = nil; adding = false } }
     }
 
-    private func add(_ on: Bool) { withAnimation(on ? Motion.settle : Motion.touch) { adding = on } }
+    /// How much of the library is left when it steps back.
+    static let away = 0.1
+    private func rest() { withAnimation(Motion.touch) { held = nil; adding = false } }
 
-    private func hold(_ item: Item?) {
-        if item != nil { Feel.mark() }
-        withAnimation(item == nil ? Motion.touch : Motion.settle) { held = item }
-    }
-
-    private func open(_ item: Item, at heading: Item.Heading? = nil) {
-        if let reader {
-            // One book at a time: this one is put down before the other is picked up.
-            if reader.id != item.id { next = item; put() }
-            return
+    private func row(_ book: Row.Book, _ long: @escaping (Item) -> Double, large: Bool = false) -> some View {
+        Row(book: book, long: long, span: span, large: large) { item in
+            if held == nil { table.open(item) }
+        } hold: { item in
+            Feel.mark(); withAnimation(Motion.settle) { held = item }
         }
-        guard var item = library.item(item.id) else { return }
-        if let heading { item.place = .init(section: heading.section, offset: heading.offset) }
-        library.reading = true
-        let book = Reader(item, library: library)
-        book.ties = commonplace.ties(in: item)
-        reader = book
-        // Before a book has been opened once, a heading partway through a file is only known by its anchor.
-        if let heading, heading.anchor != nil, heading.offset == 0, item.opened == nil {
-            Task { while !book.ready { try? await Task.sleep(for: .milliseconds(60)) }; await book.pages.go(heading) }
-        }
+        .opacity(adding || held.map { $0.id != book.item?.id } == true ? Self.away : 1)
     }
 
-    /// The book goes back on the shelf while the page still covers it, so the page shrinks to where the book now belongs.
-    private func put() {
-        // Swiped away or closed by the button, it's the same.
-        reader?.close()
-        UserDefaults.standard.removeObject(forKey: "reading")
-        library.reading = false
-        reader = nil
-    }
-
-    // MARK: The pages
-
-    /// A title page: the cover, what it's called, who wrote it, and where you are.
-    private func left(_ now: Item?, _ page: Leaflet) -> some View {
-        VStack(spacing: 0) {
-            if let now {
-                if now.printed {
-                    volume(now) { Cover(item: now) }.frame(width: page.plate, height: page.plate * 1.5).padding(.bottom, 22)
-                    title(now, page.measure)
-                } else {
-                    Spacer().frame(height: 96)
-                    volume(now) { title(now, page.measure).frame(maxWidth: .infinity).padding(.vertical, Gap.room) }
-                }
-                Spacer(minLength: Gap.near)
-                Standing(item: now, centred: true) { open(now) }
-            } else if library.shelf.arriving.isEmpty {
-                Spacer().frame(height: 96)
-                empty
-                Spacer()
+    private func foot(_ empty: Bool) -> some View {
+        HStack(spacing: 26) {
+            if !commonplace.passages.isEmpty {
+                Button { withAnimation(Motion.carry) { table.red = Volume() } } label: { Text("Red").font(.text).foregroundStyle(desk.look.rubric.color).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }.buttonStyle(Press())
             }
+            Spacer()
+            if !empty { Act("Add", font: .text) { withAnimation(Motion.settle) { adding = true } } }
+            Act("Settings", font: .text) { settings = true }
         }
-        .padding(.top, page.first).padding(.bottom, page.bottom)
-    }
-
-    /// Large and quiet. A name leans, a title stands.
-    private func title(_ item: Item, _ measure: Double) -> some View {
-        VStack(spacing: item.printed ? 2 : Gap.step) {
-            if !item.printed, !item.writers.isEmpty { Text(item.writers).font(.book(22, italic: true)) }
-            ViewThatFits(in: .horizontal) {
-                if item.printed { Text(item.title).font(.display).lineLimit(1).fixedSize() }
-                Text(Setting.even(item.title, measure / (item.printed ? 28 : 35))).font(item.printed ? .title : .display).lineHeight(.multiple(factor: 1.04)).lineLimit(item.printed ? 2 : 7)
-            }
-            if item.printed, !item.writers.isEmpty { Text(item.writers).font(.book(20, italic: true)).lineLimit(1) }
-            if !item.printed, !item.source.isEmpty { Heading(item.source).padding(.top, Gap.hair) }
-        }.multilineTextAlignment(.center)
-    }
-
-    private var empty: some View {
-        VStack(spacing: Gap.step) {
-            Text("Nothing to read yet").font(.display)
-            Text("Share an article from Safari, open a book\nfrom Files, or paste a link.").font(.book(20, italic: true)).foregroundStyle(desk.look.faint.color)
-        }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
-    }
-
-    /// On one page, the book you're reading heads the shelf.
-    @ViewBuilder private func top(_ now: Item, _ page: Leaflet) -> some View {
-        let half = (page.measure - page.gap) / 2
-        if now.printed {
-            HStack(spacing: page.gap) {
-                volume(now) { Cover(item: now) }.frame(width: half)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(now.title).font(half > 230 ? .display : .title).lineHeight(.multiple(factor: 1.02)).lineLimit(5).padding(.top, half > 230 ? -6 : -5)
-                    Text(now.writers).font(.book(half > 230 ? 20 : 18, italic: true))
-                    Spacer()
-                    Standing(item: now) { open(now) }
-                }.frame(width: half, height: half * 1.5, alignment: .topLeading)
-            }
-        } else {
-            VStack(spacing: Gap.wide) {
-                volume(now) { title(now, page.measure).frame(maxWidth: .infinity) }.padding(.top, Gap.wide)
-                Standing(item: now, centred: true) { open(now) }
-            }
-        }
-    }
-
-    private func right(_ now: Item?, _ page: Leaflet) -> some View {
-        let here = library.shelf, rest = here.items.filter { $0.id != now?.id }, alone = rest.isEmpty && here.arriving.isEmpty && !dropping
-        let bare = now == nil && here.arriving.isEmpty
-        return ScrollView {
-            VStack(alignment: .leading, spacing: Gap.page) {
-                if bare {
-                    if !page.spread { empty.padding(.top, Gap.page) }
-                    AddSlip(choose: { choosing = true }, done: {}).frame(width: 330).modifier(Slip()).frame(maxWidth: .infinity).padding(.top, page.spread ? 92 : 0)
-                }
-                if !page.spread, let now { top(now, page) }
-                ForEach(here.arriving.filter { $0.trouble != nil }) { Trouble(arrival: $0).transition(.opacity) }
-                if alone, let now, !now.chapters.isEmpty {
-                    VStack(alignment: .leading, spacing: Gap.room) {
-                        if !page.spread { Heading("Contents") }
-                        Chapters(item: now) { open(now, at: $0) }.padding(.top, -11)
-                    }
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(page.cover), spacing: page.gap, alignment: .bottom), count: page.columns), alignment: .leading, spacing: page.row) {
-                    if !commonplace.passages.isEmpty { CommonplaceDoor() }
-                    if dropping { Jacket(stock: .book, look: desk.look).transition(.opacity) }
-                    ForEach(volumes(rest)) { v in
-                        switch v {
-                        case .coming(let a, _): Coming(arrival: a)
-                        case .here(let item, _): volume(item) { Cover(item: item, shelf: true) }
-                        }
-                    }
-                }
-                .onGeometryChange(for: Double.self) { $0.frame(in: .named("page")).minY } action: { ledge = $0 }
-            }
-            .coordinateSpace(.named("page"))
-            .padding(.top, page.first - page.strip).padding(.bottom, page.below).padding(.leading, page.spread ? page.inner : page.outer).padding(.trailing, page.outer)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.hidden).scrollTargetBehavior(Rows(ledge: ledge, pitch: page.pitch, free: alone))
-        .padding(.top, page.strip)
-        .overlay(alignment: .top) {
-            HStack(spacing: Gap.room) {
-                Heading(page.spread && alone && now != nil ? "Contents" : "Library")
-                Spacer()
-                if !bare { Word("Add") { add(!adding) } }
-                Word("Settings") { settings = true }
-            }
-            .frame(height: page.strip)
-            .padding(.leading, page.spread ? page.inner : page.outer).padding(.trailing, max(page.outer, page.camera))
-        }
-    }
-
-    private enum Volume: Identifiable {
-        case coming(Arrival, String), here(Item, String)
-        var id: String { switch self { case .coming(_, let id), .here(_, let id): id } }
-    }
-    private func volumes(_ items: [Item]) -> [Volume] {
-        library.shelf.arriving.filter { $0.trouble == nil }.map { .coming($0, $0.id) } + items.map { .here($0, library.place($0)) }
-    }
-
-    /// Something you can open. The page grows out of it and goes back into it. Hold it to share it or let it go.
-    private func volume(_ item: Item, @ViewBuilder _ face: () -> some View) -> some View {
-        Button { if held == nil { open(item) } } label: { face().contentShape(.rect) }
-            .buttonStyle(Press())
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.38).onEnded { _ in hold(item) })
-            .matchedTransitionSource(id: item.id, in: shelf) { $0.background(.clear).clipShape(.rect(cornerRadius: 0)) }
-            .anchorPreference(key: Spot.self, value: .bounds) { held?.id == item.id ? $0 : nil }
-            .accessibilityLabel([item.title, item.writers].filter { !$0.isEmpty }.joined(separator: ", "))
-            .accessibilityAction(named: "Delete") { hold(item) }
-    }
-    /// Where the cover you're holding is.
-    private struct Spot: PreferenceKey {
-        static var defaultValue: Anchor<CGRect>? { nil }
-        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+        .padding(.horizontal, span.side).padding(.bottom, 10)
     }
 }
 
-/// The measure of a library page. It's the reader's own page, so nothing shifts sideways when a book opens, and the outer
-/// screen carries the same column as the right-hand page inside.
-private struct Leaflet {
-    let size: CGSize, spread: Bool, across: Double, outer: Double, inner: Double, camera: Double
-    /// The line at the head of the page, and what slides away beneath it.
-    let strip: Double
-    let gap = 27.0, row = 22.0, bottom = 52.0
-    init(_ geo: GeometryProxy, inner big: Bool) {
-        let edge = geo.safeAreaInsets
-        size = CGSize(width: geo.size.width + edge.leading + edge.trailing, height: geo.size.height + edge.top + edge.bottom)
-        spread = big && size.width > size.height
-        across = spread ? size.width / 2 : size.width
-        outer = big ? 50 : 35.25
-        inner = spread ? 29.5 : outer
-        let hole = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.first
-        strip = big ? 48 : hole.map { $0.maxY + 6 } ?? max(48, edge.top + 24)
-        camera = big ? 0 : hole.map { [size] in size.width - $0.minX + 12 } ?? 0
-    }
-    var measure: Double { across - outer - inner }
-    /// Three rows of covers fill a page of the open spread, with the next just showing.
-    var columns: Int { max(3, Int((measure + gap) / 140)) }
-    var cover: Double { (measure - gap * Double(columns - 1)) / Double(columns) }
-    var plate: Double { 208 }
-    /// Where the first row of covers begins.
-    var first: Double { strip + 14 }
-    /// From one row to the next, and the room below the last so that it, too, comes to rest on the line.
-    var pitch: Double { cover * 1.5 + row }
-    var below: Double { let room = size.height - first + row; return room - (room / pitch).rounded(.down) * pitch + row }
-}
-
-/// The shelf always stops on a whole row, so the page is composed wherever you leave it.
-private struct Rows: ScrollTargetBehavior {
-    let ledge: Double, pitch: Double, free: Bool
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let y = target.rect.minY, end = context.contentSize.height - context.containerSize.height
-        if y < ledge { if !free { target.rect.origin.y = y < ledge / 2 ? 0 : min(ledge, end) } }
-        else if y < end { target.rect.origin.y = min(ledge + ((y - ledge) / pitch).rounded() * pitch, end) }
-    }
-}
-
-/// A word you can tap, set like a running head.
-private struct Word: View {
-    let word: String, go: () -> Void
-    init(_ word: String, go: @escaping () -> Void) { self.word = word; self.go = go }
-    var body: some View { Button(action: go) { Text(word).font(.label).tracking(1.2).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press()) }
-}
-
-private extension String {
-    /// "I: Loomings" is how a file says it. A page puts a point between them.
-    var pointed: String { replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " } }
-}
-
-/// Where you are, and the way back in.
-private struct Standing: View {
-    @Environment(Desk.self) private var desk
-    let item: Item
-    var centred = false
-    let go: () -> Void
-    var body: some View {
-        let begun = item.opened != nil, chapter = item.chapter(at: item.place)
-        VStack(alignment: centred ? .center : .leading, spacing: 0) {
-            if begun, chapter != item.title { Text(chapter.pointed).font(.small).lineLimit(centred ? 1 : 3) }
-            Text(item.standing).font(.fine).foregroundStyle(desk.look.faint.color)
-            InkButton(begun ? "Continue" : "Begin", action: go).fixedSize().padding(.top, Gap.step)
-        }
-    }
-}
-
-/// A printed contents page: the page number follows the title, an em away.
-private struct Chapters: View {
-    @Environment(Desk.self) private var desk
-    let item: Item, go: (Item.Heading) -> Void
-    @State private var counted: Reader.Numbers?
-    init(item: Item, go: @escaping (Item.Heading) -> Void) { self.item = item; self.go = go; _counted = State(initialValue: item.counted) }
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(item.chapters, id: \.self) { h in
-                Button { go(h) } label: {
-                    Text("\(Text(h.title.pointed))\u{2003}\(Text(item.page(of: h, counted).map { "\($0)" } ?? "").foregroundStyle(desk.look.faint.color))")
-                        .font(.text).multilineTextAlignment(.leading).padding(.leading, Double(h.depth) * Gap.room).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                }.buttonStyle(Press())
-            }
-        }
-        .onChange(of: item) { counted = item.counted }
-    }
-}
-
-/// A cover still being made. Its rules go down one by one, and when the thing arrives it becomes the finished cover.
-private struct Coming: View {
-    @Environment(Desk.self) private var desk
-    let arrival: Arrival
-    @State private var ruled = 1.0
-    var body: some View {
-        Jacket(title: arrival.name, stock: .book, look: desk.look, ruled: ruled)
-            .overlay { Rectangle().strokeBorder(desk.look.ink.color.opacity(0.2), lineWidth: 0.5) }
-            .onAppear { withAnimation(.timingCurve(0.2, 0.5, 0.4, 1, duration: 9)) { ruled = 8 } }
-            .accessibilityElement().accessibilityLabel("Adding \(arrival.name)")
-    }
-}
-
-/// Something that didn't arrive: what happened, and what you can do about it.
-private struct Trouble: View {
+/// A book in the library: what it's called, and its line.
+private struct Row: View {
     @Environment(Library.self) private var library
+    @Environment(Table.self) private var table
     @Environment(Desk.self) private var desk
-    let arrival: Arrival
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(arrival.trouble ?? "").font(.text)
-            Text(arrival.link?.absoluteString.replacing(/^https?:\/\/(www\.)?/, with: "") ?? arrival.name).font(.book(16, italic: true)).foregroundStyle(desk.look.faint.color).lineLimit(1).truncationMode(.middle).padding(.top, 2)
-            HStack(spacing: Gap.room) {
-                if let link = arrival.link { Word("Try again") { Task { await library.add(link: link, note: arrival.note) } } }
-                Word("Dismiss") { library.forget(arrival) }
-            }
-        }
+    enum Book: Identifiable {
+        case here(Item), coming(Arrival)
+        var id: String { switch self { case .here(let i): i.id; case .coming(let a): a.id } }
+        var item: Item? { if case .here(let i) = self { i } else { nil } }
     }
-}
+    let book: Book, long: (Item) -> Double, span: Span
+    /// The book you're in.
+    var large = false
+    var open: (Item) -> Void = { _ in }, hold: (Item) -> Void = { _ in }
+    @State private var grown = 0.0          // how much of an arriving line has been drawn
 
-/// Hold a cover and this rises beside it.
-private struct HeldSlip: View {
-    @Environment(Library.self) private var library
-    @Environment(Desk.self) private var desk
-    let item: Item, drop: () -> Void
-    @State private var sure = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if sure || item.link == nil {
+        switch book {
+        case .here(let item):
+            Button { open(item) } label: { face(item.title, item).contentShape(.rect) }
+                .buttonStyle(Dim())
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.38).onEnded { _ in hold(item) })
+                .accessibilityLabel([item.title, item.writers].filter { !$0.isEmpty }.joined(separator: ", ")).accessibilityValue(item.standing).accessibilityAction(named: "Share or delete") { hold(item) }
+        case .coming(let arrival):
+            if let trouble = arrival.trouble {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Delete this \(item.kind == .article ? "article" : item.isPaper ? "paper" : "book")?")
-                    if !item.marks.isEmpty { Text("Your highlights are kept.").foregroundStyle(desk.look.faint.color) }
-                }.font(.small).padding(.horizontal, 20).padding(.top, 13).padding(.bottom, 9)
-                Rule().padding(.horizontal, 20)
-                HStack(spacing: 0) {
-                    act("Delete") { drop(); withAnimation(Motion.settle) { library.remove(item) } }
-                    Spacer()
-                    act("Keep", drop)
-                }.padding(.horizontal, 10)
+                    Text(arrival.name).font(.text)
+                    Text(trouble).font(.text).foregroundStyle(desk.look.faint.color)
+                    HStack(spacing: 26) {
+                        if let link = arrival.link { Act("Try again", font: .text) { Task { await library.add(link: link, note: arrival.note) } } }
+                        Act("Dismiss", font: .text) { library.forget(arrival) }
+                    }
+                }
+                .padding(.leading, span.text).padding(.trailing, span.side).padding(.top, 16).padding(.bottom, 12)
             } else {
-                HStack(spacing: 0) {
-                    if let link = item.link { ShareLink(item: link) { face("Share") }.buttonStyle(Press()) }
-                    Spacer()
-                    act("Delete") { withAnimation(Motion.settle) { sure = true } }
-                }.padding(.horizontal, 10)
+                face(arrival.name, nil).accessibilityElement().accessibilityLabel("Adding \(arrival.name)")
+                    .onAppear { withAnimation(.timingCurve(0.1, 0.6, 0.4, 1, duration: 9)) { grown = 1 } }
             }
         }
-        .frame(width: 226).modifier(Slip())
     }
-    private func act(_ name: String, _ go: @escaping () -> Void) -> some View { Button(action: go) { face(name) }.buttonStyle(Press()) }
-    private func face(_ name: String) -> some View { Text(name).font(.small).padding(.horizontal, 10).frame(minHeight: 48).contentShape(.rect) }
+
+    private func face(_ title: String, _ item: Item?) -> some View {
+        VStack(alignment: .leading, spacing: large ? 14 : 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                if large, span.spread {
+                    // Your last words, on the side of the fold where what you've read is.
+                    ZStack { if let item { LastWords(item: item, measure: span.measure) } }.frame(width: span.measure, alignment: .leading).padding(.horizontal, span.side)
+                }
+                Text(title).font(large ? .book(37) : .text).tracking(large ? -0.4 : 0).lineLimit(large ? 4 : 2).minimumScaleFactor(large ? 0.7 : 1).multilineTextAlignment(.leading)
+                    .padding(.leading, large && span.spread ? span.side : span.text).padding(.trailing, span.side)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            line(item)
+        }
+        .padding(.top, 16).padding(.bottom, large ? 30 : 12)
+    }
+
+    private func line(_ item: Item?) -> some View {
+        let length = item.map(long) ?? (span.measure * grown), progress = item?.progress ?? 0, marks = item?.red ?? []
+        return BookLine(progress: progress, marks: marks, length: length, now: span.fold)
+            // While it's on its way to the page or back, it isn't here.
+            .opacity(item != nil && table.flight?.book == item?.id ? 0 : 1).animation(nil, value: table.flight?.book)
+            .onGeometryChange(for: Double.self) { $0.frame(in: .global).midY } action: { y in
+                if let item { table.lines[item.id] = .init(y: y, fold: span.fold, length: length, progress: progress, marks: marks) }
+            }
+            .onDisappear { if let item { table.lines[item.id] = nil } }
+    }
 }
 
-/// Adding something: a line to write a link on, and what else you can do, in words.
-private struct AddSlip: View {
+/// A touch that dims and doesn't shrink: a line that's tied to the fold stays there.
+private struct Dim: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1).animation(Motion.touch, value: configuration.isPressed) }
+}
+
+/// The words just before the place where you stopped, set as they were on the page. They end at the fold, and the book goes on
+/// from there.
+private struct LastWords: View {
+    @Environment(Desk.self) private var desk
+    let item: Item, measure: Double
+    @State private var words = ""
+    var body: some View {
+        let look = desk.look
+        Text(words).font(Font(look.type())).lineHeight(.exact(points: (look.size * look.lead).rounded())).foregroundStyle(look.faint.color).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            .opacity(words.isEmpty ? 0 : 1).animation(Motion.settle, value: words.isEmpty)
+            .task(id: Key(book: item.id, place: item.place, type: look.type(), measure: measure)) {
+                words = item.opened == nil ? "" : await Self.read(item, look.type(), measure)
+            }
+    }
+    private struct Key: Equatable { let book: String, place: Item.Place, type: UIFont, measure: Double }
+
+    /// Three lines of them at most, beginning with a sentence if one begins in time.
+    @concurrent private nonisolated static func read(_ item: Item, _ type: UIFont, _ measure: Double) async -> String {
+        guard let text = try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: item.folder.appending(path: "text.json"))) else { return "" }
+        var said = ""
+        for s in stride(from: min(item.place.section, text.count - 1), through: 0, by: -1) where said.count < 400 {
+            let all = text[s].text.utf16, end = s == item.place.section ? all.index(all.startIndex, offsetBy: min(item.place.offset, all.count)) : all.endIndex
+            let from = all.index(end, offsetBy: -1500, limitedBy: all.startIndex) ?? all.startIndex
+            // Running words only. A heading isn't the last thing you read.
+            let paragraphs = (String(all[from..<end]) ?? "").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            let told = paragraphs.enumerated().filter { $1.count > 60 || $0 == paragraphs.count - 1 && $1.count > 20 || $1.last.map { ".,;:?!”’".contains($0) } == true && $1.count > 12 }.map(\.element)
+            said = (told + [said]).filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        guard !said.isEmpty else { return "" }
+        func lines(_ s: Substring) -> [String] {
+            let set = CTTypesetterCreateWithAttributedString(NSAttributedString(string: String(s), attributes: [.font: type])), whole = String(s) as NSString
+            var at = 0, out: [String] = []
+            while case let n = CTTypesetterSuggestLineBreak(set, at, measure), n > 0 { out.append(whole.substring(with: NSRange(location: at, length: n)).trimmingCharacters(in: .whitespaces)); at += n }
+            return out
+        }
+        let tail = said.suffix(600), starts = tail.indices.filter { $0 > tail.startIndex && tail[tail.index(before: $0)] == " " && tail[$0] != " " }
+        guard let first = starts.first(where: { lines(tail[$0...]).count <= 3 }) else { return lines(tail).suffix(3).joined(separator: "\n") }
+        let sentence = starts.first { $0 >= first && ".?!”".contains(tail[tail.index($0, offsetBy: -2)]) && tail[$0...].count > 90 }
+        return lines(tail[(sentence ?? first)...]).joined(separator: "\n")
+    }
+}
+
+/// Hold a book and the rest step back. What you can do with it is said in the space that makes.
+private struct HeldWords: View {
+    @Environment(Library.self) private var library
+    @Environment(Desk.self) private var desk
+    let item: Item, line: Double, span: Span, drop: () -> Void
+    @State private var sure = false
+    @State private var tall = 100.0
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if sure {
+                if !item.marks.isEmpty { Text("What you marked is kept.").font(.text).foregroundStyle(desk.look.faint.color).padding(.bottom, Gap.hair) }
+                Say("Delete it") { drop(); withAnimation(Motion.settle) { library.remove(item) } }
+                Say("Keep it", action: drop)
+            } else {
+                if let link = item.link { ShareLink(item: link) { Text("Share").font(.book(27)).frame(minHeight: 46).contentShape(.rect.inset(by: -6)) }.buttonStyle(Press()) }
+                Say("Delete") { withAnimation(Motion.touch) { sure = true } }
+            }
+        }
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
+        .padding(.leading, span.side).offset(y: line + 14 + tall < span.size.height - 24 ? line + 14 : line - 62 - tall)
+        .accessibilityAction(.escape, drop)
+    }
+}
+
+/// Something new begins as a line with nothing on it. Write where it comes from.
+private struct AddLine: View {
     @Environment(Library.self) private var library
     @Environment(Desk.self) private var desk
     @Environment(\.scenePhase) private var phase
+    let span: Span
+    /// There's nothing in the library yet.
+    var bare = false
     let choose: () -> Void, done: () -> Void
     @State private var words = ""
     @State private var lost = false             // what you typed isn't a link
     @State private var copied = false
+    @State private var out = false
     @FocusState private var writing: Bool
     var body: some View {
         let ready = URL(typed: words) != nil
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
+            if bare { Text("Nothing to read yet").font(.book(37)).tracking(-0.4).padding(.leading, span.text).padding(.trailing, span.side).padding(.bottom, Gap.wide) }
+            HStack(alignment: .firstTextBaseline, spacing: Gap.room) {
                 TextField("", text: $words, prompt: Text("Type or paste a link").foregroundStyle(desk.look.faint.color))
-                    .font(.book(17, italic: true)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing)
-                    .accessibilityLabel("Link").padding(.leading, 10)
-                if ready { act("Add") { add(words) }.transition(.opacity) }
-            }.frame(height: 52).animation(Motion.touch, value: ready).onChange(of: words) { withAnimation(Motion.touch) { lost = false } }
-            Rule().padding(.horizontal, 10)
-            if lost { Text("That isn’t a link.").font(.book(16, italic: true)).foregroundStyle(desk.look.faint.color).padding(.horizontal, 10).padding(.top, Gap.step).transition(.opacity) }
-            HStack(spacing: 0) {
-                if copied { act("Use copied link") { paste() }; Spacer() }
-                act("Choose a file", choose)
+                    .font(.book(27)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing).frame(minHeight: 46).accessibilityLabel("Link")
+                if ready { Say("Add") { add(words) }.transition(.opacity) }
             }
+            .padding(.leading, span.text).padding(.trailing, span.side).animation(Motion.touch, value: ready)
+            BookLine(progress: 0, marks: [], length: out ? span.measure + span.side : 0, now: span.fold).padding(.top, 2).padding(.bottom, 14)
+            VStack(alignment: .leading, spacing: 0) {
+                if lost { Text("That isn’t a link.").font(.text).foregroundStyle(desk.look.faint.color).padding(.bottom, Gap.near).transition(.opacity) }
+                if copied { Say("Use copied link", action: paste) }
+                Say("Choose a file", action: choose)
+            }
+            .padding(.leading, span.text)
         }
-        .padding(.horizontal, 10).tint(desk.look.rubric.color)
+        .padding(.top, span.top - 8).tint(desk.look.rubric.color)
+        .onAppear { withAnimation(Motion.carry) { out = true } }
+        .onChange(of: words) { withAnimation(Motion.touch) { lost = false } }
+        .accessibilityAction(.escape, done)
         // This only asks whether there is a link. iOS keeps what it says to itself until you tap.
         .task(id: phase) { copied = ((try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []).contains(\.probableWebURL) }
-    }
-    private func act(_ name: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Text(name).font(.small).lineLimit(1).padding(.horizontal, 10).frame(minHeight: 48).contentShape(.rect) }.buttonStyle(Press())
     }
     private func paste() {
         Task {

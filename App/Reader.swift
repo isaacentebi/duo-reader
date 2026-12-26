@@ -111,7 +111,12 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             reading = Task.detached(priority: .userInitiated) { (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: file))) ?? [] }
         }
         let found = await reading!.value
-        if text.isEmpty { text = found; measure() }
+        if text.isEmpty {
+            text = found; measure()
+            // The library draws the same line, so it goes by the same count.
+            let sizes = found.map { $0.text.utf16.count }
+            if !sizes.isEmpty, item.lengths != sizes { item.lengths = sizes }
+        }
     }
     /// The same, for a book so new it's still being read through.
     func known() async {
@@ -149,13 +154,15 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func indexed(_ sections: [String], contents: [Item.Heading]) {
         item.contents = contents
         text = sections.enumerated().map { i, s in SectionText(title: item.whereabouts(.init(section: i, offset: contents.first { $0.section == i }?.offset ?? 0)), text: s) }
+        item.lengths = sections.map(\.utf16.count)
         library.index(text, for: item)
         measure()
         library.save(record)
     }
 
     /// The book goes back on the shelf, with its place marked.
-    func close() { narrator.stop(); companion.voice.stop(); library.save(record) }
+    func close() { narrator.stop(); companion.voice.stop(); library.save(record); closed?() }
+    @ObservationIgnored var closed: (() -> Void)?
 
     // MARK: Page numbers
 

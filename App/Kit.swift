@@ -268,3 +268,75 @@ struct Unfold: ViewModifier, Animatable {
 extension AnyTransition {
     static func unfold(_ from: Edge) -> AnyTransition { .modifier(active: Unfold(open: 0, from: from), identity: Unfold(open: 1, from: from)) }
 }
+
+extension Motion {
+    /// One screen giving way to another. What's going goes quickly, and what's coming waits for it, so two sets of words are
+    /// never read at once.
+    static let leave = Animation.easeOut(duration: 0.1), come = Animation.easeOut(duration: 0.15).delay(0.15)
+    /// Going into the fold: slowly, then all at once.
+    static let fold = Animation.easeIn(duration: 0.18)
+}
+
+/// The screen in your hand: how big it is, where the fold runs, and the margins. They're the reader's own, so nothing shifts
+/// sideways when a book opens. Closed, or held upright, the fold is the left edge.
+struct Span: Equatable {
+    let size: CGSize, spread: Bool, fold: Double, side: Double, top: Double
+    /// How tall the page is. Set down like a laptop, it ends at the fold.
+    let page: Double
+    private let inner: Bool
+    init(_ geo: GeometryProxy, inner: Bool) {
+        let edge = geo.safeAreaInsets, size = CGSize(width: geo.size.width + edge.leading + edge.trailing, height: geo.size.height + edge.top + edge.bottom)
+        self.size = size; self.inner = inner
+        spread = inner && size.width > size.height
+        fold = spread ? size.width / 2 : 0
+        side = spread ? 40 : inner ? 50 : 35.25
+        let camera = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.map(\.maxY).min()
+        top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 24
+        page = inner && !spread ? geo.reservedRegions(kind: .division).first.map { $0.frame.midY + edge.top } ?? size.height : size.height
+    }
+    /// Where words begin, and how long a line of them is.
+    var text: Double { fold + side }
+    var measure: Double { size.width - fold - side * 2 }
+    /// The margin the reader's page keeps, which the reader can change.
+    func margin(_ look: Look) -> Double { max(side * look.margin, (size.width - fold - look.size * 34) / 2, 24) }
+}
+
+/// Uncovered from the fold outwards, to both sides of it at once.
+private struct Part: ViewModifier, Animatable {
+    var open: Double
+    let fold: Double
+    var animatableData: Double { get { open } set { open = newValue } }
+    func body(content: Content) -> some View { content.mask { Rectangle().ignoresSafeArea().scaleEffect(x: open, anchor: UnitPoint(x: fold, y: 0.5)) } }
+}
+/// Stays as it was until whatever is being uncovered over it is there.
+private struct Wait: ViewModifier, Animatable {
+    var animatableData: Double
+    func body(content: Content) -> some View { content }
+}
+extension AnyTransition {
+    /// `fold` is where the fold is across the screen, 0 to 1.
+    static func part(_ fold: Double) -> AnyTransition { .modifier(active: Part(open: 0, fold: fold), identity: Part(open: 1, fold: fold)) }
+    /// Uncovered over what was there before it, from the fold.
+    static let over = AnyTransition.asymmetric(insertion: .unfold(.leading), removal: .modifier(active: Wait(animatableData: 0), identity: Wait(animatableData: 1)))
+}
+
+extension Item {
+    /// How long it is, in letters. Something with no words in it, like a scan, is guessed at from its pages.
+    var size: Double { let l = lengths ?? []; return Double(max(l.reduce(0, +), l.count * 600, 1200)) }
+    /// How far through a place is, 0 to 1.
+    func along(_ section: Int, _ offset: Int) -> Double { min(1, Double((lengths ?? []).prefix(section).reduce(0, +) + offset) / size) }
+    /// The stretches of its line that are red.
+    var red: [ClosedRange<Double>] { marks.map { let a = along($0.section, $0.start); return a...max(a, along($0.section, $0.end)) } }
+    /// Who wrote it, in few enough words to say.
+    var writers: String {
+        let people = author.split(separator: /\s*(?:[,;&]| and )\s*/).map(String.init).filter { !["Jr.", "Jr", "Sr.", "PhD", "MD"].contains($0) }
+        return people.count > 2 ? "\(people[0]) and others" : people.joined(separator: " and ")
+    }
+}
+
+/// How long to draw a letter, so that everything here fits between the fold and the margin on either side of it. A line grows
+/// with the square root of its book, so a novel and an essay can share a screen.
+func drawn(_ items: [Item], room: Double) -> (Item) -> Double {
+    let most = items.map { sqrt($0.size) * max($0.progress, 1 - $0.progress) }.max() ?? 1
+    return { max(8, sqrt($0.size) * room / most) }
+}

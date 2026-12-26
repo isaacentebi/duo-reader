@@ -2,8 +2,8 @@ import CoreText
 import SwiftUI
 
 /// A paragraph set the way the reader's page sets one: justified, every line ending chosen with the whole paragraph in
-/// mind, words broken where a printer would break them, punctuation hung in the margins. It can open with a capital three
-/// lines deep, and knows which of its letters you marked, so they can be printed in red.
+/// mind, words broken where a printer would break them, punctuation hung in the margins. It knows which of its letters you
+/// marked, so they can be printed in red.
 final class Composition {
     struct Line { let set: CTLine, at: CGPoint, from: Int, to: Int }
     struct Stretch { let at: CGRect, id: String }
@@ -12,7 +12,6 @@ final class Composition {
     private(set) var stretches: [Stretch] = []
     /// How many letters the longest marked stretch has.
     private(set) var marked = 0
-    private(set) var capital: (set: CTLine, at: CGPoint, red: Bool)?
     private(set) var height: CGFloat = 0
     /// How uneven it came out. Lower is better.
     private(set) var cost = 0.0
@@ -20,25 +19,16 @@ final class Composition {
     /// A way of ending a line: where its words stop, where the next one starts, and whether a word was broken to do it.
     private struct Break { let end: Int, next: Int, hyphen: Bool }
 
-    private init(_ words: NSAttributedString, cut: Cut, measure: CGFloat, opens: Bool, follows: Bool, marks: [(NSRange, String)]) {
+    private init(_ words: NSAttributedString, cut: Cut, measure: CGFloat, follows: Bool, marks: [(NSRange, String)]) {
         let font = words.length == 0 ? CTFontCreateWithName("EBGaramond" as CFString, cut.size, nil) : words.attribute(.font, at: words.length - 1, effectiveRange: nil) as! CTFont
         let text = words.string as NSString, n = text.length, em = CTFontGetSize(font), lead = cut.line
         let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font), foot = lead / 2 + (ascent - descent) / 2
 
-        // The capital stands with its foot on the third line and its head level with the first.
-        var start = 0, indent: CGFloat = 0
-        if opens, n > 1, text.substring(to: 1).first!.isUppercase {
-            let cap = CTFontGetCapHeight(font) / em, big = CTFontCreateCopyWithAttributes(font, (2 * lead + cap * em) / cap, nil, nil)
-            let letter = CTLineCreateWithAttributedString(NSAttributedString(string: text.substring(to: 1), attributes: [.font: big, Self.ink: true])), box = CTLineGetBoundsWithOptions(letter, .useGlyphPathBounds)
-            capital = (letter, CGPoint(x: -box.minX - 1.5, y: foot + 2 * lead), marks.contains { $0.0.location == 0 })
-            indent = box.width + em * 0.32; start = 1
-        }
-
         // Every place a line could end.
         let whole = CTLineCreateWithAttributedString(words)
         func x(_ i: Int) -> CGFloat { CTLineGetOffsetForStringIndex(whole, i, nil) }
-        var breaks = [Break(end: start, next: start, hyphen: false)], from = start
-        for i in start...n {
+        var breaks = [Break(end: 0, next: 0, hyphen: false)], from = 0
+        for i in 0...n {
             let c = i < n ? text.character(at: i) : 32
             guard c == 32 || c == 0x2014 || c == 0x2D || c == 0x2013 else { continue }
             let word = NSRange(location: from, length: i - from)
@@ -60,8 +50,8 @@ final class Composition {
         let outer = Dictionary(uniqueKeysWithValues: ",.’”-".utf16.map { ($0, Self.wide(String(utf16CodeUnits: [$0], count: 1), font) * 0.62) })
         let inner = Dictionary(uniqueKeysWithValues: "“‘".utf16.map { ($0, Self.wide(String(utf16CodeUnits: [$0], count: 1), font) * 0.8) })
         let hangs = breaks.map { $0.hyphen ? dash * 0.62 : $0.end > 0 ? outer[text.character(at: $0.end - 1)] ?? 0 : 0 }, leans = breaks.map { $0.next < n ? inner[text.character(at: $0.next)] ?? 0 : 0 }
-        /// Beside the capital, or set in a little where one paragraph follows another.
-        func dent(_ line: Int) -> CGFloat { capital != nil ? (line < 3 ? indent : 0) : follows && line == 0 ? em : 0 }
+        /// Set in a little where one paragraph follows another.
+        func dent(_ line: Int) -> CGFloat { follows && line == 0 ? em : 0 }
         func room(_ line: Int) -> CGFloat { measure - dent(line) }
         struct Way { var cost: Double, from: Int, line: Int }
         var best: [[Int: Way]] = Array(repeating: [:], count: breaks.count)
@@ -103,15 +93,13 @@ final class Composition {
             let at = CGPoint(x: dent(k) - left, y: foot + CGFloat(k) * lead)
             lines.append(Line(set: CTLineCreateWithAttributedString(run), at: at, from: from, to: b.end))
         }
-        height = CGFloat(max(lines.count, capital == nil ? 0 : 3)) * lead
+        height = CGFloat(lines.count) * lead
 
         for (range, id) in marks {
-            for (k, l) in lines.enumerated() where l.from < range.upperBound && l.to > range.location {
+            for l in lines where l.from < range.upperBound && l.to > range.location {
                 let a = CTLineGetOffsetForStringIndex(l.set, max(range.location, l.from) - l.from, nil)
                 let b = range.upperBound >= l.to ? CTLineGetTypographicBounds(l.set, nil, nil, nil) : CTLineGetOffsetForStringIndex(l.set, range.upperBound - l.from, nil)
-                // A stretch that begins with the capital takes the capital in.
-                let first = k == 0 && range.location == 0 && capital != nil
-                let from = first ? 0 : l.at.x + a
+                let from = l.at.x + a
                 stretches.append(Stretch(at: CGRect(x: from - 3, y: l.at.y - foot, width: l.at.x + b - from + 6, height: lead), id: id))
             }
             marked = max(marked, range.length)
@@ -127,7 +115,6 @@ final class Composition {
             cg.textPosition = CGPoint(x: at.x + inset, y: at.y + inset)
             CTRunDraw(run, cg, CFRange(location: glyphs.lowerBound, length: glyphs.count))
         }
-        if let capital { for run in CTLineGetGlyphRuns(capital.set) as! [CTRun] { put(run, capital.at, 0..<CTRunGetGlyphCount(run), capital.red ? ink.mix(red, soaked(0, front)) : ink) } }
         for line in lines {
             for run in CTLineGetGlyphRuns(line.set) as! [CTRun] {
                 let n = CTRunGetGlyphCount(run)
@@ -150,32 +137,18 @@ final class Composition {
 
     // MARK: Setting words once
 
-    private struct Key: Hashable { let words: String, cut: Cut, measure: CGFloat, opens, follows: Bool, marks: [NSRange] }
+    private struct Key: Hashable { let words: String, cut: Cut, measure: CGFloat, follows: Bool, marks: [NSRange] }
     private static var known: [Key: Composition] = [:]
 
     /// `words` may lean on *italics*. `marks` are stretches of them to be printed in red, each with a name of its own.
-    static func of(_ words: AttributedString, cut: Cut, measure: CGFloat, opens: Bool = false, follows: Bool = false, marks: [(NSRange, String)] = [], fonts: Font.Context) -> Composition {
-        // Only a letter can stand as a capital. An essay that starts with a quotation starts plainly.
-        let opens = opens && words.characters.first?.isUppercase == true
-        let key = Key(words: String(words.characters), cut: cut, measure: measure, opens: opens, follows: follows, marks: marks.map(\.0))
+    static func of(_ words: AttributedString, cut: Cut, measure: CGFloat, follows: Bool = false, marks: [(NSRange, String)] = [], fonts: Font.Context) -> Composition {
+        let key = Key(words: String(words.characters), cut: cut, measure: measure, follows: follows, marks: marks.map(\.0))
         if let set = known[key] { return set }
         let roman = Font.book(cut.size).resolve(in: fonts).ctFont, italic = Font.book(cut.size, italic: true).resolve(in: fonts).ctFont
         let text = NSMutableAttributedString()
         for run in words.runs { text.append(NSAttributedString(string: String(words[run.range].characters), attributes: [.font: run.inlinePresentationIntent?.contains(.emphasized) == true ? italic : roman, ink: true])) }
         for (range, _) in marks { text.addAttribute(red, value: range.location, range: range) }
-        func made(_ text: NSAttributedString) -> Composition { Composition(text, cut: cut, measure: measure, opens: opens, follows: follows, marks: marks) }
-        var best: Composition?
-        // After the capital come small capitals, as a chapter begins: two to four words of them, whichever sets best.
-        if opens, let phrase = text.string.firstMatch(of: /^\S+(?:\s+[^\s,;:.!?—“]+){1,3}/) {
-            let caps = Font.book(cut.size).lowercaseSmallCaps().resolve(in: fonts).ctFont, said = String(phrase.0)
-            for end in said.indices.filter({ said[$0].isWhitespace }).dropFirst() + [said.endIndex] {
-                let tried = NSMutableAttributedString(attributedString: text)
-                tried.addAttributes([.font: caps, .kern: cut.size * 0.05], range: NSRange(location: 0, length: said[..<end].utf16.count))
-                let one = made(tried)
-                if one.cost < best?.cost ?? .infinity { best = one }
-            }
-        }
-        let set = best ?? made(text)
+        let set = Composition(text, cut: cut, measure: measure, follows: follows, marks: marks)
         known[key] = set
         return set
     }
@@ -186,13 +159,13 @@ struct Paragraph: View {
     @Environment(\.fontResolutionContext) private var fonts
     @Environment(\.measure) private var measure
     let words: AttributedString, cut: Cut
-    /// It begins something, or it follows another paragraph.
-    var opens = false, follows = false
+    /// It follows another paragraph.
+    var follows = false
     var marks: [(NSRange, String)] = [], red = true, sweep = false
     var touch: ((String) -> Void)?
 
     var body: some View {
-        let set = Composition.of(words, cut: cut, measure: measure, opens: opens, follows: follows, marks: marks, fonts: fonts)
+        let set = Composition.of(words, cut: cut, measure: measure, follows: follows, marks: marks, fonts: fonts)
         Soak(letters: set.marked, red: red, sweep: sweep) { Print(set: set, edge: cut.size, front: $0) }
             .overlay(alignment: .topLeading) {
                 if let touch { ForEach(Array(set.stretches.enumerated()), id: \.offset) { _, s in Color.clear.contentShape(.rect).frame(width: s.at.width, height: s.at.height).offset(x: s.at.minX, y: s.at.minY).onTapGesture { touch(s.id) } } }

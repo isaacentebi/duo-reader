@@ -68,7 +68,7 @@ private final class Loom {
 
     A thread is an idea that several passages are really about, whether they agree, quarrel or see it from different sides.
     Its title is a claim or a tension, never a topic: "Truth as something we need, not something we find", not "Truth".
-    Its note is two or three short paragraphs, about 120 to 200 words, for this one reader. It is set as a small chapter with a large first letter, so open on a plain sentence of your own and not on a quotation. Say what these authors actually say to each other: who answers whom, where they part, what one sees that the other misses. Name them in the sentence. Rest every step on the words they marked, quoting short stretches exactly, in “curly quotation marks”. Where the reader's own notes or questions show what they keep coming back to, say it plainly. End on what is still open. Do not flatter, summarise the books, or tell the reader what to feel.
+    Its note is two or three short paragraphs, about 120 to 200 words, for this one reader. Open on a plain sentence of your own and not on a quotation. Say what these authors actually say to each other: who answers whom, where they part, what one sees that the other misses. Name them in the sentence. Rest every step on the words they marked, quoting short stretches exactly, in “curly quotation marks”. Where the reader's own notes or questions show what they keep coming back to, say it plainly. End on what is still open. Do not flatter, summarise the books, or tell the reader what to feel.
     Its passages are listed in the order they should be read, each answering the one before it.
 
     A link joins two passages that speak to each other, with one plain sentence saying how, naming the authors. It must be about these two passages and no others.
@@ -128,7 +128,7 @@ private final class Loom {
             if faults.isEmpty {
                 var thread = (t["id"] as? String).flatMap { threads[$0] } ?? .init(title: "", note: "", passages: [])
                 let all = known.map { passages[$0]!.id }
-                if (thread.title, thread.note, thread.passages) != (title, note, all) { (thread.title, thread.note, thread.passages, thread.updated, thread.seen) = (title, note, all, .now, false) }
+                if (thread.title, thread.note, thread.passages) != (title, note, all) { (thread.title, thread.note, thread.passages, thread.updated) = (title, note, all, .now) }
                 made.append(thread)
             } else { wrong.append("“\(title)”: " + faults.joined(separator: " ")) }
         }

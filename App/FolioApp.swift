@@ -5,26 +5,27 @@ import SwiftUI
     @State private var desk = Desk()
     @State private var library: Library
     @State private var commonplace: Commonplace
+    @State private var table: Table
     init() {
         // Give WebKit the time it takes to bring the shelf on screen.
         if UserDefaults.standard.string(forKey: "reading") != nil { WebPages.warm() }
-        let l = Library()
+        let l = Library(), c = Commonplace(l)
         _library = State(initialValue: l)
-        _commonplace = State(initialValue: Commonplace(l))
+        _commonplace = State(initialValue: c)
+        _table = State(initialValue: Table(l, c))
     }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            LibraryView().modifier(CommonplaceRoom())
-                .environment(desk).environment(library).environment(commonplace)
+            Folio()
+                .environment(desk).environment(library).environment(commonplace).environment(table)
                 .tint(desk.look.ink.color)
                 .preferredColorScheme(desk.look.night ? .dark : .light)
                 .onOpenURL { url in
                     guard url.isFileURL else { return }
                     // A copy another app handed over is ours to clear away. A file opened where it lies belongs to the reader.
                     let file = url.resolvingSymlinksInPath(), ours = file.path.hasPrefix(URL.homeDirectory.resolvingSymlinksInPath().path) && file.deletingLastPathComponent().lastPathComponent.hasSuffix("Inbox")
-                    commonplace.open = false
                     Task { library.arrived = await library.add(file: url); if ours { try? FileManager.default.removeItem(at: url) } }
                 }
                 #if DEBUG

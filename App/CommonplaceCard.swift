@@ -1,57 +1,45 @@
 import SwiftUI
 
-/// A passage as a picture to give away: a right-hand page of your own book, with the light still falling off into the spine.
+/// A passage as a picture to give away: the words in red, as large as they'll go, and along the foot the whole of the book
+/// they came from, with this much of it red.
 struct PassageCard: View {
     enum Shape: String, CaseIterable { case square = "Square", tall = "Tall", story = "Story"
         var size: CGSize { switch self { case .square: .init(width: 360, height: 360); case .tall: .init(width: 360, height: 450); case .story: .init(width: 360, height: 640) } }
-        /// Space above and below the words. A story keeps clear of whatever the phone lays over it.
-        fileprivate var air: (top: CGFloat, foot: CGFloat) { switch self { case .square: (30, 24); case .tall: (36, 28); case .story: (92, 76) } }
-        fileprivate var largest: CGFloat { switch self { case .square: 40; case .tall: 43; case .story: 36 } }
+        /// Space above the words and below the line. A story keeps clear of whatever the phone lays over it.
+        fileprivate var air: (top: Double, foot: Double) { switch self { case .square, .tall: (20, 28); case .story: (76, 84) } }
     }
     @Environment(Desk.self) private var desk
     @Environment(\.fontResolutionContext) private var fonts
     let passage: Commonplace.Passage, shape: Shape
     private var words: String { passage.words.replacing("\n", with: " ") }
+    private static let side = 28.0
 
     /// The largest that fits is the one that's used. Large type is set close, small type is given room.
-    private static let cuts: [Cut] = [47, 45, 43, 40, 37, 34, 31, 28.5, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.17 : s > 21 ? 1.26 : 1.38)).rounded()) }
-    private static let left: CGFloat = 46, right: CGFloat = 34
+    private static let cuts: [Cut] = [64, 60, 56, 52, 48, 45, 42, 39, 36, 33, 30.5, 28, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.13 : s > 21 ? 1.24 : 1.36)).rounded()) }
 
     var body: some View {
+        let at = passage.item.along(passage.mark.section, passage.mark.start), end = max(at, passage.item.along(passage.mark.section, passage.mark.end)), long = shape.size.width - Self.side * 2
         VStack(alignment: .leading, spacing: 0) {
             GeometryReader { geo in
                 ViewThatFits(in: .vertical) {
                     ForEach(cuts(in: geo.size), id: \.size) { Quotation(words: words, cut: $0, red: true, sweep: false) }
                 }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
-            HStack(alignment: .lastTextBaseline, spacing: 16) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(passage.author).font(.book(13.5).smallCaps()).tracking(1.3)
-                    if passage.author != passage.item.title { Text(passage.item.title).font(.book(15, italic: true)).foregroundStyle(desk.look.faint.color) }
-                }
-                .lineLimit(1).minimumScaleFactor(0.7)
-                Spacer(minLength: 0)
-                Text("Folio").font(.book(11).smallCaps()).tracking(1.6).foregroundStyle(desk.look.faint.color.opacity(0.8))
-            }
-            .padding(.top, 30)
+            Text(passage.source).font(.book(14)).lineLimit(2).padding(.top, 18).padding(.bottom, 12).padding(.horizontal, Self.side)
+            BookLine(progress: at, marks: [at...end], length: long, now: Self.side + at * long, thick: 5)
         }
         .foregroundStyle(desk.look.ink.color)
-        .padding(.leading, Self.left).padding(.trailing, Self.right).padding(.top, shape.air.top).padding(.bottom, shape.air.foot)
-        .environment(\.measure, shape.size.width - Self.left - Self.right)
-        .frame(width: shape.size.width, height: shape.size.height)
-        .background {
-            desk.look.paper.color
-        }
-        .clipped()
+        .padding(.top, shape.air.top).padding(.bottom, shape.air.foot)
+        .environment(\.measure, long)
+        .frame(width: shape.size.width, height: shape.size.height).background(desk.look.paper.color).clipped()
     }
 
     /// A paragraph takes whichever of the three largest sizes that fit sets most evenly.
     private func cuts(in room: CGSize) -> [Cut] {
-        let all = Self.cuts.filter { $0.size <= shape.largest }
-        guard words.count >= Cut.paragraph else { return all }
-        let set = all.lazy.map { ($0, Composition.of(AttributedString(words), cut: $0, measure: room.width, marks: [(NSRange(location: 0, length: words.utf16.count), "")], fonts: fonts)) }
-        return set.filter { $0.1.height <= room.height }.prefix(3).min { $0.1.cost < $1.1.cost }.map { [$0.0] } ?? [all.last!]
+        guard words.count >= Cut.paragraph else { return Self.cuts.filter { cut in !words.split(whereSeparator: \.isWhitespace).contains { Composition.wide(String($0), Font.book(cut.size).resolve(in: fonts).ctFont) > room.width } } }
+        let set = Self.cuts.lazy.map { ($0, Composition.of(AttributedString(words), cut: $0, measure: room.width, marks: [(NSRange(location: 0, length: words.utf16.count), "")], fonts: fonts)) }
+        return set.filter { $0.1.height <= room.height }.prefix(3).min { $0.1.cost < $1.1.cost }.map { [$0.0] } ?? [Self.cuts.last!]
     }
 
     /// The finished picture, 1440 pixels across.
@@ -64,41 +52,40 @@ struct PassageCard: View {
 
 struct SharePassage: View {
     @Environment(Desk.self) private var desk
-    let passage: Commonplace.Passage
-    /// Given when it lies on the page as a leaf, which has no edge to pull down.
-    var close: (() -> Void)?
+    @Environment(\.horizontalSizeClass) private var width
+    let passage: Commonplace.Passage, close: () -> Void
     @State private var shape = PassageCard.Shape.square
     @State private var printed: (file: URL, image: UIImage)?
 
     var body: some View {
-        VStack(spacing: Gap.room) {
-            if let close { HStack { Spacer(); Act("Close", quiet: true, action: close) } }
-            GeometryReader { geo in
-                let fit = min((geo.size.width - 8) / shape.size.width, (geo.size.height - 8) / shape.size.height, 1.25)
-                PassageCard(passage: passage, shape: shape)
-                    .scaleEffect(fit).frame(width: shape.size.width * fit, height: shape.size.height * fit)
-                    .shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.06), radius: 1.5, y: 1).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.13), radius: 26, y: 12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).id(shape).transition(.opacity)
-            }
-            HStack(spacing: Gap.room) {
-                ForEach(PassageCard.Shape.allCases, id: \.self) { s in
-                    Button { withAnimation(Motion.settle) { shape = s } } label: { Running(s.rawValue, on: shape == s).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-                if let printed {
-                    ShareLink(item: printed.file, preview: SharePreview("\(passage.author), \(passage.item.title)", image: Image(uiImage: printed.image))) {
-                        Text("Share").font(.book(18, .medium)).foregroundStyle(desk.look.paper.color).padding(.horizontal, 26).frame(minHeight: 48).background(desk.look.ink.color, in: .capsule)
+        let look = desk.look
+        GeometryReader { geo in
+            let inner = width == .regular, side = inner ? geo.size.width < 500 ? 40 : 50 : 35.25
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 26) {
+                    ForEach(PassageCard.Shape.allCases, id: \.self) { s in
+                        Button { if shape != s { Feel.notch(); withAnimation(Motion.settle) { shape = s } } } label: { Text(s.rawValue).font(.text).foregroundStyle(shape == s ? look.ink.color : look.faint.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
                     }
-                    .buttonStyle(Press())
-                } else { Color.clear.frame(width: 100, height: 48) }
+                }
+                GeometryReader { room in
+                    let fit = min(room.size.width / shape.size.width, room.size.height / shape.size.height)
+                    PassageCard(passage: passage, shape: shape).scaleEffect(fit, anchor: .topLeading).frame(width: shape.size.width * fit, height: shape.size.height * fit, alignment: .topLeading).id(shape).transition(.opacity)
+                }
+                .padding(.top, Gap.near).padding(.bottom, Gap.step)
+                HStack {
+                    Act("Close", font: .text, action: close)
+                    Spacer()
+                    if let printed { ShareLink(item: printed.file, preview: SharePreview(passage.source, image: Image(uiImage: printed.image))) { Text("Share").font(.text).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }.buttonStyle(Press()) }
+                }
             }
+            .padding(.horizontal, side).padding(.top, inner ? 34 : 46).padding(.bottom, 10)
         }
-        .padding(.horizontal, Gap.wide).padding(.top, close == nil ? 40 : 2).padding(.bottom, Gap.step)
-        .foregroundStyle(desk.look.ink.color)
-        .presentationDetents([.large]).presentationBackground { Ground() }.presentationDragIndicator(.visible)
+        .foregroundStyle(look.ink.color)
+        // A shade off the paper, so you can see where the picture ends.
+        .background(look.paper.mix(look.ink, look.night ? 0.14 : 0.08).color)
         .task(id: shape) {
             guard let image = PassageCard.picture(passage, shape, desk) else { return }
-            let file = URL.temporaryDirectory.appending(path: "\(passage.author), \(passage.item.title) \(shape.rawValue).png".replacing("/", with: " "))
+            let file = URL.temporaryDirectory.appending(path: "\(passage.source) \(shape.rawValue).png".replacing("/", with: " "))
             await Task.detached { try? image.pngData()?.write(to: file, options: .atomic) }.value
             printed = (file, image)
         }
