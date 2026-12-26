@@ -364,11 +364,7 @@ extension Item {
     func along(_ section: Int, _ offset: Int) -> Double { min(1, Double((lengths ?? []).prefix(section).reduce(0, +) + offset) / size) }
     /// The stretches of its line that are red.
     var red: [ClosedRange<Double>] { marks.map { let a = along($0.section, $0.start); return a...max(a, along($0.section, $0.end)) } }
-    /// Who wrote it, in few enough words for one line.
-    var writers: String {
-        let people = author.split(separator: /\s*(?:[,;&]| and )\s*/).map(String.init).filter { !["Jr.", "Jr", "Sr.", "PhD", "MD"].contains($0) }
-        return people.count > 2 ? "\(people[0]) and others" : people.joined(separator: " and ")
-    }
+    var writers: String { author.writers }
     /// How long to draw its line, when the longest here is `room`. A line grows with the square root of its book, so a novel
     /// and an essay can share a screen.
     func drawn(in room: Double, longest: Double) -> Double { max(24, room * sqrt(size / longest)) }

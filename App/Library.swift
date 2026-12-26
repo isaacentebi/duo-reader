@@ -47,9 +47,6 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var files: URL { folder.appending(path: "files") }
     var byline: String { author.isEmpty ? site : author }
 
-    /// Academic work, however it arrived. A PDF counts when it came from arXiv or is too short to be a book.
-    var isPaper: Bool { kind == .paper || (kind == .pdf && (link?.host()?.hasSuffix("arxiv.org") == true || (lengths?.count ?? 0) <= 60)) }
-
     /// The headings a place sits under, outermost first.
     func headings(at place: Place) -> [Heading] {
         var path: [Heading] = []
@@ -62,7 +59,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }
 
-/// Something on its way in. It holds its place on the shelf until it's ready to read.
+/// Something on its way in. It holds its place in the library until it's ready to read.
 struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?, note: String?; var trouble: String? }
 
 @Observable final class Library {
@@ -359,14 +356,6 @@ nonisolated extension Item {
         let top = told.map(\.depth).min() ?? 0
         return told.filter { $0.depth <= top + 1 }.map { var h = $0; h.depth -= top; return h }
     }
-    /// The page a chapter starts on. Nobody knows until the pages have been counted, which happens the first time a book is open.
-    func page(of h: Heading, _ counted: Reader.Numbers?) -> Int? {
-        if kind == .pdf { return h.section + 1 }
-        guard let counted, let i = contents.filter({ $0.section == h.section }).firstIndex(where: { $0.title == h.title && $0.offset == h.offset }),
-              counted.places.indices.contains(h.section), counted.places[h.section].indices.contains(i) else { return nil }
-        return counted.cols.prefix(h.section).reduce(0, +) + counted.places[h.section][i] + 1
-    }
-    var counted: Reader.Numbers? { (try? JSONDecoder().decode([Reader.Numbers].self, from: Data(contentsOf: folder.appending(path: "pages.json"))))?.first }
     /// "Page 5 of 12", or "34%, about 6 hours left".
     var standing: String {
         guard let lengths, !lengths.isEmpty else { return progress > 0 ? "\(Int(progress * 100))%" : "" }
