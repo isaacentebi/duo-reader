@@ -67,6 +67,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard let reader, pdf.currentSelection == nil else { return }
         let p = g.location(in: pdf), x = p.x / pdf.bounds.width
         if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.pick(id, at: pdf.convert(hit.bounds, from: page)) }
+        if !reader.chrome, reader.held == nil, let page = pdf.page(for: p, nearest: false), let word = page.selectionForWord(at: pdf.convert(p, to: page)), people.contains(word.string ?? ""), let who = passage(word) { return reader.meet(who, at: pdf.convert(word.bounds(for: page), from: page)) }
         if reader.chrome || reader.held != nil || p.y < pdf.bounds.height * 0.15 { reader.touched() }
         else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
@@ -98,17 +99,22 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         wait = Task {
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled, let s = pdf.currentSelection, let page = s.pages.first else { return }
-            reader?.choose(s.string ?? "", at: pdf.convert(s.bounds(for: page), from: page))
+            passage(s).map { reader?.choose($0, at: pdf.convert(s.bounds(for: page), from: page)) }
         }
     }
     func take(as _: Hue?) async -> Passage? {
-        guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return nil }
-        let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page)
-        let i = doc.index(for: page)
-        guard (0..<count).contains(i), r.location != NSNotFound, last.location != NSNotFound else { return nil }
+        guard let p = pdf.currentSelection.flatMap(passage) else { return nil }
         pdf.clearSelection()
+        return p
+    }
+    private func passage(_ s: PDFSelection) -> Passage? {
+        guard let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return nil }
+        let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page), i = doc.index(for: page)
+        guard (0..<count).contains(i), r.location != NSNotFound, last.location != NSNotFound else { return nil }
         return Passage(section: i, start: r.location, end: last.upperBound, text: text)
     }
+    private var people: Set<String> = []
+    func greet(_ people: Set<String>) { self.people = people }
 
     func arrange(_ look: Look, _ sheet: Sheet) {
         tint.backgroundColor = UIColor((look.night ? look.ink : look.paper).color)

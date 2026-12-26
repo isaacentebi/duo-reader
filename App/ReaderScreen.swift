@@ -51,7 +51,7 @@ struct ReaderScreen: View {
                     Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
                 if fits, let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
-                if fits, let held = reader.held { Group { if let name = held.name { WhoBar(reader: reader, held: held, name: name) } else { MarkBar(reader: reader, held: held) } }.id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
+                if fits, let held = reader.held { Group { if held.passing, let name = held.name { WhoBar(reader: reader, held: held, name: name) } else { MarkBar(reader: reader, held: held) } }.id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
                 if reader.done {
                     EndPlate(reader: reader, sheet: sheet).frame(width: page.width, height: page.height).background { Ground() }.contentShape(.rect)
                         .onTapGesture { withAnimation(Motion.settle) { reader.done = false } }

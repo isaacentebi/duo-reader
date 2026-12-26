@@ -9,15 +9,35 @@ import SwiftUI
 
     // MARK: Who's this?
 
-    /// What's said about the name you're holding, as it comes.
+    /// What's said about the name you've touched, as it comes.
     private(set) var said = ""
     @ObservationIgnored private var asking: Task<Void, Never>?
+    @ObservationIgnored private var asked: String?
+    @ObservationIgnored private var spot = Item.Place()
     private struct Known: Codable { var text: String, times: Int }
-    @ObservationIgnored private lazy var known: [String: Known] = reader.flatMap { try? JSONDecoder().decode([String: Known].self, from: Data(contentsOf: $0.item.folder.appending(path: "who.json"))) } ?? [:]
+    @ObservationIgnored private lazy var known: [String: Known] = read("who.json") ?? [:]
+    private func read<T: Decodable>(_ file: String) -> T? { reader.flatMap { try? JSONDecoder().decode(T.self, from: Data(contentsOf: $0.item.folder.appending(path: file))) } }
+    private func write(_ it: some Encodable, _ file: String) { reader.map { try? JSONEncoder().encode(it).write(to: $0.item.folder.appending(path: file), options: .atomic) } }
 
-    /// The name in the words you've chosen. A name is what the book writes with a capital in the middle of a sentence, and never without.
+    /// The names a touch answers to. In a book, that is: elsewhere they're mostly bylines and references.
+    @ObservationIgnored private(set) var people: Set<String> = []
+    func learn() async {
+        guard let reader, reader.item.shelf == .books else { return }
+        await reader.known()
+        if let old: [String] = read("names.json") { people = Set(old) }
+        else {
+            let all = reader.text.map(\.text), language = reader.item.language
+            guard !all.isEmpty else { return }
+            let found = await Task.detached(priority: .utility) { Self.people(in: all, language: language) }.value
+            people = Set(found); write(found, "names.json")
+        }
+        reader.pages.greet(people)
+    }
+
+    /// The name in some words you've chosen, whoever it is and however seldom they come up.
     func name(in words: String) -> String? {
-        let w = words.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).replacing(/['’]s?$/, with: ""), parts = w.split(separator: " ")
+        let w = words.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).replacing(/['’]s?$/, with: ""), parts = w.split(separator: " ").map(String.init)
+        if !parts.isEmpty, parts.allSatisfy(people.contains) { return w }
         guard let reader, w.count > 1, parts.count < 5, parts.allSatisfy({ $0.first!.isUppercase || $0.count < 4 }), parts.first?.first?.isUppercase == true, !w.contains(/^([IVXLCDM]+|I['’].*|Mrs?|Dr|St)$/) else { return nil }
         let small = w.prefix(1).lowercased() + w.dropFirst(), all = reader.text
         guard let seen = all.lazy.compactMap({ Self.find($0.text, w, within: true) }).first, !all.contains(where: { Self.find($0.text, small, within: false) != nil }) else { return nil }
@@ -25,8 +45,61 @@ import SwiftUI
         let tagger = NLTagger(tagSchemes: [.nameTypeOrLexicalClass]), at = seen.range(of: w)
         tagger.string = seen
         let kind = at.flatMap { tagger.tag(at: $0.lowerBound, unit: .word, scheme: .nameTypeOrLexicalClass).0 }
-        let known = kind == .placeName || kind == .adjective || DateFormatter().weekdaySymbols.contains(w) || DateFormatter().monthSymbols.contains(w)
-        return known && UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: w) ? nil : w
+        let common = kind == .placeName || kind == .adjective || DateFormatter().weekdaySymbols.contains(w) || DateFormatter().monthSymbols.contains(w)
+        return common && UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: w) ? nil : w
+    }
+    /// Everyone in a book, one word at a time: what it writes with a capital in the middle of a sentence and hardly ever without, but
+    /// for places, days, months and peoples.
+    nonisolated private static func people(in all: [String], language: String) -> [String] {
+        var seen: [String: (count: Int, within: Int, places: [(Int, Int)])] = [:], small: [String: Int] = [:]
+        for (n, text) in all.enumerated() {
+            let bytes = Array(text.utf8)
+            var i = 0
+            func letter(_ b: UInt8) -> Bool { b >= 0xC3 && b <= 0xC9 || b >= 0x80 && b < 0xC0 || (b | 32) >= 97 && (b | 32) <= 122 }
+            while i < bytes.count {
+                // The quotation marks and dashes of print begin with E2, and aren't part of a word.
+                if bytes[i] == 0xE2 { i += 3; continue }
+                guard letter(bytes[i]) else { i += 1; continue }
+                let from = i
+                while i < bytes.count, letter(bytes[i]) { i += 1 }
+                guard i - from > 2 else { continue }
+                let word = String(decoding: bytes[from..<i], as: UTF8.self)
+                if bytes[from] >= 97 && bytes[from] <= 122 { small[word, default: 0] += 1; continue }
+                guard word.first!.isUppercase, word != word.uppercased() else { continue }
+                let within = from > 1 && bytes[from - 1] == 32 && (bytes[from - 2] >= 97 && bytes[from - 2] <= 122 || bytes[from - 2] == 44)
+                var s = seen[word] ?? (0, 0, [])
+                s.count += 1; if within { s.within += 1; if s.places.count < 5 { s.places.append((n, from)) } }
+                seen[word] = s
+            }
+        }
+        // Days, months and the names of languages, which are also those of the people who speak them.
+        let calendar = DateFormatter(), here = Locale(identifier: language)
+        calendar.locale = here
+        let common = Set((calendar.weekdaySymbols + calendar.monthSymbols + Locale.LanguageCode.isoLanguageCodes.compactMap { here.localizedString(forLanguageCode: $0.identifier) }).map { $0.lowercased() })
+        let tagger = NLTagger(tagSchemes: [.nameTypeOrLexicalClass])
+        var sure: Set<String> = [], maybe: Set<String> = []
+        for (word, s) in seen where s.within > 0 && s.count > 1 && small[word.lowercased(), default: 0] * 20 < s.count && !common.contains(word.lowercased()) && !common.contains(String(word.dropLast()).lowercased()) {
+            var person = 0, other = 0
+            for (n, at) in s.places {
+                let bytes = Array(all[n].utf8), text = String(decoding: bytes[max(0, at - 90)..<min(bytes.count, at + word.utf8.count + 60)], as: UTF8.self)
+                tagger.string = text
+                guard let r = text.range(of: word) else { continue }
+                let kind = tagger.tag(at: r.lowerBound, unit: .word, scheme: .nameTypeOrLexicalClass).0
+                if kind == .personalName { person += 1 } else if kind == .placeName || kind == .adjective || kind == .organizationName { other += 1 }
+            }
+            if person * 2 >= s.places.count || other * 2 < s.places.count { sure.insert(word) } else { maybe.insert(word) }
+        }
+        // Taken for a place, but it keeps the company of names: Fyodor Pavlovitch.
+        for word in maybe {
+            let s = seen[word]!
+            let near = s.places.count { n, at in
+                let bytes = Array(all[n].utf8), end = at + word.utf8.count
+                guard end + 2 < bytes.count, bytes[end] == 32 else { return false }
+                return sure.contains(String(String(decoding: bytes[(end + 1)..<min(bytes.count, end + 40)], as: UTF8.self).prefix { $0.isLetter }))
+            }
+            if near * 2 >= s.places.count { sure.insert(word) }
+        }
+        return Array(sure)
     }
     /// Where a word stands in the text, with some of what's round it; `within` a sentence, if that's asked. Bytes, because this
     /// happens under your finger.
@@ -45,25 +118,26 @@ import SwiftUI
     }
 
     func who(_ name: String, at p: Passage) {
-        asking?.cancel(); said = ""
+        // The same name is still being told, or has been.
+        if name == asked, p.section == spot.section, abs(p.start - spot.offset) < 4000 { return }
+        asking?.cancel(); said = ""; asked = name; spot = .init(section: p.section, offset: p.start)
         asking = Task { [weak self] in
             guard let self, let reader else { return }
             let all = reader.text
             let (times, places) = await Task.detached(priority: .userInitiated) { Self.places(name, in: all, before: p) }.value
-            // What was said before still holds, unless there's been a good deal more of them since.
-            if let old = known[name], times <= old.times + max(6, old.times / 3) { said = old.text; return }
-            guard let brain = Accounts.shared.brain else { said = "Connect ChatGPT or Claude in Settings, and Folio can tell you."; return }
+            // What was said before still holds, unless there's been a good deal more of them since, or it was said further on than this.
+            if let old = known[name], old.times <= times, times <= old.times + max(6, old.times / 3) { said = old.text; return }
+            guard let brain = Accounts.shared.brain else { said = "Connect ChatGPT or Claude in Settings, and Folio can tell you."; asked = nil; return }
             var talk = [brain.you("<passages>\n\(places)\n</passages>\n\nWho is \(name)?")]
             do {
                 try await brain.answer(&talk, system: Self.friend(reader.item), tools: [], book: reader.item.id) { [self] in said += $0 } doing: { _ in }
-                known[name] = Known(text: said, times: times)
-                try? JSONEncoder().encode(known).write(to: reader.item.folder.appending(path: "who.json"), options: .atomic)
-            } catch { if !Task.isCancelled { said = "That didn’t come through. Hold the name again." } }
+                known[name] = Known(text: said, times: times); write(known, "who.json")
+            } catch { if !Task.isCancelled { said = "That didn’t come through. Touch the name again."; asked = nil } }
         }
     }
     private static func friend(_ item: Item) -> String {
         """
-        Someone is reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), has come to a name, and can't place it. You lean over and tell them, quietly, in one or two plain sentences and never more than thirty words: who it is to the others, and where they last met them if that helps.
+        Someone is reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), has come to a name, and can't place it. You lean over and tell them, quietly, in one or two plain sentences and never more than twenty-two words in all: who it is to the others, and where they last met them if that helps.
         You're given every kind of place the name has come up so far, in order, the last one being the word under their finger. That is all they've read, and all you may use. If you know more of the book, keep it to yourself: no hint that someone matters, dies, lies or returns. If there's little to go on yet, say little.
         If it's a real person from outside the book, say in a few words who they were and why the author brings them up. If it isn't a person at all, say what it is here.
         Don't start with the name or repeat it. No headings, no lists, no quotation marks around the answer.
@@ -72,15 +146,21 @@ import SwiftUI
     /// How often a name has come up so far, and enough of those places to know who it is: the first few, the latest, and some between.
     nonisolated private static func places(_ name: String, in all: [SectionText], before p: Passage) -> (Int, String) {
         var hits: [(Int, Int)] = []
-        for (i, s) in all.enumerated() where i <= p.section {
-            let text = s.text as NSString, stop = i == p.section ? min(p.end, text.length) : text.length
-            var from = 0
-            while from < stop {
-                let r = text.range(of: name, options: .literal, range: NSRange(location: from, length: stop - from))
-                guard r.location != NSNotFound else { break }
-                hits.append((i, r.location)); from = r.upperBound
+        // Someone met by their full name only now may have been here all along by the first of it.
+        func look(for name: String) {
+            hits = []
+            for (i, s) in all.enumerated() where i <= p.section {
+                let text = s.text as NSString, stop = i == p.section ? min(p.end, text.length) : text.length
+                var from = 0
+                while from < stop {
+                    let r = text.range(of: name, options: .literal, range: NSRange(location: from, length: stop - from))
+                    guard r.location != NSNotFound else { break }
+                    hits.append((i, r.location)); from = r.upperBound
+                }
             }
         }
+        look(for: name)
+        if hits.count < 4, let first = name.split(separator: " ").first, first.count < name.count { look(for: String(first)) }
         let first = 4, last = 8, some = 6, n = hits.count
         let picked = n <= first + last + some ? Array(0..<n) : Array(0..<first) + (0..<some).map { first + (n - first - last) * $0 / some } + Array(n - last..<n)
         var out: [String] = [], end = (-1, 0)

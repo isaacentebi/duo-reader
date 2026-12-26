@@ -215,7 +215,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "selecting":
             choosing = m["on"] as? Bool == true
             if reader.chosen != nil { withAnimation(Motion.touch) { reader.chosen = nil } }
-        case "chosen": reader.choose(s("text"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
+        case "chosen": reader.choose(.init(section: n("section"), start: n("start"), end: n("end"), text: s("text")), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
+        case "name": reader.meet(.init(section: n("section"), start: n("start"), end: n("end"), text: s("text")), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         case "copy": UIPasteboard.general.string = s("text")
         case "mark": reader.pick(s("id"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         default: break
@@ -289,6 +290,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
             "place": ["section": item.place.section, "offset": item.place.offset], "look": style, "marks": encode(item.marks),
         ])
         if (look, sheet) == (self.look, self.sheet) { await reader.settled(on: sheet.screen) }
+        greet(reader.whisper.people)
         await reader.loaded()
         await number()
     }
@@ -329,6 +331,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]
         return ((r["section"] as? NSNumber)?.intValue ?? 0, (r["offset"] as? NSNumber)?.intValue ?? 0, r["text"] as? String ?? "")
     }
+    func greet(_ people: Set<String>) { if opened, !people.isEmpty { Task { await js("F.greet(n)", ["n": Array(people)]) } } }
     func box(_ p: Passage) async -> CGRect? {
         guard let r = await js("return F.box(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) as? [String: Any] else { return nil }
         func d(_ k: String) -> Double { (r[k] as? NSNumber)?.doubleValue ?? 0 }

@@ -29,33 +29,44 @@ private struct Markers: View {
 struct ChoiceBar: View {
     let reader: Reader
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Hold a name, and there's who it is.
+            if let name = reader.name { WhoLines(reader: reader, name: name).padding(.horizontal, 11).padding(.top, 14).frame(width: 382) }
+            row
+        }
+        .padding(.horizontal, 8).modifier(Bar())
+    }
+    private var row: some View {
         HStack(spacing: 0) {
             Markers { reader.act(.mark($0)) }.padding(.trailing, 4)
             BarWord("Explain") { reader.act(.explain) }
             BarWord("Ask") { reader.act(.ask) }
             BarWord("Copy") { reader.act(.copy) }
             // A dictionary knows nothing of the people in a book.
-            if let name = reader.name { BarWord("Who?") { reader.act(.who(name)) } } else { BarWord("Look up") { reader.act(.look) } }
+            if reader.name == nil { BarWord("Look up") { reader.act(.look) } }
         }
-        .padding(.horizontal, 8).modifier(Bar())
     }
 }
 
-/// Who someone is, beside their name. The room for it is there from the start, so nothing moves as the words come.
-struct WhoBar: View {
+/// Who someone is. The room for it is there from the start, so nothing moves as the words come.
+private struct WhoLines: View {
     @Environment(Desk.self) private var desk
-    let reader: Reader, held: Reader.Held, name: String
+    let reader: Reader, name: String
     var body: some View {
         let said = reader.whisper.said
-        Button { reader.act(.ask, on: held.mark.passage) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.ui(15, .semibold))
-                Text(said).font(.small).lineHeight(.exact(points: 21)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
-                    .overlay(alignment: .topLeading) { if said.isEmpty { Dots(ink: desk.look.paper).frame(height: 21).transition(.opacity) } }
-            }
-            .padding(.horizontal, 19).padding(.vertical, 14).frame(width: 390).contentShape(.rect)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(.ui(15, .semibold)).lineLimit(1)
+            Text(said).font(.small).lineHeight(.exact(points: 21)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 63, alignment: .topLeading)
+                .overlay(alignment: .topLeading) { if said.isEmpty { Dots(ink: desk.look.paper).frame(height: 21).transition(.opacity) } }
         }
-        .buttonStyle(Press()).modifier(Bar()).accessibilityHint("Ask more in the conversation")
+    }
+}
+/// Touch a name and it's said beside it. Touch that to ask more.
+struct WhoBar: View {
+    let reader: Reader, held: Reader.Held, name: String
+    var body: some View {
+        Button { reader.act(.ask, on: held.mark.passage) } label: { WhoLines(reader: reader, name: name).padding(.horizontal, 19).padding(.vertical, 14).frame(width: 390).contentShape(.rect) }
+            .buttonStyle(Press()).modifier(Bar()).accessibilityHint("Ask more in the conversation")
     }
 }
 
@@ -68,9 +79,10 @@ struct MarkBar: View {
     @FocusState private var writing: Bool
 
     var body: some View {
-        let said = reader.companion.said(about: passage), picture = reader.companion.picture(of: passage), gist = said?.answer.map { Self.gist($0.text) } ?? "", wide = noting || !thought.isEmpty || !gist.characters.isEmpty || picture != nil
+        let said = reader.companion.said(about: passage), picture = reader.companion.picture(of: passage), gist = said?.answer.map { Self.gist($0.text) } ?? "", wide = noting || !thought.isEmpty || !gist.characters.isEmpty || picture != nil || held.name != nil
         VStack(alignment: .leading, spacing: 0) {
             if let picture { Kept(url: picture).frame(height: 132).frame(maxWidth: .infinity).clipShape(.rect(topLeadingRadius: 22, topTrailingRadius: 22)) }
+            if let name = held.name { WhoLines(reader: reader, name: name).padding(.horizontal, 19).padding(.top, 14) }
             // Said once, it's here whenever you touch the words. The rest of the conversation is a touch away.
             if !gist.characters.isEmpty {
                 Button { said.map(reader.companion.show); reader.open(about: held.at, passage) } label: {

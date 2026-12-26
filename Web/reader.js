@@ -1090,7 +1090,7 @@ document.addEventListener('selectionchange', () => {
     if (!at) return
     const now = sel.getRangeAt(0), seen = r => r.right > 0 && r.left < innerWidth
     if ([...now.getClientRects()].some(b => b.width && !seen(b))) { const r = range(s, m.start, m.end); sel.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset) }
-    post('chosen', { ...at, text: m.text })
+    post('chosen', { ...at, ...m, section: s.i })
   }, 120)
 })
 
@@ -1098,6 +1098,25 @@ document.addEventListener('copy', async e => {
   const s = await section(here.section), r = getSelection().getRangeAt(0)
   post('copy', { text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
 })
+
+// The name under a finger, all of it: Katerina Ivanovna is one person.
+let people = new Set()
+F.greet = names => { people = new Set(names) }
+function whose(s, x, y) {
+  const at = people.size && document.caretRangeFromPoint(x, y)
+  if (!at || at.startContainer.nodeType !== 3 || !s.flow.contains(at.startContainer)) return null
+  const text = words(s), letter = i => /\p{L}/u.test(text[i] ?? '')
+  let start = offsetOf(s, at.startContainer, at.startOffset)
+  if (!letter(start)) start--
+  if (!letter(start)) return null
+  const word = i => { let a = i, b = i; while (letter(a - 1)) a--; while (letter(b)) b++; return people.has(text.slice(a, b)) ? [a, b] : null }
+  let [a, b] = word(start) ?? [], more
+  if (a === undefined) return null
+  while (text[a - 1] === ' ' && letter(a - 2) && (more = word(a - 2))) a = more[0]
+  while (text[b] === ' ' && letter(b + 1) && (more = word(b + 1))) b = more[1]
+  // On the name itself. Beside it, the page still turns.
+  return [...range(s, a, b).getClientRects()].some(r => x > r.left - 3 && x < r.right + 3 && y > r.top && y < r.bottom) ? { start: a, end: b, text: text.slice(a, b) } : null
+}
 
 // Touching away from chosen words only lets go of them. (By the time a click arrives they're already let go.)
 let chosen = false
@@ -1136,6 +1155,8 @@ document.addEventListener('click', async e => {
     const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
     if (m) return post('mark', { id: m.id, ...box(s, m) })
   }
+  const who = !held && whose(s, e.clientX, e.clientY)
+  if (who) return post('name', { ...who, section: s.i, ...box(s, who) })
   // Kindle's map: the top opens the controls, the left edge goes back, everywhere else goes on.
   if (held || e.clientY / innerHeight < .15) return post('tap')
   flip(e.clientX / innerWidth > (up === 2 ? .2 : .27))
