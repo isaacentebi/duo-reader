@@ -181,8 +181,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
                 if note.isLink, let url = URL(string: note.body) { item = await add(link: url, note: note.id) }
                 else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { item = await add(page: page, note: note.id) }
                 else { Inbox.done(note.id) }
-                // You came straight here from sharing it, so it's what you want to read.
-                if note.id == notes.last?.id, Date.now.timeIntervalSince(note.left) < 90 { show(item) }
+                // You came straight here from sharing it, so it's what you want to read, whatever was open before.
+                if note.id == notes.last?.id, Date.now.timeIntervalSince(note.left) < 90, let item { arrived = item }
                 taking.remove(note.id)          // if it didn't work, it's tried again when you come back
             }
         }
