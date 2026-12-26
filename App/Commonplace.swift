@@ -64,9 +64,7 @@ import SwiftUI
         // A book that is off the shelf was only kept for its passages.
         for item in library.all where item.gone == true && item.marks.isEmpty { library.remove(item) }
         gather()
-        Task { [weak self] in
-            for await _ in Observations({ library.all }) { guard let self else { return }; gather() }
-        }
+        library.marksChanged = { [weak self] in self?.gather() }
     }
 
     /// Asking about a passage you had already marked marks it again; here they are one.
@@ -119,7 +117,6 @@ import SwiftUI
         guard var item = library.all.first(where: { $0.id == p.item.id }) else { return }
         how(&item.marks)
         library.save(item)
-        gather()
     }
     /// What you write beside a passage.
     func write(_ thought: String, beside p: Passage) {
