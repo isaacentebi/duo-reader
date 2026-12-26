@@ -15,17 +15,21 @@ const live = new Map()    // section index -> laid-out section
 
 // ---------- loading ----------
 
+// Old blogs and scanned books are full of addresses that aren't addresses. Those lead nowhere.
+const address = (href, base) => { try { return new URL(href, base).href } catch { return '' } }
+
 async function parse(i) {
   const url = new URL(book.spine[i], new URL(book.base, location.href))
-  const text = await (await fetch(url)).text()
+  const text = await fetch(url).then(r => r.text(), () => '')      // a chapter that isn't in the file is an empty one
   let doc = new DOMParser().parseFromString(text, 'application/xhtml+xml')
-  if (doc.querySelector('parsererror')) doc = new DOMParser().parseFromString(text, 'text/html')
+  if (doc.querySelector('parsererror') || !doc.body) doc = new DOMParser().parseFromString(text, 'text/html')
 
   const css = []
   for (const el of doc.querySelectorAll('link[rel~="stylesheet"], style')) {
     if (el.localName === 'style') css.push(scope(el.textContent, url, i))
     else {
-      const href = new URL(el.getAttribute('href'), url)
+      const href = address(el.getAttribute('href'), url)
+      if (!href) continue
       try { css.push(scope(await (await fetch(href)).text(), href, i)) } catch {}
     }
   }
@@ -34,16 +38,18 @@ async function parse(i) {
   for (const pic of body.querySelectorAll('svg image')) {
     const svg = pic.closest('svg'), img = doc.createElementNS('http://www.w3.org/1999/xhtml', 'img')
     if (svg.querySelectorAll('image, text, path').length > 1) continue
-    img.setAttribute('src', new URL(pic.getAttribute('href') ?? pic.getAttribute('xlink:href'), url).href)
+    img.setAttribute('src', address(pic.getAttribute('href') ?? pic.getAttribute('xlink:href'), url))
     svg.replaceWith(img)
   }
   // "[1]" on the web is a raised 1 in a book, and it belongs to the end of the sentence, not a line of its own.
-  if (book.web) for (const n of body.querySelectorAll('a[data-note]')) {
+  if (book.web) for (const p of body.querySelectorAll('p')) if (p.textContent.trim() === '[' && p.nextElementSibling?.localName === 'p') { p.nextElementSibling.prepend('['); p.remove() }
+  if (book.web) for (const n of body.querySelectorAll('a[href*="#"]')) {
+    if (!/^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(n.textContent)) continue
     const l = n.previousSibling, r = n.nextSibling
     if (l?.nodeType !== 3 || r?.nodeType !== 3 || !/\[\s*$/.test(l.data) || !/^\s*\]/.test(r.data)) continue
     l.data = l.data.replace(/\s*\[\s*$/, ''); r.data = r.data.replace(/^\s*\]/, '')
     const p = n.closest('p'), before = p?.previousElementSibling
-    if (p && before?.localName === 'p' && p.textContent.trim() === n.textContent.trim()) { before.append(n); p.remove() }
+    if (p && before?.localName === 'p' && p.textContent.trim() === n.textContent.trim()) { if (before.lastChild?.nodeType === 3) before.lastChild.data = before.lastChild.data.trimEnd(); before.append(n); p.remove() }
   }
   // Paragraphs are separated in the text as well as on the page, so nothing downstream runs them together.
   for (const el of body.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, div, section, blockquote, figure, figcaption, tr, td, th, dt, dd, pre, header')) if (el.nextSibling?.nodeType !== 3 && el.parentElement.localName !== 'math') el.after('\n')
@@ -63,11 +69,12 @@ async function parse(i) {
   for (const el of body.querySelectorAll('*')) {
     for (const a of [...el.attributes]) {
       if (a.name.startsWith('on') || a.name === 'srcset') el.removeAttribute(a.name)
-      else if (a.localName === 'src' || (a.localName === 'href' && el.localName === 'image')) a.value = new URL(a.value, url).href
+      else if (a.localName === 'src' || (a.localName === 'href' && el.localName === 'image')) a.value = address(a.value, url)
     }
     if (el.id) { el.setAttribute('data-id', el.id); el.removeAttribute('id') }
     if (el.localName === 'a' && el.hasAttribute('href')) {
-      el.setAttribute('href', new URL(el.getAttribute('href'), url).href)
+      el.setAttribute('href', address(el.getAttribute('href'), url))
+      if (!el.getAttribute('href')) el.removeAttribute('href')
       if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent))) el.setAttribute('data-note', '')
     }
     if (el.style?.length) for (const p of ['color', 'background', 'background-color', 'font-family', 'line-height', 'width', 'height', 'position']) el.style.removeProperty(p)
@@ -80,7 +87,7 @@ function scope(css, url, i) {
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/@(charset|import|namespace)[^;]*;/g, '')
     .replace(/@(font-face|page)[^{]*\{[^}]*\}/g, '')
-    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/g, (_, q, u) => `url("${new URL(u, url).href}")`)
+    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/g, (_, q, u) => `url("${address(u, url)}")`)
     .replace(/(font-size\s*:\s*)([\d.]+)(px|pt)/g, (_, p, n, unit) => `${p}${n / (unit === 'px' ? 16 : 12)}em`)
     .replace(/(page-)?break-(before|after|inside)\s*:[^;}]*/g, '')      // paginate() decides
     .replace(/text-align\s*:\s*(justify|left|start)/g, 'text-align: inherit')
@@ -138,6 +145,7 @@ async function compose(was) {
   s.el.append(flow)
   open(s)
   Object.assign(s, walk(flow))
+  unroll(s)
   fit(s)
   // Pictures change the layout when they arrive; wait for them so page counts are true.
   await Promise.race([Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
@@ -160,7 +168,7 @@ async function compose(was) {
 // How a chapter begins: its title stands lower on the page, and its first words are set in small capitals.
 function open(s) {
   let head = s.flow.querySelector('h1, h2, h3, h4, h5, h6, hgroup')
-  if (!head) return
+  if (!head || head.closest('table')) return
   head = head.closest('hgroup') ?? head
   const before = document.createRange()
   before.setStart(s.flow, 0); before.setEndBefore(head)
@@ -188,6 +196,27 @@ function open(s) {
   caps.before(drop); drop.append(first)
   p.classList.add('initial')
 }
+
+// Some books are one enormous table: a number on the left, the text on the right. Those are set as text, with the numbers
+// hung in the margin of the column. Any other table longer than two pages keeps its columns and runs on from page to page.
+function unroll(s) {
+  const tables = [...s.flow.querySelectorAll('table')].filter(t => !t.parentElement.closest('table')), long = 1.8 * parseFloat(root.style.getPropertyValue('--h'))
+  if (!tables.length) return
+  s.flow.classList.add('measuring')
+  for (const t of tables.filter(t => t.getBoundingClientRect().height > long)) {
+    const rows = [...t.rows], wide = Math.max(...rows.map(r => r.cells.length)), full = rows.filter(r => r.cells.length === wide), widths = [...full[0].cells].map(c => c.getBoundingClientRect().width)
+    t.classList.add('laid')
+    if (wide === 1 || (wide === 2 && full.every(r => r.cells[0].textContent.trim().length < 16))) {
+      if (wide === 2) for (const row of full) row.cells[0].classList.add('tag')
+      const em = parseFloat(getComputedStyle(t).fontSize)
+      t.style.setProperty('--tag', wide === 1 ? '0' : `${Math.max(...full.map(row => row.cells[0].getBoundingClientRect().width)) / em + .7}em`)
+    } else { t.classList.add('ruled'); t.style.setProperty('--cols', widths.map(w => `${Math.round(w)}fr`).join(' ')) }
+  }
+  s.flow.classList.remove('measuring')
+}
+const before = el => { let b = el.previousElementSibling; while (b?.classList.contains('tag')) b = b.previousElementSibling; return b }
+const boxes = /^(block|flex|grid|list-item|table)$/
+const named = el => el.classList.contains('laid') ? 'div' : el.parentElement?.closest('.laid.ruled') && el.localName === 'tr' ? 'table' : el.localName
 
 // Publishers size body text differently. Scale each section so its main text is exactly the size the reader chose.
 function fit(s) {
@@ -224,7 +253,7 @@ function shrink(s) {
       el.style.zoom = zoom = Math.max(limit, zoom * z)
     }
   }
-  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.parentElement.closest('table, svg')) fit(el, .4)
+  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.classList.contains('laid') && !el.parentElement.closest('table:not(.laid), svg')) fit(el, .4)
   // Verse and code keep their own lines if the type can shrink a little to fit them.
   for (const el of s.flow.querySelectorAll('pre')) {
     el.style.whiteSpace = 'pre'
@@ -245,9 +274,9 @@ function grid(s) {
     const c = getComputedStyle(el)
     if (c.display === 'none' || c.float !== 'none' || c.position === 'absolute') return
     const top = parseFloat(c.marginTop) || 0, bottom = parseFloat(c.marginBottom) || 0, kids = [...el.children]
-    const wraps = kids.some(k => !k.classList.contains('l') && /^(block|flex|list-item|table)$/.test(getComputedStyle(k).display)) && !/^(figure|table|math|svg|hgroup|header)$/.test(el.localName)
+    const wraps = kids.some(k => !k.classList.contains('l') && boxes.test(getComputedStyle(k).display)) && !/^(figure|table|math|svg|hgroup|header)$/.test(named(el))
     if (wraps) { jobs.push([el, below ? 0 : near(top), near(bottom)]); kids.forEach(visit); return }
-    const plain = Math.abs(parseFloat(c.fontSize) - body) < body * .3 && !el.querySelector('img, table, math, svg') && !/^(h[1-6]|hgroup|figure|table|hr|img|header)$/.test(el.localName)
+    const plain = Math.abs(parseFloat(c.fontSize) - body) < body * .3 && !el.querySelector('img, table, math, svg') && !/^(h[1-6]|hgroup|figure|table|hr|img|header)$/.test(named(el))
     const h = el.getBoundingClientRect().height
     if (el.classList.contains('opening')) { jobs.push([el, (book.web ? 0 : tallPage ? 4 : 1) * L, up(h + 1.5 * L) - h]); below = true; return }
     if (/^(h[1-6]|hgroup)$/.test(el.localName)) { jobs.push([el, below ? 0 : 2 * L, up(h + .7 * L) - h]); below = true; return }
@@ -279,8 +308,8 @@ function paginate(s) {
     if (el.classList.contains('set')) { const n = el.children.length; [...el.children].forEach((l, k) => atoms.push({ el: l, k, n })); return }
     const c = getComputedStyle(el)
     if (c.display === 'none' || c.position === 'absolute' || c.float !== 'none') return
-    const whole = /^(h[1-6]|hgroup|header|figure|table|img|svg|math|hr)$/.test(el.localName)
-    if (!whole && [...el.children].some(k => /^(block|flex|list-item|table)$/.test(getComputedStyle(k).display))) return [...el.children].forEach(gather)
+    const whole = /^(h[1-6]|hgroup|header|figure|table|img|svg|math|hr)$/.test(named(el))
+    if (!whole && [...el.children].some(k => boxes.test(getComputedStyle(k).display))) return [...el.children].forEach(gather)
     atoms.push({ el, whole, keep: /^(h[1-6]|hgroup|header)$/.test(el.localName) })
   }
   ;[...s.flow.children].forEach(gather)
@@ -312,9 +341,9 @@ function paginate(s) {
     // The page breaks before the whole list or section that starts here, not inside it, or its margin would go first and
     // take a page to itself. The same goes for space below the last thing on the page.
     const outer = [el]
-    while (outer[0].parentElement !== s.flow && !outer[0].previousElementSibling) outer.unshift(outer[0].parentElement)
+    while (outer[0].parentElement !== s.flow && !before(outer[0])) outer.unshift(outer[0].parentElement)
     for (const o of outer) { o.style.marginTop = '0px'; if (o.classList.contains('set')) o.style.paddingTop = '0px' }
-    for (let above = outer[0].previousElementSibling; above && !above.closest('math, svg'); above = above.lastElementChild) above.style.marginBottom = '0px'
+    for (let above = before(outer[0]); above && !above.closest('math, svg'); above = above.lastElementChild) above.style.marginBottom = '0px'
     outer[0].style.breakBefore = 'column'; outer[0].style.marginTop = `${s.over / 2}px`
     if (pushes[k]) el.style.marginBottom = `${parseFloat(el.style.marginBottom) - pushes[k]}px`
   })
@@ -359,7 +388,7 @@ async function typeset(s) {
   const ruler = new Ruler(), jobs = [], breathe = breather(s.i)
   for (const p of paragraphs) {
     await breathe()
-    if (p.closest('table, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
+    if (p.closest('table:not(.laid), .tag, .ruled, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
     const c = getComputedStyle(p)
     if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg') || e.className === 'drop') return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
     const box = p.getBoundingClientRect(), measure = box.width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth)
@@ -544,7 +573,8 @@ function columnOf(s, node, at) {
   r.setStart(node, at); r.setEnd(node, Math.min(at + 1, node.length))
   const box = r.getClientRects()[0]
   if (!box || (!box.width && !box.height)) return null
-  return Math.floor((box.left - s.flow.getBoundingClientRect().left + 2) / stride())
+  const col = Math.floor((box.left - s.flow.getBoundingClientRect().left + 2) / stride())
+  return col < 0 ? null : col       // some headings are hidden far off the page
 }
 
 function columnAt(s, offset) {
@@ -666,7 +696,8 @@ function style({ vars, night, pages, even, complete }) {
 }
 
 let shape = ''
-const mould = ({ vars, even }) => [even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
+// Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
+const mould = ({ vars, even }) => [2, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async look => {
   style(look)
   const now = mould(look)
@@ -757,17 +788,18 @@ function drain(gone) {
   setTimeout(() => { CSS.highlights.delete('faint'); post('still') }, 170)
 }
 
-// Touch a mark, or arrive at a passage, and the rest of the page steps back to leave those words standing.
+// Touch a mark, or arrive at a passage, and the rest of the page steps back to leave those words standing. While the book is
+// read aloud it steps back half as far around each sentence, so you can still read ahead.
 const BACK = 5
 let back = 0, stood = null, stepping = false
-const standing = () => marks.find(m => m.id === pressed) ?? found
+const standing = () => marks.find(m => m.id === pressed) ?? found ?? saying
 
 function step() {
   stood = standing() ?? stood
   if (stepping) return
   stepping = true
   const next = () => {
-    const goal = standing() ? BACK : 0
+    const on = standing(), goal = !on ? 0 : on === saying ? 3 : BACK
     back = calm.matches ? goal : back + Math.sign(goal - back)
     rest()
     if (back !== goal) return setTimeout(next, 34)
@@ -784,14 +816,14 @@ function rest() {
   s.under.classList.toggle('back', !!on)
   for (const h of s.hyphens) h.line.classList.toggle('back', !!on && h.at > from && h.at <= to && (h.at <= stood.start || h.at > stood.end))
   if (!on) return
+  // Everything on the page but the words left standing.
+  const away = (to, a, b) => { for (const [x, y] of [[a, Math.min(b, stood.start)], [Math.max(a, stood.end), b]]) if (y > x) to.push(range(s, x, y)) }
   let at = from
-  for (const m of [stood, ...marks.filter(m => m.section === s.i && !m.talk && (m.end <= stood.start || m.start >= stood.end))].sort((a, b) => a.start - b.start)) {
-    const a = Math.min(to, Math.max(at, m.start)), b = Math.min(to, Math.max(a, m.end))
-    if (a > at) ink.push(range(s, at, a))
-    if (b > a && m !== stood) red.push(range(s, a, b))
-    at = b
+  for (const m of marks.filter(m => m.section === s.i && !m.talk && m.end > from && m.start < to).sort((a, b) => a.start - b.start)) {
+    away(ink, at, m.start); away(red, Math.max(at, m.start), Math.min(to, m.end))
+    at = Math.max(at, m.end)
   }
-  if (to > at) ink.push(range(s, at, to))
+  away(ink, at, to)
   CSS.highlights.set(`back${back}`, new Highlight(...ink)); CSS.highlights.set(`far${back}`, new Highlight(...red))
 }
 
@@ -842,18 +874,15 @@ function paint() {
   if (!s) return
   rub()
   if (back) rest()
-  const out = document.createDocumentFragment(), wide = stride(), text = wide - gap(), near = m => m?.section === s.i
-  const lay = (kind, m) => {
-    for (const { y, l, r, h } of linesOf(s, m.start, m.end)) {
-      const i = document.createElement('i'), [top, tall, pad] = kind === 'talk' ? [y + h * .36, 1.5, 0] : [y - h / 2, h + .5, 5]
-      i.className = kind
-      i.style.cssText = `left:${l - pad}px;width:${r - l + pad * 2}px;top:${top}px;height:${tall}px`
+  const out = document.createDocumentFragment(), wide = stride(), text = wide - gap()
+  for (const m of marks) {
+    if (m.section !== s.i) continue
+    // What you asked about has a line under it.
+    if (m.talk) for (const { y, l, r, h } of linesOf(s, m.start, m.end)) {
+      const i = document.createElement('i')
+      i.style.cssText = `left:${l}px;width:${r - l}px;top:${y + h * .36}px`
       out.append(i)
     }
-  }
-  for (const m of marks) {
-    if (!near(m)) continue
-    if (m.talk) lay('talk', m)
     if (!m.tie) continue
     // A point in the outer margin: something elsewhere speaks to this, or you wrote beside it.
     const first = linesOf(s, m.start, Math.min(m.end, m.start + 60))[0]
@@ -862,7 +891,6 @@ function paint() {
     dot.style.cssText = `top:${first.y - 2.5}px;left:${up === 2 && page % 2 ? page * wide + text + 13 : page * wide - 18}px`
     out.append(dot)
   }
-  if (near(saying)) lay('say', saying)
   s.under.replaceChildren(out)
 }
 
@@ -870,9 +898,9 @@ F.say = async (i, start, end) => {
   saying = start === null ? null : { section: i, start, end }
   if (saying) {
     const s = await section(i)
-    if (i !== here.section || Math.floor(columnAt(s, start) / up) * up !== here.col) return show(i, { offset: start })
+    if (i !== here.section || Math.floor(columnAt(s, start) / up) * up !== here.col) await show(i, { offset: start })
   }
-  return paint()
+  step()
 }
 
 F.flash = async (i, start, end) => {
@@ -894,24 +922,6 @@ F.selection = async () => {
 F.visible = async () => {
   const s = await section(here.section), start = firstIn(s, here.col), end = firstIn(s, here.col + up)
   return { section: here.section, offset: start, text: words(s).slice(start, end).trim() }
-}
-
-F.sentences = async (i, from) => {
-  const s = await section(i), out = [], cut = new Intl.Segmenter(s.lang, { granularity: 'sentence' })
-  let block = null, text = '', at = 0
-  const flush = () => {
-    for (const g of cut.segment(text)) {
-      const end = at + g.index + g.segment.trimEnd().length
-      if (end > from && /[\p{L}\p{N}]/u.test(g.segment)) out.push({ start: at + g.index, end, text: g.segment.replace(/\s+/g, ' ').trim() })
-    }
-  }
-  for (const n of s.nodes) {
-    const here = n.node.parentElement.closest('p, li, h1, h2, h3, h4, h5, h6, figcaption, td, th, dt, dd, pre, blockquote, div')
-    if (here !== block) { flush(); block = here; text = ''; at = n.at }
-    text += n.node.data
-  }
-  flush()
-  return out
 }
 
 // The whole book as text: for search, for the companion, and for knowing how far along you are. `anchors` is, for each

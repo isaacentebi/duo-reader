@@ -14,7 +14,6 @@ import SwiftUI
     var settings = false
     /// The passage at the head of each wall, kept so it's still there after a fold.
     @ObservationIgnored var tops: [String: String] = [:]
-    @ObservationIgnored private var visit: (was: Item, at: Item.Place)?
 
     /// What the left page shows: the last book or thread turned to, if any.
     var section: Stop? { path.last { if case .passage = $0 { false } else { true } } }
@@ -42,23 +41,13 @@ import SwiftUI
     }
     func passage(_ id: String, in book: Commonplace) -> Commonplace.Passage? { book.passage(id) ?? (removed?.id == id ? removed : nil) }
 
-    /// Opens the book where the passage is. Looking something up doesn't move your bookmark, unless you read on from there.
+    /// Opens the book where the passage is.
     func open(_ p: Commonplace.Passage, from book: Commonplace, then act: ((Reader) -> Void)? = nil) {
-        let library = book.library
-        guard let was = library.item(p.item.id) else { return }
-        var there = was
-        there.place = p.spot; there.opened = there.opened ?? .now      // no title page: you're here for the passage
-        visit = (was, p.spot)
-        let reader = Reader(there, library: library)
-        reader.ties = book.ties(in: was)
+        guard let item = book.library.item(p.item.id) else { return }
+        let reader = Reader(item, library: book.library, at: p.spot)
+        reader.ties = book.ties(in: item)
         self.reader = reader
         act?(reader)
-    }
-    func returned(to library: Library) {
-        defer { visit = nil }
-        guard let visit, var item = library.item(visit.was.id), item.place.section == visit.at.section, abs(item.place.offset - visit.at.offset) < 4000 else { return }
-        item.place = visit.was.place; item.progress = visit.was.progress; item.opened = visit.was.opened
-        library.save(item)
     }
 }
 
@@ -81,7 +70,7 @@ struct CommonplaceView: View {
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)
         .preferredColorScheme(desk.look.night ? .dark : .light)
-        .fullScreenCover(item: $volume.reader, onDismiss: { volume.returned(to: library); book.weaveIfNeeded() }) { ReaderScreen(reader: $0) }
+        .fullScreenCover(item: $volume.reader, onDismiss: { WebPages.rest(); book.weaveIfNeeded() }) { ReaderScreen(reader: $0) }
         .sheet(item: $volume.sharing) { SharePassage(passage: $0) }
         .sheet(isPresented: $volume.settings, onDismiss: { book.weaveIfNeeded() }) { SettingsView() }
     }
@@ -107,7 +96,7 @@ struct CommonplaceView: View {
             Gutter().frame(width: whole).ignoresSafeArea()
         }
         .environment(\.measure, measure)
-        .onChange(of: first?.id, initial: true) { volume.lead = first?.id }.onDisappear { volume.lead = nil }
+        .onChange(of: first?.id, initial: true) { if !leading { volume.lead = first?.id } }.onDisappear { if volume.reader == nil { volume.lead = nil } }
     }
     @ViewBuilder private var left: some View {
         switch volume.section {
@@ -123,6 +112,12 @@ struct CommonplaceView: View {
     }
     private var threadID: String? { if case .thread(let id) = volume.section { id } else { nil } }
     /// Until you pick one, the book falls open somewhere: at an older passage, a different one each day, and one with something to say if it can.
+    /// The passage lying open belongs there, so it stays, whatever else has changed.
+    private var leading: Bool {
+        guard let p = volume.lead.flatMap(book.passage) else { return false }
+        if case .book(let id) = volume.section { return p.item.id == id }
+        return true
+    }
     private var first: Commonplace.Passage? {
         var all = book.passages
         if case .book(let id) = volume.section { all = all.filter { $0.item.id == id } }

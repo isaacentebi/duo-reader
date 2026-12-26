@@ -28,7 +28,7 @@ private final class RedInk: PDFAnnotation {
 
 /// PDFs keep their own layout, printed on the same paper.
 final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
-    private unowned let reader: Reader
+    private weak var reader: Reader?
     private let pdf = PaperPDF()
     private let tint = UIView()
     let view = UIView()
@@ -65,7 +65,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
-        guard pdf.currentSelection == nil else { return }
+        guard let reader, pdf.currentSelection == nil else { return }
         let p = g.location(in: pdf), x = p.x / pdf.bounds.width
         if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.pick(id, at: pdf.convert(hit.bounds, from: page)) }
         if reader.chrome || reader.held != nil || p.y < pdf.bounds.height * 0.15 { reader.touched() }
@@ -76,7 +76,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     @objc private func moved() {
         // Links still work; they just lose the coloured boxes LaTeX draws around them.
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
-        guard placed, let page = pdf.currentPage, let doc = pdf.document else { return }
+        guard let reader, placed, let page = pdf.currentPage, let doc = pdf.document else { return }
         let i = doc.index(for: page), n = page.numberOfCharacters
         reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: count, up: sheet.pages)
     }
@@ -84,12 +84,12 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     private var wait: Task<Void, Never>?
     @objc private func choosing() {
         wait?.cancel()
-        withAnimation(Motion.touch) { reader.chosen = nil }
+        withAnimation(Motion.touch) { reader?.chosen = nil }
         guard pdf.currentSelection?.string?.isEmpty == false, !flashing else { return }
         wait = Task {
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled, let s = pdf.currentSelection, let page = s.pages.first else { return }
-            withAnimation(Motion.settle) { reader.chosen = pdf.convert(s.bounds(for: page), from: page) }
+            withAnimation(Motion.settle) { reader?.chosen = pdf.convert(s.bounds(for: page), from: page) }
         }
     }
     func take() async -> Passage? {
@@ -105,7 +105,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.layer.filters = nil
         if self.sheet != sheet || !placed {
             self.sheet = sheet
-            let page = placed ? pdf.currentPage : pdf.document?.page(at: reader.item.place.section)
+            let page = placed ? pdf.currentPage : reader.flatMap { pdf.document?.page(at: $0.item.place.section) }
             if sheet.pages == 2, count % 2 == 1, blank == nil, let doc = pdf.document, let last = doc.page(at: count - 1) {
                 let empty = PDFPage()
                 empty.setBounds(last.bounds(for: .cropBox), for: .mediaBox); empty.rotation = last.rotation
@@ -147,16 +147,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func visible() async -> (section: Int, offset: Int, text: String) {
         let pages = pdf.visiblePages
         return (pages.first.flatMap { pdf.document?.index(for: $0) } ?? 0, 0, pages.compactMap(\.string).joined(separator: "\n"))
-    }
-    func sentences(_ section: Int, from offset: Int) async -> [Sentence] {
-        guard reader.text.indices.contains(section) else { return [] }
-        let text = reader.text[section].text
-        var out: [Sentence] = []
-        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { s, r, _, _ in
-            let n = NSRange(r, in: text)
-            if let s, n.upperBound > offset { out.append(.init(start: n.location, end: n.upperBound, text: s.split(whereSeparator: \.isWhitespace).joined(separator: " "))) }
-        }
-        return out
     }
     func say(_ section: Int, _ s: Sentence?) async {
         flashing = s != nil

@@ -13,7 +13,6 @@ protocol Pages: AnyObject {
     func take() async -> Passage?       // the words you've chosen, letting go of them
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func press(_ id: String?)           // a highlight answering your finger
-    func sentences(_ section: Int, from offset: Int) async -> [Sentence]
     func say(_ section: Int, _ sentence: Sentence?) async
 }
 
@@ -74,18 +73,29 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     private var pace = UserDefaults.standard.object(forKey: "reading pace") as? Double ?? 1100   // characters a minute
     private var turned: (at: Date, end: Int)?
+    /// The book as it was, if you only came to look something up, and what you came for.
+    private let visit: (was: Item, at: Item.Place)?
 
-    init(_ item: Item, library: Library) {
+    init(_ item: Item, library: Library, at spot: Item.Place? = nil) {
         self.library = library
         self.item = item
-        if item.opened == nil, item.kind == .book { plate = .title }
+        visit = spot.map { (item, $0) }
+        if let spot { self.item.place = spot } else if item.opened == nil, item.kind == .book { plate = .title }
         self.item.opened = .now
         self.item.begun = item.begun ?? .now
         pages = item.kind == .pdf ? PDFPages(self) : WebPages(self)
         companion = Companion(self)
         narrator = Narrator(self)
-        library.keep(self.item)
+        library.save(record)
         Task { await loaded() }
+    }
+
+    /// What goes on the shelf. Looking something up doesn't move your bookmark, unless you read on from there.
+    private var record: Item {
+        guard let visit, item.place.section == visit.at.section, abs(item.place.offset - visit.at.offset) < 4000 else { return item }
+        var kept = item
+        (kept.place, kept.progress, kept.opened, kept.begun) = (visit.was.place, visit.was.progress, visit.was.opened, visit.was.begun)
+        return kept
     }
 
     /// The book's plain text, read in the background so opening it waits for nothing.
@@ -96,6 +106,11 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
         let found = await reading!.value
         if text.isEmpty { text = found; measure() }
+    }
+    /// The same, for a book so new it's still being read through.
+    func known() async {
+        await loaded()
+        for _ in 0..<300 where text.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
     }
     private var reading: Task<[SectionText], Never>?
 
@@ -114,7 +129,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         held = nil
         item.place = .init(section: section, offset: offset)
         measure()
-        library.keep(item)
+        library.keep(record)
     }
 
     private func measure() {
@@ -129,11 +144,11 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         text = sections.enumerated().map { i, s in SectionText(title: item.whereabouts(.init(section: i, offset: contents.first { $0.section == i }?.offset ?? 0)), text: s) }
         try? JSONEncoder().encode(text).write(to: item.folder.appending(path: "text.json"), options: .atomic)
         measure()
-        library.save(item)
+        library.save(record)
     }
 
     /// The book goes back on the shelf, with its place marked.
-    func close() { narrator.stop(); companion.voice.stop(); library.save(item) }
+    func close() { narrator.stop(); companion.voice.stop(); library.save(record) }
 
     // MARK: Page numbers
 
@@ -202,14 +217,14 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     /// You've reached the end.
     func finished() {
-        if item.finished == nil { item.finished = .now; library.keep(item) }
+        if item.finished == nil { item.finished = .now; library.keep(record) }
         withAnimation(Motion.carry) { plate = .end }
     }
     func tied(_ id: String) -> Bool { ties.contains(id) }
     func think(_ words: String, on id: String) {
         guard let i = item.marks.firstIndex(where: { $0.id == id }) else { return }
         item.marks[i].thought = words.isEmpty ? nil : words
-        pages.paint(item.marks); library.save(item)
+        pages.paint(item.marks); library.save(record)
     }
 
     var chapter: String { item.chapter(at: item.place) }
@@ -259,11 +274,29 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             if talk { mark.asked = true }
             item.marks.append(mark)
         }
-        pages.paint(item.marks); library.save(item)
+        pages.paint(item.marks); library.save(record)
+    }
+    /// The conversation starts over. What you wrote beside a passage stays, as an ordinary highlight.
+    func hushMarks() {
+        for i in item.marks.indices where item.marks[i].talk && item.marks[i].thought?.isEmpty == false { item.marks[i].talk = false }
+        item.marks.removeAll(where: \.talk)
+        pages.paint(item.marks); library.save(record)
     }
     func unmark(_ id: String) {
         item.marks.removeAll { $0.id == id }
-        pages.paint(item.marks); library.save(item)
+        pages.paint(item.marks); library.save(record)
+    }
+
+    /// A part of the book, sentence by sentence, for reading aloud.
+    func sentences(_ section: Int, from offset: Int) -> [Sentence] {
+        guard text.indices.contains(section) else { return [] }
+        let words = text[section].text
+        var out: [Sentence] = []
+        words.enumerateSubstrings(in: words.startIndex..., options: .bySentences) { s, r, _, _ in
+            let n = NSRange(r, in: words)
+            if let s, n.upperBound > offset, s.contains(where: { $0.isLetter || $0.isNumber }) { out.append(.init(start: n.location, end: n.location + s.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count, text: s.split(whereSeparator: \.isWhitespace).joined(separator: " "))) }
+        }
+        return out
     }
 
     /// Finds words anywhere in the book, forgiving quote marks and spacing.

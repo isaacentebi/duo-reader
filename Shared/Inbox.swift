@@ -21,19 +21,18 @@ nonisolated enum Inbox {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    /// Takes everything out, oldest first.
-    static func empty() -> [Note] {
+    /// Everything waiting, oldest first.
+    static func all() -> [Note] {
         var found: CFTypeRef?
         let ask = base.merging([kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true]) { a, _ in a }
         guard SecItemCopyMatching(ask as CFDictionary, &found) == errSecSuccess, let list = found as? [[CFString: Any]] else { return [] }
         return list.sorted { ($0[kSecAttrCreationDate] as? Date ?? .now) < ($1[kSecAttrCreationDate] as? Date ?? .now) }.compactMap { item in
             guard let id = item[kSecAttrAccount] as? String else { return nil }
-            let one = base.merging([kSecAttrAccount: id]) { a, _ in a }
             var body: CFTypeRef?
-            SecItemCopyMatching(one.merging([kSecReturnData: true]) { a, _ in a } as CFDictionary, &body)
-            // Taking it out before it's brought in means coming back twice can't add it twice.
-            guard SecItemDelete(one as CFDictionary) == errSecSuccess, let data = body as? Data else { return nil }
-            return Note(id: id, isLink: item[kSecAttrLabel] as? String == "link", body: String(decoding: data, as: UTF8.self))
+            SecItemCopyMatching(base.merging([kSecAttrAccount: id, kSecReturnData: true]) { a, _ in a } as CFDictionary, &body)
+            return (body as? Data).map { Note(id: id, isLink: item[kSecAttrLabel] as? String == "link", body: String(decoding: $0, as: UTF8.self)) }
         }
     }
+    /// It's on the shelf, or you don't want it any more.
+    static func done(_ id: String) { SecItemDelete(base.merging([kSecAttrAccount: id]) { a, _ in a } as CFDictionary) }
 }

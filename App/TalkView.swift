@@ -62,7 +62,7 @@ struct TalkView: View {
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .onGeometryChange(for: Double.self) { $0.size.width } action: { across = $0 }
         .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
-        .onAppear { voice.said = { companion.ask($0, aloud: true) } }
+        .onAppear { voice.said = { [weak companion] in companion?.ask($0, aloud: true) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
         .onChange(of: Accounts.shared.brain == nil) { _, alone in
             // Whatever you asked before there was anyone to ask is answered now.

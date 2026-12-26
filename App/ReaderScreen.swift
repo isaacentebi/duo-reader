@@ -77,8 +77,8 @@ struct ReaderScreen: View {
         .modifier(Panels(reader: reader, panel: $panel))
         .sheet(item: $reader.term) { Meaning(term: $0.id).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .focusable().focusEffectDisabled()
-        .onKeyPress(.rightArrow) { Task { await reader.pages.turn(true) }; return .handled }
-        .onKeyPress(.leftArrow) { Task { await reader.pages.turn(false) }; return .handled }
+        .onKeyPress(.rightArrow) { [weak reader] in Task { await reader?.pages.turn(true) }; return .handled }
+        .onKeyPress(.leftArrow) { [weak reader] in Task { await reader?.pages.turn(false) }; return .handled }
     }
 
     private func close() { reader.close(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() }

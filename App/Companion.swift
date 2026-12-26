@@ -52,8 +52,15 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     private var turnsFile: URL { reader.item.folder.appending(path: "talk.json") }
     private var wireFile: URL { reader.item.folder.appending(path: "wire.json") }
 
+    /// Answers still being written, by book. Close the book on one and it's there when you open it again.
+    private static var writers: [String: Task<Void, Never>] = [:]
+
     init(_ reader: Reader) {
         self.reader = reader
+        load()
+        if let before = Self.writers[reader.item.id] { busy = true; Task { [reader] in await before.value; load(); busy = false; _ = reader } }
+    }
+    private func load() {
         turns = (try? JSONDecoder().decode([Turn].self, from: Data(contentsOf: turnsFile))) ?? []
         if let saved = try? JSONSerialization.jsonObject(with: Data(contentsOf: wireFile)) as? JSON {
             wire = saved["messages"] as? [JSON] ?? []; wireBrain = saved["brain"] as? String ?? ""
@@ -63,6 +70,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     @ObservationIgnored private var found: Finder?
     /// Finds things in the book, once the book has been read through.
     func finder() async -> Finder? {
+        let reader = reader
         await reader.loaded()
         if found == nil, !reader.text.isEmpty { found = Finder(reader.item, reader.text) }
         return found
@@ -80,7 +88,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     }
 
     /// Opening the conversation takes one of the two pages away. The one that stays is the one you're asking about.
-    private func show(_ p: Passage) { Task { try? await Task.sleep(for: .milliseconds(80)); await reader.pages.go(p.section, p.start) } }
+    private func show(_ p: Passage) { Task { [reader] in try? await Task.sleep(for: .milliseconds(80)); await reader.pages.go(p.section, p.start) } }
 
     func showMark(_ id: String) {
         guard let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
@@ -89,7 +97,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
 
     func forget() {
         work?.cancel(); turns = []; wire = []; save()
-        reader.item.marks.filter(\.talk).forEach { reader.unmark($0.id) }
+        reader.hushMarks()
     }
 
     func ask(_ words: String, about passage: Passage? = nil, aloud: Bool = false) {
@@ -120,7 +128,8 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         guard let question = turns.last(where: \.you) else { return }
         let answer = Turn(you: false, text: "")
         let before = work
-        work = Task {
+        // The book stays in memory until its answer is finished, even if you've put it back on the shelf.
+        let id = reader.item.id, mine = Task { [reader] in
             await before?.value
             // Ask, put the phone away, and the answer is there when you come back.
             let time = UIApplication.shared.beginBackgroundTask { self.work?.cancel() }
@@ -131,7 +140,11 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
             // Another question may already be waiting its turn.
             busy = false; doing = nil
             save()
+            _ = reader
         }
+        work = mine
+        Self.writers[id] = mine
+        Task { await mine.value; if Self.writers[id] == mine { Self.writers[id] = nil } }
     }
 
     /// Words go onto the page about thirty times a second, however fast they come.
@@ -146,6 +159,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         func update(_ change: (inout Turn) -> Void) { if let i = turns.firstIndex(where: { $0.id == id }) { change(&turns[i]) } }
         do {
             guard let brain = Accounts.shared.brain else { throw BrainError("Connect ChatGPT or Claude first.") }
+            await reader.known()
             if wireBrain != brain.id {
                 // A different mind takes over: hand it the conversation so far in plain words.
                 wire = turns.dropLast(2).filter { !$0.failed && !$0.text.isEmpty }.map { t in

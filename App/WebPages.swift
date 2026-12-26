@@ -11,16 +11,22 @@ final class PageView: WKWebView {
 }
 
 final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecognizerDelegate {
-    private unowned let reader: Reader
+    private weak var reader: Reader?
     private let web: PageView
     private let ear: Ear
     let view = UIView()
     private var look = Look(), sheet = Sheet()
     private var opened = false
 
-    /// Starting a web view and loading the type takes a third of a second, so the next one is always ready and waiting.
-    private static var spare: (PageView, Ear)?
-    static func warm() { if spare == nil { spare = make() } }
+    /// There is one web view, for every book: starting one and loading the type takes a third of a second, and each is a
+    /// whole process. Between books it's given a clean page.
+    private static let one = make()
+    private static var used = false
+    static func warm() { _ = one }
+    static func rest() {
+        guard used else { return }
+        used = false; one.1.pages = nil; one.1.clean(one.0)
+    }
     private static func make() -> (PageView, Ear) {
         let setup = WKWebViewConfiguration(), ear = Ear()
         setup.setURLSchemeHandler(Shelf(), forURLScheme: "folio")
@@ -35,14 +41,16 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         #if DEBUG
         web.isInspectable = true
         #endif
-        web.load(URLRequest(url: URL(string: "folio://app/reader.html")!))
+        web.navigationDelegate = ear
+        ear.clean(web)
         return (web, ear)
     }
 
     init(_ reader: Reader) {
         self.reader = reader
-        (web, ear) = Self.spare ?? Self.make()
-        Self.spare = nil
+        Self.rest()
+        Self.used = true
+        (web, ear) = Self.one
         super.init()
         ear.pages = self
         web.frame = view.bounds
@@ -52,7 +60,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         view.addGestureRecognizer(pan)
-        Task { try? await Task.sleep(for: .seconds(2)); Self.warm() }
         #if DEBUG
         // Try things on the live page: write JavaScript to tmp/try.js in the app's container, read tmp/try.out.
         Task { [weak self] in
@@ -115,7 +122,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
             hand.reach = max(leaf * 0.7, forward ? start : wide - start) * (spread ? 1 : 2)
             view.addSubview(hand)
             sheetInHand = hand
-            reader.turning = true
+            reader?.turning = true
             Task {
                 // The real page changes underneath while the sheet still covers it.
                 guard await js(forward ? "return await F.next()" : "return await F.prev()") as? Bool == true else { hand.blocked = true; return }
@@ -133,7 +140,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
             guard let hand = sheetInHand else { return }
             let flick = -speed / hand.reach, at = hand.turned + flick * 0.16
             let over = hand.blocked ? !hand.forward : spread ? at > 0.5 : at > (hand.forward ? 0.14 : 0.36)
-            if hand.blocked, hand.forward, moved < -60 { reader.finished() }
+            if hand.blocked, hand.forward, moved < -60 { reader?.finished() }
             hand.release(over: over, speed: flick) { [weak self] over in
                 guard let self else { return }
                 if over == hand.forward { Feel.land() }
@@ -141,7 +148,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
                     // Put back down: the page underneath goes back too, before the sheet is taken away.
                     if over != hand.forward, hand.changed { await self.js(hand.forward ? "return await F.prev()" : "return await F.next()"); try? await Task.sleep(for: .milliseconds(20)) }
                     hand.removeFromSuperview()
-                    if self.sheetInHand === hand { self.sheetInHand = nil; self.reader.turning = false }
+                    if self.sheetInHand === hand { self.sheetInHand = nil; self.reader?.turning = false }
                 }
             }
         default: break
@@ -151,21 +158,28 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     // MARK: Talking to the page
 
     @discardableResult private func js(_ body: String, _ arguments: [String: Any] = [:]) async -> Any? {
+        guard ear.pages === self else { return nil }        // another book is open now
         do { return try await web.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page) }
         catch { print("page:", error); return nil }
     }
 
-    private final class Ear: NSObject, WKScriptMessageHandler {
+    private final class Ear: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         weak var pages: WebPages?
         var loaded = false
+        func clean(_ web: WKWebView) {
+            loaded = false; pages?.opened = false
+            web.load(URLRequest(url: URL(string: "folio://app/reader.html")!))
+        }
+        /// iOS takes the page away when memory is short. It's set again where you were.
+        func webViewWebContentProcessDidTerminate(_ web: WKWebView) { clean(web) }
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             if (m.body as? [String: Any])?["type"] as? String == "ready" { loaded = true }
-            pages?.userContentController(c, didReceive: m)
+            if loaded { pages?.userContentController(c, didReceive: m) }
         }
     }
 
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let m = message.body as? [String: Any], let type = m["type"] as? String else { return }
+        guard let reader, let m = message.body as? [String: Any], let type = m["type"] as? String else { return }
         func n(_ k: String) -> Int { (m[k] as? NSNumber)?.intValue ?? 0 }
         func d(_ k: String) -> Double { (m[k] as? NSNumber)?.doubleValue ?? 0 }
         func s(_ k: String) -> String { m[k] as? String ?? "" }
@@ -205,7 +219,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
 
     /// Finds out how many pages each chapter takes in this setting, or remembers from last time.
     private func number() async {
-        guard let shape = await js("return F.shape()") as? String else { return }
+        guard let reader, let shape = await js("return F.shape()") as? String else { return }
         if reader.numbered(for: shape) { return }
         let places = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.map(\.offset) }
         guard let found = await js("return await F.count(places)", ["places": places]) as? [String: Any], let cols = found["cols"] as? [Int], let at = found["at"] as? [[Int]] else { return }
@@ -226,7 +240,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     }
 
     private func openIfReady() async {
-        guard ear.loaded, !opened, view.bounds.width > 0 else { return }
+        guard let reader, ear.loaded, ear.pages === self, !opened, view.bounds.width > 0 else { return }
         opened = true
         let item = reader.item
         await js("await F.open(book, place, look, marks)", [
@@ -239,6 +253,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     }
 
     private func index() async {
+        guard let reader else { return }
         let anchors = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.compactMap(\.anchor) }
         guard let found = await js("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
         func n(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }
@@ -262,21 +277,17 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
     func go(_ section: Int, _ offset: Int) async { await js("await F.go(s, o)", ["s": section, "o": offset]) }
     func go(_ h: Item.Heading) async {
         guard let anchor = h.anchor else { return await go(h.section, h.offset) }
+        guard let reader else { return }
         await follow("/item/\(reader.item.id)/\(reader.item.spine[h.section].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")#\(anchor)")
     }
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
     func flash(_ p: Passage) async { await js("await F.flash(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) }
     func paint(_ marks: [Item.Mark]) { Task { await js("F.marks(m)", ["m": encode(marks)]) } }
-    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk, "tie": $0.thought?.isEmpty == false || reader.tied($0.id)] } }
+    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk, "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
 
     func visible() async -> (section: Int, offset: Int, text: String) {
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]
         return ((r["section"] as? NSNumber)?.intValue ?? 0, (r["offset"] as? NSNumber)?.intValue ?? 0, r["text"] as? String ?? "")
-    }
-    func sentences(_ section: Int, from offset: Int) async -> [Sentence] {
-        (await js("return await F.sentences(s, o)", ["s": section, "o": offset]) as? [[String: Any]] ?? []).map {
-            Sentence(start: ($0["start"] as? NSNumber)?.intValue ?? 0, end: ($0["end"] as? NSNumber)?.intValue ?? 0, text: $0["text"] as? String ?? "")
-        }
     }
     func say(_ section: Int, _ s: Sentence?) async {
         await js("await F.say(s, a, b)", ["s": section, "a": s.map { $0.start as Any } ?? NSNull(), "b": s?.end ?? 0])

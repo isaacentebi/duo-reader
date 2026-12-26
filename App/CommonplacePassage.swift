@@ -98,11 +98,13 @@ private struct Note: View {
     /// Keeps the line being written in sight.
     let follow: () -> Void
     @State private var words = ""
+    /// What was here before you touched it. Only a change of yours is written down.
+    @State private var was = ""
     @FocusState private var pen: Bool
     var body: some View {
         TextField("", text: $words, prompt: Text("Write a note").foregroundStyle(desk.look.faint.color), axis: .vertical)
             .font(.book(20, italic: true)).tint(desk.look.rubric.color).focused($pen).submitLabel(.done).frame(minHeight: 32)
-            .onAppear { words = passage.mark.thought ?? "" }
+            .onChange(of: passage.mark.thought, initial: true) { if !pen { words = passage.mark.thought ?? ""; was = words } }
             // Return puts the pen down, as it does everywhere a note is one thought long.
             .onChange(of: words) { if words.contains("\n") { words = words.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces); pen = false } else if pen { follow() } }
             .onChange(of: pen) {
@@ -113,7 +115,7 @@ private struct Note: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in keep() }
             .accessibilityLabel("Your note")
     }
-    private func keep() { book.write(words, beside: passage) }
+    private func keep() { if words != was { was = words; book.write(words, beside: passage) } }
 }
 
 /// What you can do with a passage, in words.

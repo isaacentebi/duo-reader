@@ -5,6 +5,10 @@ import SwiftUI
 
 /// The voices this iPhone can read with, best first. Yours, once you've chosen one.
 enum Speakers {
+    /// Lets whatever else was playing have the speaker back, a moment after we've gone quiet.
+    static func rest(_ still: @escaping () -> Bool) {
+        Task { try? await Task.sleep(for: .milliseconds(400)); if still() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) } }
+    }
     static func good(for language: String) -> [AVSpeechSynthesisVoice] {
         let home = Locale.current.identifier(.bcp47), usual = AVSpeechSynthesisVoice(language: language.count > 2 ? language : home.hasPrefix(language) ? home : language)?.identifier
         // Leaves out the joke voices and the robots, and keeps only the best recording of each person.
@@ -53,7 +57,7 @@ enum Speakers {
 /// Talking with the book: it listens until you stop, answers out loud, then listens again.
 @Observable final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     enum Mode { case off, listening, thinking, speaking }
-    private(set) var mode = Mode.off
+    private(set) var mode = Mode.off { didSet { if mode == .off, oldValue != .off { Speakers.rest { [weak self] in self?.mode == .off } } } }
     private(set) var heard = ""
     private(set) var level: Float = 0
     private(set) var live = false      // the microphone is really on
@@ -106,12 +110,15 @@ enum Speakers {
         try await AssetInventory.assetInstallationRequest(supporting: [ear])?.downloadAndInstall()
         let analyzer = SpeechAnalyzer(modules: [ear])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [ear]) else { throw BrainError("The microphone isn't ready. Try again.") }
+        // You may have changed your mind while it was getting ready.
+        try Task.checkCancellation()
         let (audio, feed) = AsyncStream<AnalyzerInput>.makeStream()
         let engine = AVAudioEngine()
         self.engine = engine
         try Self.tap(engine.inputNode, to: format, feed: feed) { [weak self] level in Task { @MainActor in self?.level = level } }
         engine.prepare(); try engine.start()
         try await analyzer.start(inputSequence: audio)
+        try Task.checkCancellation()
         live = true
 
         var settled = "", last = Date.now
@@ -223,17 +230,21 @@ enum Speakers {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
         controls()
-        Task {
+        Task { [reader] in
+            await reader.known()
             let place = reader.item.place
-            line = await reader.pages.sentences(place.section, from: place.offset).map { (place.section, $0) }
+            line = reader.sentences(place.section, from: place.offset).map { (place.section, $0) }
             at = 0
             speak()
         }
     }
     func stop() {
+        guard on else { return }
         on = false; line = []; speaker.stopSpeaking(at: .immediate)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        Task { await reader.pages.say(reader.item.place.section, nil) }
+        for command in Self.buttons { command.removeTarget(nil) }
+        Speakers.rest { [weak self] in self?.on != true }
+        Task { [reader] in await reader.pages.say(reader.item.place.section, nil) }
     }
     private func pause() { paused = true; speaker.pauseSpeaking(at: .word) }
     private func resume() { paused = false; if !speaker.continueSpeaking() { restart() } }
@@ -243,30 +254,29 @@ enum Speakers {
         guard on else { return }
         guard at < line.count else { return nextSection() }
         let (section, sentence) = line[at]
-        Task { await reader.pages.say(section, sentence) }
+        Task { [reader] in await reader.pages.say(section, sentence) }
         let u = AVSpeechUtterance(string: sentence.text)
         u.voice = Speakers.pick(for: reader.item.language)
         u.rate = Float(0.5 * (0.6 + 0.4 * speed))
         u.postUtteranceDelay = 0.12
         speaker.speak(u)
     }
+    /// The words come from the book's text, not the page, so it reads on with the phone locked.
     private func nextSection() {
-        let next = (line.last?.0 ?? reader.item.place.section) + 1
-        guard reader.text.indices.contains(next) else { return stop() }
-        Task {
-            line = await reader.pages.sentences(next, from: 0).map { (next, $0) }
-            at = 0
-            line.isEmpty ? { line = [(next, .init(start: 0, end: 0, text: ""))]; at = 1; nextSection() }() : speak()
-        }
+        let done = line.last?.0 ?? reader.item.place.section
+        guard let next = reader.text.indices.first(where: { $0 > done && !reader.sentences($0, from: 0).isEmpty }) else { return stop() }
+        line = reader.sentences(next, from: 0).map { (next, $0) }
+        at = 0
+        speak()
     }
 
     nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) {
         Task { @MainActor in guard on else { return }; at += 1; speak() }
     }
 
+    private static var buttons: [MPRemoteCommand] { let c = MPRemoteCommandCenter.shared(); return [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] }
     private func controls() {
-        let c = MPRemoteCommandCenter.shared()
-        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] {
+        for command in Self.buttons {
             command.removeTarget(nil)
             command.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
         }

@@ -45,7 +45,7 @@ struct Claude: Brain {
     func you(_ text: String) -> JSON { ["role": "user", "content": [["type": "text", "text": text]]] }
     func them(_ text: String) -> JSON { ["role": "assistant", "content": [["type": "text", "text": text]]] }
 
-    static func headers(_ key: String) -> [String: String] { ["x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-beta": "compact-2026-01-12"] }
+    static func headers(_ key: String) -> [String: String] { ["x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-beta": "compact-2026-01-12,thinking-binding-controls-2026-08-01"] }
 
     func answer(_ messages: inout [JSON], system: String, tools: [Tool], book: String, say: (String) -> Void, doing: (String) -> Void) async throws {
         while true {
@@ -53,7 +53,9 @@ struct Claude: Brain {
                 "model": model, "max_tokens": 32000, "stream": true,
                 "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
                 "cache_control": ["type": "ephemeral"],
-                "thinking": ["type": "adaptive"], "output_config": ["effort": "medium"],
+                // What Claude thought earlier only counts while its instructions are word for word the same. When a new version
+                // of Folio changes them, those thoughts are let go and the conversation carries on.
+                "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]], "output_config": ["effort": "medium"],
                 "context_management": ["edits": [["type": "compact_20260112"]]],
                 "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema] },
                 "messages": messages,
@@ -205,6 +207,8 @@ struct ChatGPT: Brain {
         url.queryItems = [
             "client_id": known ?? "dynamic_agent_client", "agent_name_hint": known == nil ? "Folio" : nil, "ext_agent_host_id": host, "response_type": "code",
             "redirect_uri": listener.address, "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct", "resource": ChatGPT.api,
+            // If you said no to using your plan last time, you're asked again.
+            "prompt": UserDefaults.standard.bool(forKey: "chatgptAsk") ? "consent" : nil,
             "state": state, "nonce": nonce, "code_challenge_method": "S256", "code_challenge": Data(SHA256.hash(data: Data(verifier.utf8))).base64URL,
         ].compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }
 
@@ -222,6 +226,7 @@ struct ChatGPT: Brain {
         let made = try await exchange(["grant_type": "authorization_code", "client_id": client, "code": code, "code_verifier": verifier, "redirect_uri": listener.address], client: client, old: nil)
         guard made.claims["nonce"] as? String == nonce else { throw BrainError("That sign-in didn't match. Try again.") }
         UserDefaults.standard.set(client, forKey: "chatgptClient")
+        UserDefaults.standard.set(!made.scope.contains("chatgpt.tokens.use.direct"), forKey: "chatgptAsk")
         guard made.scope.contains("chatgpt.tokens.use.direct") else { throw BrainError("You're signed in, but ChatGPT needs the “use your plan” permission too.") }
         pass = made.pass
         try await loadChatGPTModels()
@@ -265,9 +270,11 @@ struct ChatGPT: Brain {
     func loadChatGPTModels() async throws {
         var r = URLRequest(url: URL(string: "\(ChatGPT.api)/models")!)
         r.setValue("Bearer \(try await chatGPTToken())", forHTTPHeaderField: "Authorization")
-        let (data, _) = try await URLSession.shared.data(for: r)
-        let list = (try JSONSerialization.jsonObject(with: data) as? JSON)?["models"] as? [JSON] ?? []
-        chatGPTModels = list.filter { $0["visibility"] as? String == "list" }.map { Model(id: $0["slug"] as? String ?? "", name: $0["display_name"] as? String ?? "") }
+        let (data, response) = try await URLSession.shared.data(for: r)
+        let list = (try? JSONSerialization.jsonObject(with: data) as? JSON)?["models"] as? [JSON] ?? []
+        let found = list.filter { $0["visibility"] as? String == "list" }.map { Model(id: $0["slug"] as? String ?? "", name: $0["display_name"] as? String ?? "") }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, !found.isEmpty else { throw BrainError("ChatGPT isn’t answering just now. Try again in a minute.") }
+        chatGPTModels = found
         if !chatGPTModels.contains(where: { $0.id == chatGPTModel }) { chatGPTModel = chatGPTModels.first?.id ?? "" }
     }
 
@@ -291,48 +298,56 @@ struct ChatGPT: Brain {
 }
 
 /// Answers one request on 127.0.0.1 by sending the browser on to folio://, which closes the sign-in sheet.
-nonisolated private final class Loopback: @unchecked Sendable {
-    private let listener: NWListener
-    private(set) var address = ""
+private final class Loopback {
+    private var listener: NWListener?
+    private let port: NWEndpoint.Port
+    private var back: (any NSObjectProtocol)?
+    var address: String { "http://127.0.0.1:\(port)/auth/callback" }
 
-    private init(port: NWEndpoint.Port) throws {
-        let how = NWParameters.tcp
-        how.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
-        listener = try NWListener(using: how)
-    }
+    private init(_ port: NWEndpoint.Port) { self.port = port }
 
     static func start() async throws -> Loopback {
         var problem: Error?
         for port: UInt16 in [1455, 14551, 24551, 34551] {
-            do {
-                let l = try Loopback(port: NWEndpoint.Port(rawValue: port)!)
-                l.address = "http://127.0.0.1:\(port)/auth/callback"
-                l.listener.newConnectionHandler = { c in
-                    c.start(queue: .global())
-                    c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
-                        let path = data.map { String(decoding: $0, as: UTF8.self) }?.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-                        let reply = path.hasPrefix("/auth/callback") ? "HTTP/1.1 302 Found\r\nLocation: folio://signed-in\(path.dropFirst("/auth/callback".count))\r\n" : "HTTP/1.1 404 Not Found\r\n"
-                        c.send(content: Data("\(reply)Content-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
-                    }
-                }
-                try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-                    nonisolated(unsafe) var told = false
-                    l.listener.stateUpdateHandler = { state in
-                        guard !told else { return }
-                        switch state {
-                        case .ready: told = true; done.resume()
-                        case .failed(let e), .waiting(let e): told = true; l.listener.cancel(); done.resume(throwing: e)
-                        default: break
-                        }
-                    }
-                    l.listener.start(queue: .main)
-                }
-                return l
-            } catch { problem = error }
+            let l = Loopback(NWEndpoint.Port(rawValue: port)!)
+            do { try await l.listen() } catch { problem = error; continue }
+            // iOS closes the door when you leave to fetch a code from your mail. It's opened again when you're back.
+            l.back = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak l] _ in Task { @MainActor in try? await l?.listen() } }
+            return l
         }
         throw problem ?? BrainError("Couldn't start sign-in.")
     }
-    func stop() { listener.cancel() }
+
+    private func listen() async throws {
+        listener?.cancel()
+        let how = NWParameters.tcp
+        how.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
+        how.allowLocalEndpointReuse = true
+        let new = try NWListener(using: how)
+        listener = new
+        new.newConnectionHandler = { @Sendable c in
+            c.start(queue: .global())
+            c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                let path = data.map { String(decoding: $0, as: UTF8.self) }?.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                let reply = path.hasPrefix("/auth/callback") ? "HTTP/1.1 302 Found\r\nLocation: folio://signed-in\(path.dropFirst("/auth/callback".count))\r\n" : "HTTP/1.1 404 Not Found\r\n"
+                c.send(content: Data("\(reply)Content-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+            }
+        }
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            nonisolated(unsafe) var told = false
+            new.stateUpdateHandler = { @Sendable state in
+                guard !told else { return }
+                switch state {
+                case .ready: told = true; done.resume()
+                case .failed(let e), .waiting(let e): told = true; new.cancel(); done.resume(throwing: e)
+                case .cancelled: told = true; done.resume(throwing: CancellationError())
+                default: break
+                }
+            }
+            new.start(queue: .main)
+        }
+    }
+    func stop() { listener?.cancel(); back.map(NotificationCenter.default.removeObserver) }
 }
 
 nonisolated extension Data {

@@ -66,7 +66,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }
 
 /// Something on its way in. It holds its place on the shelf until it's ready to read.
-struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?; var trouble: String? }
+struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?, note: String?; var trouble: String? }
 
 @Observable final class Library {
     nonisolated static let root = URL.applicationSupportDirectory.appending(path: "Books")
@@ -108,6 +108,9 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     func item(_ id: String) -> Item? { all.first { $0.id == id && $0.gone != true } }
 
+    /// The same books, up to the last page turned. `all` hears about that only when a book is closed.
+    @ObservationIgnored private var latest: [String: Item] = [:]
+
     func save(_ item: Item) {
         if let i = all.firstIndex(where: { $0.id == item.id }) { all[i] = item } else { all.append(item) }
         arrange()
@@ -128,6 +131,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     private nonisolated static let disk = DispatchQueue(label: "folio.disk", qos: .utility)
     /// Writes it down without disturbing anything on screen. This is what happens on every page turn.
     func keep(_ item: Item) {
+        latest[item.id] = item
         Self.disk.async { try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic) }
     }
 
@@ -148,11 +152,16 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     // MARK: Bringing things in
 
     func collect() async {
-        for note in Inbox.empty() {
-            if note.isLink { if let url = URL(string: note.body) { Task { await add(link: url) } } }
-            else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { Task { await add(page: page) } }
+        for note in Inbox.all() where taking.insert(note.id).inserted {
+            Task {
+                if note.isLink, let url = URL(string: note.body) { await add(link: url, note: note.id) }
+                else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { await add(page: page, note: note.id) }
+                else { Inbox.done(note.id) }
+                taking.remove(note.id)          // if it didn't work, it's tried again when you come back
+            }
         }
     }
+    @ObservationIgnored private var taking: Set<String> = []
 
     @discardableResult func add(file: URL) async -> Item? {
         await bring(Self.spoken(file.deletingPathExtension().lastPathComponent), nil) {
@@ -162,13 +171,14 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         }
     }
 
-    func add(link: URL) async {
-        await bring(link.site, link) { try await Fetcher.item(from: link) }
+    /// `note` is the one it came in on from the share button. It's kept until the thing itself is here.
+    func add(link: URL, note: String? = nil) async {
+        await bring(link.site, link, note) { try await Fetcher.item(from: link) }
     }
 
-    func add(page: Capture) async {
+    func add(page: Capture, note: String? = nil) async {
         let link = URL(string: page.url)
-        await bring(page.title ?? link?.site ?? "", link) {
+        await bring(page.title ?? link?.site ?? "", link, note) {
             guard let link else { throw URLError(.badURL) }
             // Papers have better sources than whatever page happened to be open.
             if page.html == nil || Fetcher.arxivID(link) != nil { return try await Fetcher.item(from: link) }
@@ -176,23 +186,25 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         }
     }
 
-    @discardableResult private func bring(_ name: String, _ link: URL?, _ make: () async throws -> Item) async -> Item? {
-        if let link, coming.contains(where: { $0.link == link && $0.trouble == nil }) { return nil }
-        let arrival = Arrival(name: name, link: link)
+    @discardableResult private func bring(_ name: String, _ link: URL?, _ note: String? = nil, _ make: () async throws -> Item) async -> Item? {
+        if let link, coming.contains(where: { $0.link == link && $0.trouble == nil }) { note.map(Inbox.done); return nil }
+        let arrival = Arrival(name: name, link: link, note: note)
         coming.removeAll { $0.link != nil && $0.link == link }
         coming.insert(arrival, at: 0)
         withAnimation(Motion.settle) { arrange() }
         do {
             var item = try await make()
-            if let link = item.link, let old = all.first(where: { $0.link == link && $0.kind == item.kind && $0.gone != true }) {
-                // It's already here. If you've started or marked it, that's the one to keep; otherwise the fresh copy takes over.
-                if old.marks.isEmpty, old.progress < 0.005 { all.removeAll { $0.id == old.id }; Self.disk.async { try? FileManager.default.removeItem(at: old.folder) } }
+            if let link = item.link, let shelved = all.first(where: { $0.link == link && $0.kind == item.kind && $0.gone != true }) {
+                let old = latest[shelved.id] ?? shelved
+                // It's already here. If you've ever opened it, that's the one to keep; otherwise the fresh copy takes over.
+                if old.opened == nil, old.marks.isEmpty { all.removeAll { $0.id == old.id }; Self.disk.async { try? FileManager.default.removeItem(at: old.folder) } }
                 else { try? FileManager.default.removeItem(at: item.folder); item = old; item.added = .now }
             }
             _ = await Plates.shared.make(item)
             places[item.id] = arrival.id
             coming.removeAll { $0.id == arrival.id }
             withAnimation(Motion.settle) { save(item) }
+            note.map(Inbox.done)
             if !reading { Feel.keep() }
             return item
         } catch {
@@ -228,7 +240,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     }
 
     /// Clears away something that didn't arrive.
-    func forget(_ arrival: Arrival) { coming.removeAll { $0.id == arrival.id }; withAnimation(Motion.settle) { arrange() } }
+    func forget(_ arrival: Arrival) { arrival.note.map(Inbox.done); coming.removeAll { $0.id == arrival.id }; withAnimation(Motion.settle) { arrange() } }
 
     @concurrent nonisolated static func book(_ file: URL) async throws -> Item {
         var item = Item(kind: .book, title: file.deletingPathExtension().lastPathComponent)

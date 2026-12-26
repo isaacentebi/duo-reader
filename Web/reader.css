@@ -83,6 +83,15 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .flow :is(figure, hgroup, header) { display: flow-root; }
 .flow figcaption { font-size: .8em; line-height: 1.4; color: var(--faint); text-align: left; }
 .flow table { max-width: 100%; font-size: .82em; line-height: 1.35; border-collapse: collapse; text-align: left; }
+.flow table.laid { display: block; max-width: none; line-height: inherit; }
+.laid:not(.ruled) { font-size: 1em !important; text-align: var(--align) !important; }
+.laid > * { display: block; }
+.laid > * > tr { display: block; position: relative; }
+.laid > * > tr > :is(td, th) { display: block; padding: 0; border: 0; text-align: inherit; }
+.laid:not(.ruled) > * > tr > :not(.tag) { margin-left: var(--tag); }
+.laid .tag { position: absolute; top: 0; left: 0; }
+.laid .tag :is(h1, h2, h3, h4, h5, h6, p) { font: inherit; margin: 0; text-align: left; text-indent: 0; }
+.laid.ruled > * > tr { display: grid; grid-template-columns: var(--cols); column-gap: .8em; line-height: 1.35; }
 .flow math { font-family: "STIX Two Math", math; letter-spacing: 0; word-spacing: 0; }
 .flow math, .flow math * { hanging-punctuation: none; text-indent: 0; }
 .flow sup, .flow sub, .flow a[data-note] { line-height: 0; font-size: .68em; }
@@ -136,8 +145,6 @@ body { position: fixed; inset: 0; -webkit-touch-callout: none; -webkit-tap-highl
 .l.red::after { color: var(--rubric); }
 /* Everything else that belongs to a passage lies under the ink. */
 .under { transition: opacity .17s; position: absolute; top: var(--top); left: var(--l); width: 0; height: 0; }
-.under i { position: absolute; }
-.under i.talk { background: var(--rubric); opacity: .55; border-radius: 1px; }
-.under i.say { background: var(--select); opacity: .75; border-radius: 3px; }
+.under i { position: absolute; height: 1.5px; background: var(--rubric); opacity: .55; border-radius: 1px; }
 .under b { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--rubric); }
 ::selection { background: var(--select); }

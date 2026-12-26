@@ -1,12 +1,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Holds the open book. SwiftUI keeps old copies of a view about, and a book held by the view itself would stay in memory with them.
+@Observable private final class Table { var reader: Reader? }
+
 struct LibraryView: View {
     @Environment(Library.self) private var library
     @Environment(Desk.self) private var desk
     @Environment(Commonplace.self) private var commonplace
     @Environment(\.horizontalSizeClass) private var width
-    @State private var reader: Reader?
+    @State private var table = Table()
+    private var reader: Reader? { get { table.reader } nonmutating set { table.reader = newValue } }
     @State private var next: Item?          // waiting for the open book to be put down
     @State private var adding = false
     @State private var settings = false
@@ -69,7 +73,7 @@ struct LibraryView: View {
         }
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
         .sheet(isPresented: $settings) { SettingsView() }
-        .fullScreenCover(item: Binding { reader } set: { if $0 == nil { put() } }, onDismiss: { commonplace.weaveIfNeeded(); if let item = next { next = nil; open(item) } }) { reader in
+        .fullScreenCover(item: Binding { reader } set: { if $0 == nil { put() } }, onDismiss: { WebPages.rest(); commonplace.weaveIfNeeded(); if let item = next { next = nil; open(item) } }) { reader in
             ReaderScreen(reader: reader).navigationTransition(.zoom(sourceID: reader.id, in: shelf))
         }
         .onAppear {
@@ -363,7 +367,7 @@ private struct Trouble: View {
             Text(arrival.trouble ?? "").font(.text)
             Text(arrival.link?.absoluteString.replacing(/^https?:\/\/(www\.)?/, with: "") ?? arrival.name).font(.book(16, italic: true)).foregroundStyle(desk.look.faint.color).lineLimit(1).truncationMode(.middle).padding(.top, 2)
             HStack(spacing: Gap.room) {
-                if let link = arrival.link { Word("Try again") { Task { await library.add(link: link) } } }
+                if let link = arrival.link { Word("Try again") { Task { await library.add(link: link, note: arrival.note) } } }
                 Word("Dismiss") { library.forget(arrival) }
             }
         }
