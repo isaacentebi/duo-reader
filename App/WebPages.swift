@@ -28,6 +28,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
         // The iPhone's own scrolling, a screen at a time: the real page under the finger, at the full speed of the glass.
         web.scrollView.isPagingEnabled = true
+        web.scrollView.delaysContentTouches = false
         web.scrollView.showsHorizontalScrollIndicator = false; web.scrollView.showsVerticalScrollIndicator = false
         web.scrollView.bounces = false; web.scrollView.scrollsToTop = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
