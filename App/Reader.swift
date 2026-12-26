@@ -10,7 +10,7 @@ protocol Pages: AnyObject {
     func flash(_ passage: Passage) async
     func paint(_ marks: [Item.Mark])
     func visible() async -> (section: Int, offset: Int, text: String)
-    func take(highlighting: Bool) async -> Passage?       // the words you've chosen, letting go of them
+    func take(as hue: Hue?) async -> Passage?       // the words you've chosen, letting go of them, and highlighted if you say in what
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func say(_ section: Int, _ sentence: Sentence?) async
 }
@@ -28,7 +28,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case explain, ask, mark, copy, look }
+    enum Ask { case explain, ask, copy, look, mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -60,7 +60,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var unread = false
     /// A field that slides away while you're typing in it would leave its keyboard standing on the page.
     /// (Only a field: the page lets go of the words you've chosen when it's told to resign.)
-    static func lowerKeyboard() { UIApplication.shared.sendAction(#selector(UITextField.lower), to: nil, from: nil, for: nil) }
+    /// Never in the middle of what's going on: a card being swiped away is still working out its own place, and the keyboard
+    /// going would ask it again before it's done, which SwiftUI doesn't survive.
+    static func lowerKeyboard() { Task { UIApplication.shared.sendAction(#selector(UITextField.lower), to: nil, from: nil, for: nil) } }
     /// A passage being made into a picture to give away.
     var sharing: Commonplace.Passage?
     var note: Note?
@@ -246,6 +248,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         let sizes = text.map { $0.text.utf16.count }, total = Double(sizes.reduce(0, +))
         return total > 0 ? Double(sizes.prefix(section).reduce(0, +) + offset) / total : 0
     }
+    /// Your highlights, along the line of the whole book.
+    var stretches: [BookLine.Stretch] { item.marks.compactMap { m in m.shade.map { let a = along(m.section, m.start); return .init(at: a...max(a, along(m.section, m.end)), hue: $0) } } }
     var minutesLeft: Int {
         let next = item.contents.first { $0.depth == 0 && $0.section == item.place.section && $0.offset > item.place.offset }
         let stop = item.kind == .book ? next?.offset ?? length : length
@@ -278,7 +282,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         let spot = chosen
         withAnimation(Motion.touch) { chosen = nil }
         Task {
-            guard let words: Passage = await pages.take(highlighting: ask == .mark) else { return }
+            let hue: Hue? = if case .mark(let h) = ask { h } else { nil }
+            guard let words: Passage = await pages.take(as: hue) else { return }
             act(ask, on: words, at: spot)
         }
     }
@@ -286,7 +291,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         switch ask {
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
-        case .mark: mark(passage, talk: false); Feel.mark()
+        case .mark(let hue): mark(passage, hue: hue); Feel.mark()
         case .ask: open(about: spot ?? held?.at); companion.attached = passage
         case .explain: open(about: spot ?? held?.at); companion.ask(Companion.explain, about: passage)
         }
@@ -300,12 +305,14 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func shut() { companion.voice.stop(); companion.attached = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
 
     /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
-    func mark(_ p: Passage, talk: Bool) {
+    /// Without a colour, it's a passage you've asked about.
+    func mark(_ p: Passage, hue: Hue? = nil) {
         if let i = item.marks.firstIndex(where: { $0.section == p.section && $0.start == p.start && $0.end == p.end }) {
-            if talk { item.marks[i].asked = true } else { item.marks[i].talk = false }
+            if let hue { item.marks[i].hue = hue; item.marks[i].talk = false } else { item.marks[i].asked = true }
         } else {
-            var mark = Item.Mark(section: p.section, start: p.start, end: p.end, text: p.text, talk: talk)
-            if talk { mark.asked = true }
+            var mark = Item.Mark(section: p.section, start: p.start, end: p.end, text: p.text, talk: hue == nil)
+            if hue == nil { mark.asked = true }
+            mark.hue = hue
             item.marks.append(mark)
         }
         pages.paint(item.marks); library.save(record)

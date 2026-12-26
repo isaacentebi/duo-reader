@@ -109,7 +109,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         if let last = turns.last, last.you, last.text == words, last.passage == passage { turns.removeLast() }
         turns.append(.init(you: true, text: words, passage: passage, spoken: aloud))
         asked += 1
-        if let passage { reader.mark(passage, talk: true) }
+        if let passage { reader.mark(passage) }
         save()
         if Accounts.shared.brain != nil { reply(aloud: aloud) }
     }

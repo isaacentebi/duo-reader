@@ -34,7 +34,7 @@ struct ContentsPanel: View {
                         Button { search.words = ""; typing = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(desk.look.faint.color).frame(width: 36, height: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityLabel("Clear")
                     }
                 }
-                .font(.text).padding(.leading, 14).background(desk.look.well.color, in: .rect(cornerRadius: 14, style: .continuous))
+                .font(.text).padding(.leading, 14).background(desk.look.well.color, in: .rect(cornerRadius: 14, style: .continuous)).writes($typing)
                 .animation(Motion.touch, value: search.answered)
                 .padding(.horizontal, side).padding(.bottom, Gap.near).transition(.opacity)
             }
@@ -234,7 +234,7 @@ private struct Marked: View {
         let asked = m.asked == true ? reader.companion.turns.first { $0.passage?.section == m.section && $0.passage?.start == m.start && $0.text != Companion.explain }?.text : nil
         return VStack(alignment: .leading, spacing: Gap.hair) {
             Whence(reader.item.cited(.init(section: m.section, offset: m.start))).padding(.bottom, Gap.hair)
-            Quoted(m.text, lines: 14)
+            Quoted(m.text, hue: m.shade, lines: 14)
             if let words = m.thought.flatMap({ $0.isEmpty ? nil : $0 }) ?? asked { Text(words).font(.text).lineHeight(.exact(points: 24)).multilineTextAlignment(.leading).padding(.top, Gap.hair) }
         }
         .padding(.horizontal, side).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -253,7 +253,7 @@ private struct Places: View {
                     Whence(chapter.title).padding(.top, Gap.room)
                     ForEach(chapter.hits) { hit in
                         Button { go(hit.passage) } label: {
-                            Text("\(Text(hit.before))\(Text(hit.words).foregroundStyle(desk.look.rubric.color))\(Text(hit.after))").font(.book(17)).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading)
+                            Text("\(Text(hit.before))\(Text(hit.words).font(.book(17, .bold)))\(Text(hit.after))").font(.book(17)).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading)
                                 .padding(.vertical, Gap.near).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }.buttonStyle(Press())
                     }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Everything in red: every passage you've marked, in every book, and the threads that run between them.
+/// Every passage you've marked, in every book, and the threads that run between them.
 @Observable final class Commonplace {
     /// A passage together with where it came from.
     nonisolated struct Passage: Identifiable, Hashable {
@@ -73,6 +73,7 @@ import SwiftUI
                 var mark = same.min { $0.date < $1.date }!
                 mark.thought = same.lazy.compactMap(\.thought).first
                 mark.talk = same.contains(where: \.talk)
+                mark.hue = same.lazy.compactMap(\.shade).first
                 // Asking what a word means isn't keeping it.
                 if same.allSatisfy(\.talk), mark.thought == nil, mark.text.split(whereSeparator: \.isWhitespace).count < 4 { continue }
                 found.append(Passage(mark: mark, item: item, place: item.whereabouts(.init(section: mark.section, offset: mark.start))))

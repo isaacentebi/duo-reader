@@ -2,26 +2,22 @@ import CoreText
 import SwiftUI
 
 /// A paragraph set the way the reader's page sets one: justified, every line ending chosen with the whole paragraph in
-/// mind, words broken where a printer would break them, punctuation hung in the margins. It knows which of its letters you
-/// marked, so they can be printed in red.
+/// mind, words broken where a printer would break them, punctuation hung in the margins.
 final class Composition {
-    struct Line { let set: CTLine, at: CGPoint, from: Int, to: Int }
-    struct Stretch { let at: CGRect, id: String }
+    struct Line { let set: CTLine, at: CGPoint, wide: CGFloat, from: Int, to: Int }
     private(set) var lines: [Line] = []
-    /// Where each marked stretch lies, a piece to a line, for a finger to find.
-    private(set) var stretches: [Stretch] = []
-    /// How many letters the longest marked stretch has.
-    private(set) var marked = 0
     private(set) var height: CGFloat = 0
+    private(set) var middle: CGFloat = 0
     /// How uneven it came out. Lower is better.
     private(set) var cost = 0.0
 
     /// A way of ending a line: where its words stop, where the next one starts, and whether a word was broken to do it.
     private struct Break { let end: Int, next: Int, hyphen: Bool }
 
-    private init(_ words: NSAttributedString, cut: Cut, measure: CGFloat, follows: Bool, marks: [(NSRange, String)]) {
+    private init(_ words: NSAttributedString, cut: Cut, measure: CGFloat, follows: Bool) {
         let font = words.length == 0 ? CTFontCreateWithName("EBGaramond" as CFString, cut.size, nil) : words.attribute(.font, at: words.length - 1, effectiveRange: nil) as! CTFont
         let text = words.string as NSString, n = text.length, em = CTFontGetSize(font), lead = cut.line
+        middle = Self.middle(font)
         let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font), foot = lead / 2 + (ascent - descent) / 2
 
         // Every place a line could end.
@@ -91,118 +87,118 @@ final class Composition {
             let gaps = spaces[b.end] - spaces[from]
             if gaps > 0, !last || slack < 0 { for i in from..<b.end where text.character(at: i) == 32 { run.addAttribute(.kern, value: slack / CGFloat(gaps), range: NSRange(location: i - from, length: 1)) } }
             let at = CGPoint(x: dent(k) - left, y: foot + CGFloat(k) * lead)
-            lines.append(Line(set: CTLineCreateWithAttributedString(run), at: at, from: from, to: b.end))
+            let set = CTLineCreateWithAttributedString(run)
+            lines.append(Line(set: set, at: at, wide: CTLineGetTypographicBounds(set, nil, nil, nil), from: from, to: b.end))
         }
         height = CGFloat(lines.count) * lead
-
-        for (range, id) in marks {
-            for l in lines where l.from < range.upperBound && l.to > range.location {
-                let a = CTLineGetOffsetForStringIndex(l.set, max(range.location, l.from) - l.from, nil)
-                let b = range.upperBound >= l.to ? CTLineGetTypographicBounds(l.set, nil, nil, nil) : CTLineGetOffsetForStringIndex(l.set, range.upperBound - l.from, nil)
-                let from = l.at.x + a
-                stretches.append(Stretch(at: CGRect(x: from - 3, y: l.at.y - foot, width: l.at.x + b - from + 6, height: lead), id: id))
-            }
-            marked = max(marked, range.length)
-        }
     }
 
-    /// Print it. The red has soaked in as far as letter `front` of each marked stretch.
-    func print(in cg: CGContext, inset: CGFloat, ink: Look.RGB, red: Look.RGB, front: Double) {
+    func print(in cg: CGContext, inset: CGFloat, ink: Look.RGB) {
         cg.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        func put(_ run: CTRun, _ at: CGPoint, _ glyphs: Range<Int>, _ colour: Look.RGB) {
-            guard !glyphs.isEmpty else { return }
-            cg.setFillColor(UIColor(colour.color).cgColor)
-            cg.textPosition = CGPoint(x: at.x + inset, y: at.y + inset)
-            CTRunDraw(run, cg, CFRange(location: glyphs.lowerBound, length: glyphs.count))
-        }
-        for line in lines {
-            for run in CTLineGetGlyphRuns(line.set) as! [CTRun] {
-                let n = CTRunGetGlyphCount(run)
-                guard front > 0, let start = (CTRunGetAttributes(run) as NSDictionary)[Self.red] as? Int else { put(run, line.at, 0..<n, ink); continue }
-                var letters = [CFIndex](repeating: 0, count: n)
-                CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &letters)
-                let depths = letters.map { soaked(line.from + $0 - start, front) }, wet = depths.firstIndex { $0 < 1 } ?? n, clear = depths.firstIndex { $0 == 0 } ?? n
-                put(run, line.at, 0..<wet, red)
-                for i in wet..<max(wet, clear) { put(run, line.at, i..<i + 1, ink.mix(red, depths[i])) }
-                put(run, line.at, max(wet, clear)..<n, ink)
-            }
-        }
+        cg.setFillColor(UIColor(ink.color).cgColor)
+        for line in lines { cg.textPosition = CGPoint(x: line.at.x + inset, y: line.at.y + inset); CTLineDraw(line.set, cg) }
     }
 
     static let ink = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
-    /// On a marked letter: where its stretch begins.
-    private static let red = NSAttributedString.Key("rubric")
     private static let english = Locale(identifier: "en_US") as CFLocale
     static func wide(_ s: String, _ font: CTFont) -> CGFloat { CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: font])), nil, nil, nil) }
 
+    /// How far above the line they stand on the middle of a face's letters is, from the top of a d to the foot of a p.
+    static func middle(_ font: CTFont) -> CGFloat {
+        var glyphs = [CGGlyph](repeating: 0, count: 2)
+        CTFontGetGlyphsForCharacters(font, Array("dp".utf16), &glyphs, 2)
+        return CTFontGetBoundingRectsForGlyphs(font, .horizontal, glyphs, nil, 2).midY
+    }
+
     // MARK: Setting words once
 
-    private struct Key: Hashable { let words: String, cut: Cut, measure: CGFloat, follows: Bool, marks: [NSRange] }
+    private struct Key: Hashable { let words: String, cut: Cut, measure: CGFloat, follows: Bool }
     private static var known: [Key: Composition] = [:]
 
-    /// `words` may lean on *italics*. `marks` are stretches of them to be printed in red, each with a name of its own.
-    static func of(_ words: AttributedString, cut: Cut, measure: CGFloat, follows: Bool = false, marks: [(NSRange, String)] = [], fonts: Font.Context) -> Composition {
-        let key = Key(words: String(words.characters), cut: cut, measure: measure, follows: follows, marks: marks.map(\.0))
+    static func of(_ words: String, cut: Cut, measure: CGFloat, follows: Bool = false, fonts: Font.Context) -> Composition {
+        let key = Key(words: words, cut: cut, measure: measure, follows: follows)
         if let set = known[key] { return set }
-        let roman = Font.book(cut.size).resolve(in: fonts).ctFont, italic = Font.book(cut.size, italic: true).resolve(in: fonts).ctFont
-        let text = NSMutableAttributedString()
-        for run in words.runs { text.append(NSAttributedString(string: String(words[run.range].characters), attributes: [.font: run.inlinePresentationIntent?.contains(.emphasized) == true ? italic : roman, ink: true])) }
-        for (range, _) in marks { text.addAttribute(red, value: range.location, range: range) }
-        let set = Composition(text, cut: cut, measure: measure, follows: follows, marks: marks)
+        let set = Composition(NSAttributedString(string: words, attributes: [.font: Font.book(cut.size).resolve(in: fonts).ctFont, ink: true]), cut: cut, measure: measure, follows: follows)
         known[key] = set
         return set
     }
 }
 
-/// A paragraph on the page. Touching a marked stretch says which one.
+/// A paragraph, highlighted or not.
 struct Paragraph: View {
+    @Environment(Desk.self) private var desk
     @Environment(\.fontResolutionContext) private var fonts
     @Environment(\.measure) private var measure
-    let words: AttributedString, cut: Cut
+    let words: String, cut: Cut
     /// It follows another paragraph.
     var follows = false
-    var marks: [(NSRange, String)] = [], red = true, sweep = false
-    var touch: ((String) -> Void)?
+    var hue: Hue?, on: Look.RGB?, sweep = false
 
     var body: some View {
-        let set = Composition.of(words, cut: cut, measure: measure, follows: follows, marks: marks, fonts: fonts)
-        Soak(letters: set.marked, red: red, sweep: sweep) { Print(set: set, edge: cut.size, front: $0) }
-            .overlay(alignment: .topLeading) {
-                if let touch { ForEach(Array(set.stretches.enumerated()), id: \.offset) { _, s in Color.clear.contentShape(.rect).frame(width: s.at.width, height: s.at.height).offset(x: s.at.minX, y: s.at.minY).onTapGesture { touch(s.id) } } }
-            }
+        let set = Composition.of(words, cut: cut, measure: measure, follows: follows, fonts: fonts), ink = desk.look.ink, edge = cut.size
+        Canvas { page, _ in page.withCGContext { set.print(in: $0, inset: edge, ink: ink) } }.padding(-edge)      // room for what hangs in the margin
             .frame(width: measure, height: set.height, alignment: .topLeading)
-            .accessibilityElement().accessibilityLabel(String(words.characters))
+            .background(alignment: .topLeading) {
+                if let hue {
+                    // Flush with both edges, as it is on the page.
+                    Strokes(lines: set.lines.map { l in
+                        let a = abs(l.at.x) < 9 ? 0 : l.at.x, b = abs(l.at.x + l.wide - measure) < 9 ? measure : l.at.x + l.wide
+                        return CGRect(x: a, y: l.at.y - set.middle - cut.line / 2, width: b - a, height: cut.line)
+                    }, hue: hue, on: on, sweep: sweep)
+                }
+            }
+            .accessibilityElement().accessibilityLabel(words)
     }
+}
 
-    private struct Print: View, Animatable {
-        @Environment(Desk.self) private var desk
-        let set: Composition, edge: CGFloat
-        var front: Double
-        var animatableData: Double { get { front } set { front = newValue } }
-        var body: some View {
-            let ink = desk.look.ink, red = desk.look.rubric
-            Canvas { page, _ in page.withCGContext { set.print(in: $0, inset: edge, ink: ink, red: red, front: front) } }.padding(-edge)      // room for what hangs in the margin
+/// Highlights words set in the ordinary way.
+struct Highlit: ViewModifier {
+    let hue: Hue, line: Double, face: CTFont
+    var on: Look.RGB?, sweep = false
+    /// How far the first line reaches out into the margin.
+    var hang = 0.0
+    func body(content: Content) -> some View {
+        content.backgroundPreferenceValue(Text.LayoutKey.self) { set in
+            GeometryReader { g in
+                let middle = Composition.middle(face), space = Composition.wide(" ", face)
+                Strokes(lines: set.flatMap { t in t.layout.enumerated().map { i, l in
+                    // A line that was turned still has its last space.
+                    let b = l.typographicBounds, at = g[t.origin]
+                    return CGRect(x: at.x + b.rect.minX, y: at.y + b.origin.y - middle - line / 2, width: b.width - (i < t.layout.count - 1 ? space : 0), height: line)
+                } }.enumerated().map { i, r in i == 0 ? CGRect(x: r.minX - hang, y: r.minY, width: r.width + hang, height: r.height) : r }, hue: hue, on: on, sweep: sweep)
+            }
         }
     }
 }
 
-/// Red soaking into words from the first letter to the last, a few letters still damp at its edge, as it does on the page.
-struct Soak<Words: View>: View {
+/// What a marker leaves: one stroke to a line, behind the words.
+struct Strokes: View {
+    @Environment(Desk.self) private var desk
     @Environment(\.accessibilityReduceMotion) private var calm
-    let letters: Int, red: Bool
-    /// Let it soak in as you watch. Otherwise it's already there.
+    let lines: [CGRect], hue: Hue
+    /// What it's drawn on. Usually the white everything but the book lies on.
+    var on: Look.RGB?
+    /// Drawn as you watch. Otherwise it's already there.
     var sweep = false
-    /// The words, with the red as far as the letter it's given.
-    @ViewBuilder let words: (Double) -> Words
     @State private var down = false
-
     var body: some View {
-        let far = Double(letters + 18), on = red && (down || !sweep)
-        words(on ? far : 0).animation(calm ? nil : on ? .linear(duration: min(0.85, far / 170)) : .easeOut(duration: 0.2), value: on).onAppear { down = true }
+        Marks(lines: lines, far: !sweep || calm || down ? 1 : 0).fill(desk.look.marker(hue, on: on ?? desk.look.sheet).color)
+            .animation(.linear(duration: 0.28), value: down).onAppear { down = true }.accessibilityHidden(true)
+    }
+    private struct Marks: Shape {
+        let lines: [CGRect]
+        var far: Double
+        var animatableData: Double { get { far } set { far = newValue } }
+        func path(in _: CGRect) -> Path {
+            Path { p in
+                for (i, l) in lines.enumerated() {
+                    let t = min(1, max(0, far * Double(lines.count) - Double(i)))
+                    if t > 0 { p.addRoundedRect(in: CGRect(x: l.minX - 3, y: l.minY + 1, width: (l.width + 6) * t, height: l.height - 2), cornerSize: .init(width: 4, height: 4)) }
+                }
+            }
+        }
     }
 }
-/// How red letter `i` is when the red has reached `front`.
-nonisolated func soaked(_ i: Int, _ front: Double) -> Double { min(1, max(0, (front - Double(i)) / 18)) }
 
 extension EnvironmentValues {
     /// How long a line is on this page. The same inside and out, as in the reader.

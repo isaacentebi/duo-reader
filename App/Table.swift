@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// What's in front of you: the library, your red laid over it, and a book over both. The open book is held here and not by a
+/// What's in front of you: the library, your highlights laid over it, and a book over both. The open book is held here and not by a
 /// view. SwiftUI keeps old copies of views about, and it would stay in memory with them.
 @Observable final class Table {
     private let library: Library
     private let commonplace: Commonplace
     private(set) var reader: Reader?
-    var red: Volume?
+    var volume: Volume?
     /// The cover you touched, and where it was, while it's growing into the page.
     private(set) var lift: (item: Item, from: CGRect)?
     func landed() { withAnimation(.easeOut(duration: 0.16)) { lift = nil } }
@@ -60,11 +60,13 @@ struct Folio: View {
                 Ground()
                 LibraryView(span: span)
                     .opacity(under ? 0 : 1).animation(under ? .linear(duration: 0.01).delay(0.2) : .linear(duration: 0.01), value: under)
-                    .allowsHitTesting(table.reader == nil && table.red == nil).accessibilityHidden(under || table.red != nil)
-                if let red = table.red { CommonplaceView(volume: red, span: span).allowsHitTesting(!under).accessibilityHidden(under).zIndex(1) }
+                    .allowsHitTesting(table.reader == nil && table.volume == nil).accessibilityHidden(under || table.volume != nil)
+                if let volume = table.volume { CommonplaceView(volume: volume, span: span).allowsHitTesting(!under).accessibilityHidden(under).zIndex(1) }
                 if let reader = table.reader {
                     // It comes and goes as one picture, so what's under a menu doesn't show through.
-                    ReaderScreen(reader: reader).id(reader.id).compositingGroup()
+                    ReaderScreen(reader: reader).id(reader.id)
+                        // The library behind it reaches past the safe area, and would stretch this along with it.
+                        .frame(width: geo.size.width, height: geo.size.height).compositingGroup()
                         .opacity(table.lift == nil ? 1 : 0).transaction(value: table.lift == nil) { $0.animation = nil }
                         .transition(.asymmetric(insertion: .opacity.animation(Motion.come), removal: .opacity.animation(.easeOut(duration: 0.18)))).zIndex(2)
                 }
@@ -77,7 +79,7 @@ struct Folio: View {
             // Come back to the page you left, like picking a book up again.
             if table.reader == nil, let item = UserDefaults.standard.string(forKey: "reading").flatMap(library.item) { table.open(item, still: true) }
         }
-        .onChange(of: library.arrived) { if let item = library.arrived { library.arrived = nil; table.red = nil; table.open(item) } }
+        .onChange(of: library.arrived) { if let item = library.arrived { library.arrived = nil; table.volume = nil; table.open(item) } }
         .onOpenURL { url in if url.scheme == "folio", url.host() == "open" { (library.item(url.lastPathComponent) ?? library.now).map { table.open($0) } } }
     }
 }

@@ -14,7 +14,7 @@ struct Wall: View {
     }
 }
 
-/// The books that have something in here, each with its red on it.
+/// The books that have something in here, each with its highlights along its line.
 struct BookList: View {
     @Environment(Commonplace.self) private var book
     @Environment(Volume.self) private var volume
@@ -32,7 +32,7 @@ struct BookList: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title).font(.ui(16, .medium)).lineLimit(2).multilineTextAlignment(.leading)
                                 Text(passages.count == 1 ? "1 highlight" : "\(passages.count) highlights").font(.fine).foregroundStyle(desk.look.faint.color)
-                                BookLine(progress: 0, marks: item.red, length: span.column - 62, now: 0).clipShape(.capsule).padding(.top, 6)
+                                BookLine(progress: 0, marks: item.stretches, length: span.column - 62, now: 0).clipShape(.capsule).padding(.top, 6)
                             }
                         }
                         .padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -56,7 +56,7 @@ struct BookWall: View {
                 VStack(alignment: .leading, spacing: Gap.step) {
                     Name(item.title)
                     if item.gone == true { Text("It’s not in your library any more. What you marked is kept.").font(.small).foregroundStyle(desk.look.faint.color) }
-                    BookLine(progress: 0, marks: item.red, length: min(span.measure, 440), now: 0)
+                    BookLine(progress: 0, marks: item.stretches, length: min(span.measure, 440), now: 0)
                 }
                 .padding(.top, Gap.hair)
             }
@@ -116,7 +116,7 @@ struct PassageSlip: View {
     var body: some View {
         Button(action: go) {
             VStack(alignment: .leading, spacing: Gap.hair) {
-                Quoted(passage.words, lines: 8).padding(.bottom, Gap.hair)
+                Quoted(passage.words, hue: passage.mark.shade, lines: 8).padding(.bottom, Gap.hair)
                 Source(words: placed ? passage.chapter : passage.source)
                 if let thought = passage.mark.thought { Text(thought).font(.small).lineHeight(.exact(points: 22)).multilineTextAlignment(.leading).lineLimit(4) }
             }

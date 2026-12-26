@@ -54,8 +54,8 @@ nonisolated struct Look: Codable, Equatable {
         init(_ hex: Int) { self.init(r: Double(hex >> 16 & 255), g: Double(hex >> 8 & 255), b: Double(hex & 255)) }
     }
 
-    /// Paper, ink, second ink, printed rule, red ink, selection. Ink is above 8.9 to 1 on every paper, the second ink and
-    /// the red above 5. Red is the only colour in the app: it belongs to the reader.
+    /// Paper, ink, second ink, printed rule, accent, selection. Ink is above 8.9 to 1 on every paper, the second ink and
+    /// the accent above 5.
     private var palette: (Int, Int, Int, Int, Int, Int) {
         switch stock {
         case .book: (0xF6F2E8, 0x231F1B, 0x6E665C, 0xDBD2C5, 0xA5371C, 0xCDD6DD)
@@ -71,7 +71,7 @@ nonisolated struct Look: Codable, Equatable {
     var ink: RGB { RGB(palette.1).lit(warmth) }
     var faint: RGB { RGB(palette.2).lit(warmth) }
     var hair: RGB { RGB(palette.3).lit(warmth) }
-    /// Red ink. What you mark turns to it, as scribes and the first printers set apart what mattered.
+    /// The app's one accent: what to press, and the line beside a quotation.
     var rubric: RGB { RGB(palette.4).lit(warmth * 0.5) }
     var select: RGB { RGB(palette.5).lit(warmth) }
     /// What lies over the page: chat, contents, settings. Clean and neutral where the page is warm, so you always know which
@@ -79,13 +79,27 @@ nonisolated struct Look: Codable, Equatable {
     var sheet: RGB { RGB(stock == .night ? 0x1C1B1A : stock == .dusk ? 0x37322D : 0xFFFFFF).lit(warmth) }
     /// Hollows in it: a field to write in, your own words, a button.
     var well: RGB { RGB(stock == .night ? 0x2D2B29 : stock == .dusk ? 0x47413A : 0xF0F0F1).lit(warmth) }
-    /// Red words on the dark bar.
-    var lit: RGB { night ? RGB(0x9E3118) : RGB(0xF09A7D).lit(warmth * 0.5) }
+    /// A marker drawn over the page, behind the words. By day it's clear ink, and takes the colour of what it's on.
+    func marker(_ hue: Hue, on ground: RGB? = nil) -> RGB {
+        guard !night else { return hue.dark.lit(warmth) }
+        let c = hue.clear, g = ground ?? paper
+        return RGB(r: c.r * g.r / 255, g: c.g * g.g / 255, b: c.b * g.b / 255)
+    }
+    /// Words you're still choosing.
+    var pick: RGB { night ? RGB(0x6FA8E6) : RGB(0x2D6CB3) }
 
     static var saved: Look {
         get { UserDefaults.standard.data(forKey: "look").flatMap { try? JSONDecoder().decode(Look.self, from: $0) } ?? Look() }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "look") }
     }
+}
+
+typealias Hue = Item.Hue
+nonisolated extension Hue {
+    /// The ink on white paper, the same after dark, and a drop of it to pick it by.
+    var clear: Look.RGB { switch self { case .yellow: .init(0xFFF886); case .green: .init(0xC4EFA8); case .blue: .init(0xBADFFF); case .pink: .init(0xFFC6D3); case .purple: .init(0xDECBFF) } }
+    var dark: Look.RGB { switch self { case .yellow: .init(0x484006); case .green: .init(0x21462A); case .blue: .init(0x1B4163); case .pink: .init(0x5E2A3C); case .purple: .init(0x443570) } }
+    var bright: Look.RGB { switch self { case .yellow: .init(0xFFE94A); case .green: .init(0x7FD069); case .blue: .init(0x62B2F5); case .pink: .init(0xFA86A2); case .purple: .init(0xB18CF2) } }
 }
 
 @Observable final class Desk {

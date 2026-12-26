@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Where Red lies open. The spread and the closed screen read the same thing, so folding loses nothing.
+/// Where Highlights lies open. The spread and the closed screen read the same thing, so folding loses nothing.
 @Observable final class Volume {
     enum Way: String, CaseIterable { case newest = "Newest", books = "Books", threads = "Threads" }
     enum Stop: Hashable { case book(String), thread(String), passage(String) }
@@ -38,7 +38,7 @@ import SwiftUI
     func passage(_ id: String, in book: Commonplace) -> Commonplace.Passage? { book.passage(id) ?? (removed?.id == id ? removed : nil) }
 }
 
-/// Everything you've marked, in red.
+/// Everything you've marked.
 struct CommonplaceView: View {
     @Environment(Commonplace.self) private var book
     @Environment(Table.self) private var table
@@ -61,7 +61,7 @@ struct CommonplaceView: View {
         .transition(span.spread ? .opacity : .identity)
         .accessibilityAction(.escape, shut)
     }
-    private func shut() { withAnimation(Motion.carry) { table.red = nil } }
+    private func shut() { withAnimation(Motion.carry) { table.volume = nil } }
     /// Held upright the glass is wide, but a line of reading isn't.
     private var measure: Double { min(span.measure, 440) }
 

@@ -65,7 +65,7 @@ struct FootMenu: View {
             if reader.item.kind != .pdf { Text("\(reader.minutesLeft) min left").fixedSize() }
             GeometryReader { g in
                 let long = g.size.width
-                BookLine(progress: at, marks: reader.item.marks.filter { !$0.talk }.map { let a = reader.along($0.section, $0.start); return a...max(a, reader.along($0.section, $0.end)) }, length: long, now: at * long, joints: joints.count < 60 ? joints : [], thick: 4)
+                BookLine(progress: at, marks: reader.stretches, length: long, now: at * long, joints: joints.count < 60 ? joints : [], thick: 4)
                     .clipShape(.capsule).frame(maxHeight: .infinity)
                     .overlay(alignment: .leading) { Circle().fill(desk.look.ink.color).frame(width: spot == nil ? 14 : 20, height: spot == nil ? 14 : 20).position(x: at * long, y: g.size.height / 2).animation(Motion.touch, value: spot == nil) }
                     .overlay(alignment: .topLeading) {

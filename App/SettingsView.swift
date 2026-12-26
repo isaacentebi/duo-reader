@@ -121,7 +121,7 @@ struct Connect: View {
                     SecureField("", text: $key, prompt: Text("Paste a Claude key").foregroundStyle(desk.look.faint.color)).font(.text).focused($typing).submitLabel(.return).onSubmit(connect).frame(minHeight: 48)
                     if !key.isEmpty { Act("Connect", font: .text, action: connect).disabled(busy != nil).opacity(busy == .claude ? 0.5 : 1).transition(.opacity) }
                 }
-                .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).animation(Motion.touch, value: key.isEmpty)
+                .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($typing).animation(Motion.touch, value: key.isEmpty)
                 .padding(.top, accounts.chatGPTEmail == nil ? Gap.room : 0)
                 VStack(alignment: .leading, spacing: 0) {
                     note("Claude Max includes a monthly credit for this. Claim it in Claude, under Settings, then Billing.")

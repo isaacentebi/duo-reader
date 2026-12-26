@@ -39,16 +39,13 @@ struct Quotation: View {
     @Environment(\.fontResolutionContext) private var fonts
     @Environment(\.measure) private var measure
     let words: String, cut: Cut
-    var red = false, sweep = true
-    /// Past this many lines a paragraph trails off.
-    var lines = Int.max
+    /// The marker it's highlighted with, what that's drawn on, and whether you see it being drawn.
+    var hue: Hue?, on: Look.RGB?, sweep = true
 
     var body: some View {
         if words.count < Cut.paragraph, !words.contains("\n") { line } else {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(paragraphs.enumerated()), id: \.offset) { i, p in
-                    Paragraph(words: AttributedString(p), cut: cut, follows: i > 0, marks: [(NSRange(location: 0, length: p.utf16.count), "")], red: red, sweep: sweep)
-                }
+                ForEach(Array(words.components(separatedBy: "\n").enumerated()), id: \.offset) { i, p in Paragraph(words: p, cut: cut, follows: i > 0, hue: hue, on: on, sweep: sweep) }
             }
         }
     }
@@ -57,48 +54,13 @@ struct Quotation: View {
         // An opening quotation mark stands out in the margin, so the letters line up beneath each other.
         let mark = words.first.flatMap { "“‘".contains($0) ? String($0) : nil }, said = mark == nil ? words : String(words.dropFirst())
         let font = Font.book(cut.size), face = font.resolve(in: fonts).ctFont, hang = mark.map { Composition.wide($0, face) } ?? 0
-        return Soak(letters: words.count, red: red, sweep: sweep) { front in
-            Even(type: CTTypesetterCreateWithAttributedString(NSAttributedString(string: said, attributes: [.font: face]))) {
-                Text(said).font(font).lineHeight(.exact(points: cut.line)).multilineTextAlignment(.leading).foregroundStyle(.white).textRenderer(Reddening(front: front, ink: desk.look.ink, red: desk.look.rubric))
-                    .overlay(alignment: .topLeading) { if let mark { Text(mark).font(font).lineHeight(.exact(points: cut.line)).fixedSize().foregroundStyle((front > 0 ? desk.look.rubric : desk.look.ink).color).offset(x: -hang) } }
-            }
+        let text = Even(type: CTTypesetterCreateWithAttributedString(NSAttributedString(string: said, attributes: [.font: face]))) {
+            Text(said).font(font).lineHeight(.exact(points: cut.line)).multilineTextAlignment(.leading)
+                .overlay(alignment: .topLeading) { if let mark { Text(mark).font(font).lineHeight(.exact(points: cut.line)).fixedSize().offset(x: -hang).transformPreference(Text.LayoutKey.self) { $0 = [] } } }
         }
-        .accessibilityElement().accessibilityLabel(words)
-    }
-    private var paragraphs: [String] {
-        var left = lines, out: [String] = []
-        for p in words.components(separatedBy: "\n") where left > 0 {
-            let set = Composition.of(AttributedString(p), cut: cut, measure: measure, follows: !out.isEmpty, marks: [(NSRange(location: 0, length: p.utf16.count), "")], fonts: fonts)
-            if set.lines.count > left {
-                let kept = (p as NSString).substring(to: set.lines[left - 1].to), stop = kept.lastIndex(where: \.isWhitespace) ?? kept.endIndex
-                out.append(kept[..<stop].trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…")
-            } else { out.append(p) }
-            left -= set.lines.count
-        }
-        return out
-    }
-}
-
-/// Words turning from ink to red. They're set in white, and each letter is tinted as it's put down.
-private struct Reddening: TextRenderer {
-    var front: Double
-    let ink: Look.RGB, red: Look.RGB
-    var animatableData: Double { get { front } set { front = newValue } }
-    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        var i = 0
-        for run in layout.lazy.joined() {
-            let depths = run.indices.map { soaked(i + $0, front) }, wet = depths.firstIndex { $0 < 1 } ?? run.count, clear = max(wet, depths.firstIndex { $0 == 0 } ?? run.count)
-            func put(_ part: Range<Int>, _ colour: Look.RGB) {
-                guard !part.isEmpty else { return }
-                var pen = ctx
-                pen.addFilter(.colorMultiply(colour.color))
-                pen.draw(run[part])
-            }
-            put(0..<wet, red)
-            for k in wet..<clear { put(k..<k + 1, ink.mix(red, depths[k])) }
-            put(clear..<run.count, ink)
-            i += run.count
-        }
+        .foregroundStyle(desk.look.ink.color)
+        return Group { if let hue { text.modifier(Highlit(hue: hue, line: cut.line, face: face, on: on, sweep: sweep, hang: hang)) } else { text } }
+            .accessibilityElement().accessibilityLabel(words)
     }
 }
 
@@ -109,7 +71,8 @@ struct Source: View {
     var body: some View { Text(words).font(.fine).lineHeight(.exact(points: 20)).lineLimit(3).foregroundStyle(desk.look.faint.color).multilineTextAlignment(.leading) }
 }
 
-/// A thread's essay, in the app's voice. What it quotes from your marks is in the book's, and in your red. Touch those words and you go there.
+/// A thread's essay, in the app's voice. What it quotes from your highlights is in the book's, and still highlighted.
+/// Touch those words and you go there.
 struct Essay: View {
     let note: String, passages: [Commonplace.Passage], go: (String) -> Void
 
@@ -127,7 +90,7 @@ struct Essay: View {
         var words = Self.rich(p)
         for (range, id) in Self.quoted(String(words.characters), sources) {
             guard let r = Range<AttributedString.Index>(range, in: words) else { continue }
-            words[r].font = .book(18); words[r].foregroundColor = desk.look.rubric.color; words[r].link = URL(string: "folio://passage/\(id)")
+            words[r].font = .book(18); words[r].foregroundColor = desk.look.ink.color; words[r].backgroundColor = passages.first { $0.id == id }?.mark.shade.map { desk.look.marker($0, on: desk.look.sheet).color }; words[r].link = URL(string: "folio://passage/\(id)")
         }
         return words
     }

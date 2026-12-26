@@ -28,7 +28,7 @@ struct ReaderScreen: View {
             let sheet = sheet(page: page, edge: edge, camera: lens?.maxY, inner: inner, wide: wide, stacked: laptop), above = reader.ready && !reader.done
 
             // Where the controls begin: under the camera, or in the same corner without one.
-            let tools = CGPoint(x: lens?.midX ?? page.width - 38, y: lens.map { $0.maxY + 14 } ?? 14)
+            let tools = Span.rail(lens, across: page.width), title = lens.map { $0.midX < size.width / 2 ? $0.maxX + 12 : 0 } ?? 0
 
             ZStack(alignment: .topLeading) {
                 Ground()
@@ -43,12 +43,12 @@ struct ReaderScreen: View {
                         Shade(edge: .top).frame(width: page.width, height: sheet.top + 14)
                         if !reader.narrator.on { Shade(edge: .bottom).frame(width: page.width, height: 92).offset(y: page.height - 92) }
                     }.allowsHitTesting(false).transition(.opacity)
-                    Title(reader: reader, oneLine: inner).padding(.leading, sheet.left).padding(.trailing, 84).frame(width: page.width, height: inner ? 48 : 44).offset(y: inner ? 0 : max(8, sheet.top - 62)).transition(.opacity)
+                    Title(reader: reader, oneLine: inner || lens == nil).padding(.leading, max(sheet.left, title)).padding(.trailing, 84).frame(width: page.width, height: inner || lens == nil ? 48 : 44).offset(y: inner || lens == nil ? 0 : max(8, sheet.top - 62)).transition(.opacity)
                     if !reader.narrator.on { FootMenu(reader: reader).padding(.horizontal, inner ? 30 : 14).frame(width: page.width).offset(y: page.height - 58).transition(.opacity) }
                     Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
                 if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
-                if let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: page.height - keyboard), above: true, halves: wide)).transition(.opacity) }
+                if let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
                 if reader.done {
                     EndPlate(reader: reader, sheet: sheet).frame(width: page.width, height: page.height).background { Ground() }.contentShape(.rect)
                         .onTapGesture { withAnimation(Motion.settle) { reader.done = false } }
@@ -58,7 +58,9 @@ struct ReaderScreen: View {
                 }
                 if laptop {
                     // Set down half open, the conversation has the lower half to itself.
-                    TalkView(reader: reader, beside: false).frame(width: size.width - 20, height: size.height - seam - 14 - keyboard).background(desk.look.sheet.color, in: .rect(cornerRadius: 28, style: .continuous)).padding(.horizontal, 10).offset(y: seam + 4)
+                    // The keyboard needs all of that, so while you type the conversation stands above the fold.
+                    let top = keyboard > 0 ? seam * 0.3 : seam + 4, foot = keyboard > 0 ? min(seam, size.height - keyboard) - 8 : size.height - 10
+                    TalkView(reader: reader, beside: false).frame(width: size.width - 20, height: foot - top).background { RoundedRectangle(cornerRadius: 28, style: .continuous).fill(desk.look.sheet.color).shadow(color: .black.opacity(keyboard > 0 ? 0.18 : 0), radius: 20, y: 5) }.padding(.horizontal, 10).offset(y: top)
                 }
             }
             .onChange(of: laptop, initial: true) { self.laptop = laptop }
@@ -92,7 +94,7 @@ struct ReaderScreen: View {
         let across = wide ? page.width / 2 : page.width
         // A line much past 34 ems is hard to follow back, so extra width becomes margin.
         let side = max((wide ? 40 : inner ? 50 : 35.25) * desk.look.margin, (across - desk.look.size * 34) / 2, 24)
-        let top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 24, bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
+        let top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 48, bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
         return Sheet(pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66)
     }
 }

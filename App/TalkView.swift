@@ -174,7 +174,7 @@ struct TalkView: View {
                     }
                     .animation(Motion.touch, value: blank).animation(Motion.touch, value: companion.busy)
                 }
-                .background(desk.look.well.color, in: .rect(cornerRadius: 24, style: .continuous))
+                .background(desk.look.well.color, in: .rect(cornerRadius: 24, style: .continuous)).writes($typing)
                 .transition(.opacity)
             }
         }

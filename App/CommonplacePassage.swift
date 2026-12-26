@@ -14,7 +14,7 @@ struct PassagePage: View {
             Leaf(span: span) {
                 VStack(alignment: .leading, spacing: 28) {
                     VStack(alignment: .leading, spacing: Gap.near) {
-                        Quotation(words: passage.words, cut: .calm(passage.words, alone: true), red: !gone)
+                        Quotation(words: passage.words, cut: .calm(passage.words, alone: true), hue: gone ? nil : passage.mark.shade)
                         VStack(alignment: .leading, spacing: 0) {
                             Source(words: passage.source)
                             Source(words: [passage.chapter, passage.mark.date.formatted(.dateTime.day().month(.wide).year())].filter { !$0.isEmpty }.joined(separator: ", "))
@@ -48,14 +48,14 @@ struct PassagePage: View {
             ForEach(asked, id: \.self) { Text($0).font(.word).lineHeight(.exact(points: 24)) }
         }
     }
-    /// What it speaks to, with the other's words in the same red.
+    /// What it speaks to.
     private var speaks: some View {
         VStack(alignment: .leading, spacing: 28) {
             ForEach(answers, id: \.0.id) { other, why in
                 Button { volume.turn(to: .passage(other.id)) } label: {
                     VStack(alignment: .leading, spacing: Gap.near) {
                         Text(why).font(.word).lineHeight(.exact(points: 24))
-                        Quoted(other.words, lines: 3)
+                        Quoted(other.words, hue: other.mark.shade, lines: 3)
                         Source(words: other.source)
                     }
                     .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)

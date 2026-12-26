@@ -48,15 +48,16 @@ struct LibraryView: View {
                         list(others)
                     }
                 }
-                .padding(.leading, edge).padding(.trailing, Self.rail).padding(.top, span.spread ? 26 : 22).padding(.bottom, Gap.page).frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.leading, edge).padding(.trailing, Self.rail).padding(.top, max(span.spread ? 26 : 22, span.head)).padding(.bottom, Gap.page).frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollPosition($top).scrollIndicators(.hidden)
             VStack(spacing: 12) {
                 Rail([("Add", "plus", { adding = true })])
-                Rail([("Highlights", "highlighter", { withAnimation(Motion.carry) { table.red = Volume() } }), ("Settings", "gearshape", { settings = true })])
+                Rail([("Highlights", "highlighter", { withAnimation(Motion.carry) { table.volume = Volume() } }), ("Settings", "gearshape", { settings = true })])
             }
-            .position(x: span.lens?.midX ?? span.size.width - 38, y: (span.lens.map { $0.maxY + 14 } ?? 14) + 78)
+            .position(x: span.railAt.x, y: span.railAt.y + 78)
         }
+        .frame(width: span.size.width, height: span.size.height)
         .foregroundStyle(desk.look.ink.color)
         .environment(\.places, places)
         .ignoresSafeArea()
@@ -236,7 +237,7 @@ private struct AddForm: View {
                     .font(.word).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing).frame(minHeight: 50).accessibilityLabel("Link")
                 if ready { Act("Add", font: .ui(17, .semibold)) { add(words) }.transition(.opacity) }
             }
-            .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).animation(Motion.touch, value: ready)
+            .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($writing).animation(Motion.touch, value: ready)
             if lost { Text("That isn’t a link.").font(.small).foregroundStyle(desk.look.faint.color).padding(.top, Gap.near).transition(.opacity) }
             HStack(spacing: 10) {
                 if copied { way("Use copied link", "doc.on.clipboard", paste) }

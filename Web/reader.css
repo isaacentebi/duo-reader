@@ -14,7 +14,7 @@
 @font-face { font-family: 'Hanken Grotesk'; src: url(/Hanken-Italic.ttf); font-weight: 100 900; font-style: italic; }
 
 :root {
-  --paper: #dfddd6; --ink: #242320; --faint: #8b887f; --rubric: #a5371c; --select: #cdd6dd; --hair: #dbd2c5; --optical: 11;
+  --paper: #dfddd6; --ink: #242320; --faint: #8b887f; --select: #cdd6dd; --hair: #dbd2c5; --optical: 11;
   --size: 18px; --line: 25px; --weight: 420; --stroke: 0; --font: Literata; --align: justify;
   --l: 30px; --w: 400px; --gap: 60px; --top: 40px; --h: 600px;
   -webkit-text-size-adjust: none;
@@ -148,11 +148,12 @@ body { position: relative; overflow-y: clip; -webkit-touch-callout: none; -webki
 .flow .ltx_note_outer { display: none; }
 .flow .ltx_note_mark { cursor: pointer; }
 
-/* What you mark turns red: the words themselves, by way of ::highlight, set in reader.js. A hyphen added at the end of a
-   line isn't part of the text, so it's told separately. */
-.l.red::after { color: var(--rubric); }
-/* Everything else that belongs to a passage lies under the ink. */
+/* Everything that belongs to a passage lies behind the words. */
 .under { transition: opacity .17s; position: absolute; top: var(--top); left: var(--l); width: 0; height: 0; }
-.under i { position: absolute; height: 1.5px; background: var(--rubric); opacity: .55; border-radius: 1px; }
-.under b { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--rubric); }
+.under mark { position: absolute; border-radius: 4px; }
+.under mark.gone { animation: gone .16s ease-out both; }
+.under i { position: absolute; height: 1.5px; background: var(--faint); opacity: .6; border-radius: 1px; }
+.under b { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--faint); }
+@keyframes stroke { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
+@keyframes gone { to { opacity: 0 } }
 ::selection { background: var(--select); }

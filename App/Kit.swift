@@ -100,6 +100,11 @@ struct InkButton: View {
     }
 }
 
+extension View {
+    /// All of a box you write in takes the touch, not only its line of words.
+    func writes(_ pen: FocusState<Bool>.Binding) -> some View { contentShape(.rect).onTapGesture { pen.wrappedValue = true } }
+}
+
 /// A printed rule.
 struct Rule: View {
     @Environment(Desk.self) private var desk
@@ -151,27 +156,29 @@ extension View {
     }
 }
 
-/// A book, drawn as what it is: one long line of words. Black is what you've read, red is what you marked, and `now` is
-/// where the fold is. What's behind you lies to the left of it and what's ahead to the right.
+/// A book, drawn as what it is: one long line of words. Black is what you've read, what you marked has its marker's
+/// colour, and `now` is where the fold is. What's behind you lies to the left of it and what's ahead to the right.
 struct BookLine: View {
+    /// A highlight along the line, from 0 to 1.
+    struct Stretch { let at: ClosedRange<Double>, hue: Hue }
     @Environment(Desk.self) private var desk
-    let progress: Double, marks: [ClosedRange<Double>], length: Double
+    let progress: Double, marks: [Stretch], length: Double
     /// Where you are, across the space it's given.
     let now: Double
     var joints: [Double] = [], thick = 4.0
     var body: some View {
-        Stroke(progress: progress, now: now, length: length, marks: marks, joints: joints, thick: thick, ink: desk.look.ink.color, ahead: desk.look.hair.mix(desk.look.ink, 0.1).color, red: desk.look.rubric.color).frame(height: thick).accessibilityHidden(true)
+        Stroke(progress: progress, now: now, length: length, marks: marks, joints: joints, thick: thick, ink: desk.look.ink.color, ahead: desk.look.hair.mix(desk.look.ink, 0.1).color).frame(height: thick).accessibilityHidden(true)
     }
     private struct Stroke: View, Animatable {
         var progress: Double, now: Double, length: Double
-        let marks: [ClosedRange<Double>], joints: [Double], thick: Double, ink: Color, ahead: Color, red: Color
+        let marks: [Stretch], joints: [Double], thick: Double, ink: Color, ahead: Color
         var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> { get { .init(progress, .init(now, length)) } set { progress = newValue.first; now = newValue.second.first; length = newValue.second.second } }
         var body: some View {
             Canvas { c, size in
                 func x(_ at: Double) -> Double { now + (at - progress) * length }
                 func lay(_ a: Double, _ b: Double, _ colour: Color) { c.fill(Path(CGRect(x: a, y: 0, width: max(0, b - a), height: thick)), with: .color(colour)) }
                 lay(x(progress), x(1), ahead); lay(x(0), x(progress), ink)
-                for m in marks { let mid = (x(m.lowerBound) + x(m.upperBound)) / 2, w = max(thick, x(m.upperBound) - x(m.lowerBound)); lay(mid - w / 2, mid + w / 2, red) }
+                for m in marks { let mid = (x(m.at.lowerBound) + x(m.at.upperBound)) / 2, w = max(thick, x(m.at.upperBound) - x(m.at.lowerBound)); lay(mid - w / 2, mid + w / 2, m.hue.bright.color) }
                 c.blendMode = .destinationOut
                 for j in joints { c.fill(Path(CGRect(x: x(j) - 1, y: 0, width: 2, height: thick)), with: .color(.black)) }
             }
@@ -205,10 +212,14 @@ struct Span: Equatable {
     init(size: CGSize, spread: Bool, side: Double, top: Double, lens: CGRect?) { (self.size, self.spread, self.side, self.top, self.lens) = (size, spread, side, top, lens) }
     /// Leaves room down the side for the controls.
     static let rail = 62.0
-    var railed: Span { Span(size: CGSize(width: size.width - Self.rail * (spread ? 2 : 1), height: size.height), spread: spread, side: spread ? 40 : Gap.side, top: spread ? 30 : 26, lens: lens) }
+    var railed: Span { Span(size: CGSize(width: size.width - Self.rail * (spread ? 2 : 1), height: size.height), spread: spread, side: spread ? 40 : Gap.side, top: spread ? 30 : max(26, head), lens: lens) }
     var facing: Span { Span(size: size, spread: spread, side: side, top: 30, lens: lens) }
     /// Where the middle of the controls is, and where they begin.
-    var railAt: CGPoint { CGPoint(x: lens?.midX ?? size.width - 38, y: lens.map { $0.maxY + 14 } ?? 14) }
+    var railAt: CGPoint { Self.rail(lens, across: size.width) }
+    /// Always on the right: under the camera if it's there, and at the top if it isn't.
+    static func rail(_ lens: CGRect?, across: Double) -> CGPoint { lens.flatMap { $0.midX > across / 2 ? CGPoint(x: $0.midX, y: $0.maxY + 14) : nil } ?? CGPoint(x: across - 38, y: 14) }
+    /// Held sideways, the camera can be over the title. How far down that pushes it.
+    var head: Double { lens.map { $0.midX < size.width / 2 ? $0.maxY + 6 : 0 } ?? 0 }
 
     init(_ geo: GeometryProxy, inner: Bool) {
         let edge = geo.safeAreaInsets
@@ -240,8 +251,8 @@ extension Item {
     var size: Double { let l = lengths ?? []; return Double(max(l.reduce(0, +), l.count * 600, 1200)) }
     /// How far through a place is, 0 to 1.
     func along(_ section: Int, _ offset: Int) -> Double { min(1, Double((lengths ?? []).prefix(section).reduce(0, +) + offset) / size) }
-    /// The stretches of its line that are red.
-    var red: [ClosedRange<Double>] { marks.map { let a = along($0.section, $0.start); return a...max(a, along($0.section, $0.end)) } }
+    /// The highlights along its line.
+    var stretches: [BookLine.Stretch] { marks.compactMap { m in m.shade.map { let a = along(m.section, m.start); return .init(at: a...max(a, along(m.section, m.end)), hue: $0) } } }
     var writers: String { author.writers }
     /// How long to draw its line, when the longest here is `room`. A line grows with the square root of its book, so a novel
     /// and an essay can share a screen.

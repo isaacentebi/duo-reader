@@ -215,15 +215,16 @@ struct PieceView: View {
     }
 }
 
-/// Words from the book: in the book's own type, with a red line down the side.
+/// Words from the book, in the book's own type: highlighted, if that's what they are, or else with a line down the side.
 struct Quoted: View {
     @Environment(Desk.self) private var desk
-    let words: String
+    let words: String, hue: Hue?
     var lines: Int?
-    init(_ words: String, lines: Int? = nil) { self.words = words; self.lines = lines }
+    init(_ words: String, hue: Hue? = nil, lines: Int? = nil) { self.words = words; self.hue = hue; self.lines = lines }
     var body: some View {
-        Text(words.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(Font(desk.look.type(17))).lineHeight(.exact(points: 24)).lineLimit(lines).multilineTextAlignment(.leading).foregroundStyle(desk.look.ink.color)
-            .padding(.leading, 13).overlay(alignment: .leading) { Capsule().fill(desk.look.rubric.color).frame(width: 3) }
+        let text = Text(words.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(Font(desk.look.type(17))).lineHeight(.exact(points: 24)).lineLimit(lines).multilineTextAlignment(.leading).foregroundStyle(desk.look.ink.color)
+        if let hue { text.modifier(Highlit(hue: hue, line: 24, face: desk.look.type(17))).padding(.horizontal, 3) }
+        else { text.padding(.leading, 13).overlay(alignment: .leading) { Capsule().fill(desk.look.rubric.color).frame(width: 3) } }
     }
 }
 

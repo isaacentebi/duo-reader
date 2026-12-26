@@ -216,8 +216,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         }
     }
 
-    func take(highlighting: Bool) async -> Passage? {
-        guard let r = await js("return F.selection(highlighting)", ["highlighting": highlighting]) as? [String: Any], let text = r["text"] as? String, !text.isEmpty else { return nil }
+    func take(as hue: Hue?) async -> Passage? {
+        guard let r = await js("return F.selection(hue)", ["hue": hue?.rawValue ?? NSNull()]) as? [String: Any], let text = r["text"] as? String, !text.isEmpty else { return nil }
         func n(_ k: String) -> Int { (r[k] as? NSNumber)?.intValue ?? 0 }
         return Passage(section: n("section"), start: n("start"), end: n("end"), text: text)
     }
@@ -229,8 +229,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         guard look != self.look || sheet != self.sheet || !opened else { return }
         stopTurn()
         (self.look, self.sheet) = (look, sheet)
-        // Choosing words already looks like the ink about to go down on them.
-        web.tintColor = UIColor(look.rubric.color)
+        web.tintColor = UIColor(look.pick.color)
         Task { if opened { await js("await F.look(look)", ["look": style]); await number() } else { await openIfReady() } }
     }
 
@@ -246,12 +245,12 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private var style: [String: Any] {
         let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), face = look.face
         return ["night": look.night, "pages": sheet.pages, "even": look.justify, "complete": face.complete, "vars": [
-            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--rubric": look.rubric.css, "--select": look.select.css,
+            "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--select": look.select.css,
             "--size": "\(look.size * face.scale)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
             // Faces with one weight get a hair more ink around each letter instead, as e-ink does.
             "--weight": "\(Int(face.weight(look.boldness, night: look.night) ?? 400))", "--stroke": face.light == nil ? "\(look.boldness * 0.03)" : "0", "--optical": "\(look.size * 0.6)",
             "--l": "\(sheet.left)px", "--w": "\(sheet.width)px", "--gap": "\(sheet.gap)px", "--top": "\(sheet.top + ((sheet.height - rows * line) / 2).rounded())px", "--h": "\(rows * line)px",
-        ]]
+        ].merging(Hue.allCases.map { ("--\($0.rawValue)", look.marker($0).css) }) { $1 }]
     }
 
     private func openIfReady() async {
@@ -297,7 +296,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
     func flash(_ p: Passage) async { await js("await F.flash(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) }
     func paint(_ marks: [Item.Mark]) { Task { await js("F.marks(m)", ["m": encode(marks)]) } }
-    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk, "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
+    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "hue": $0.shade?.rawValue ?? NSNull(), "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
 
     func visible() async -> (section: Int, offset: Int, text: String) {
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]

@@ -7,6 +7,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     enum Kind: String, Codable { case book, article, paper, pdf }
     struct Heading: Codable, Hashable { var title: String, section: Int, anchor: String?, depth: Int, offset = 0 }
     struct Place: Codable, Hashable { var section = 0, offset = 0 }
+    /// The markers you can highlight with.
+    enum Hue: String, Codable, CaseIterable { case yellow, green, blue, pink, purple }
     /// A highlight. `talk` marks a passage you asked about.
     struct Mark: Codable, Hashable, Identifiable {
         var id = UUID().uuidString
@@ -20,6 +22,9 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
         /// You asked about a passage you had already highlighted.
         var asked: Bool?
         var date = Date.now
+        var hue: Hue?
+        /// Its marker's colour, if it was highlighted and not only asked about. The first ones were made before there was a choice.
+        var shade: Hue? { hue ?? (talk ? nil : .pink) }
     }
 
     var id = UUID().uuidString

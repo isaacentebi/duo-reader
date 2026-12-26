@@ -8,18 +8,15 @@ private final class PaperPDF: PDFView {
     }
 }
 
-/// Prints the words under it again, in red, or draws a line beneath them.
-private final class RedInk: PDFAnnotation {
-    var line = false, red = CGColor(gray: 0, alpha: 1)
+/// A marker drawn behind the words, or a line beneath them.
+private final class Stroke: PDFAnnotation {
+    var line = false, ink = CGColor(gray: 0, alpha: 1)
     override func draw(with _: PDFDisplayBox, in cg: CGContext) {
         cg.saveGState()
-        if line { cg.setFillColor(red.copy(alpha: 0.6)!); cg.fill(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8)) } else if let words = page?.pageRef {
-            cg.clip(to: bounds)
-            cg.setFillColor(.init(gray: 1, alpha: 1)); cg.fill(bounds)
-            cg.drawPDFPage(words)
-            // Lightening leaves white paper white and turns black to the red.
-            cg.setBlendMode(.screen); cg.setFillColor(red); cg.fill(bounds)
-        }
+        let box = line ? CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8) : bounds
+        cg.clip(to: box); cg.setFillColor(ink); cg.fill(box)
+        // An annotation lies on top of its page, so the words under it are printed again.
+        if !line, let words = page?.pageRef { cg.setBlendMode(.multiply); cg.drawPDFPage(words) }
         cg.restoreGState()
     }
 }
@@ -91,7 +88,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
             withAnimation(Motion.touch) { reader?.held = nil; reader?.chrome = false; reader?.chosen = pdf.convert(s.bounds(for: page), from: page) }
         }
     }
-    func take(highlighting: Bool) async -> Passage? {
+    func take(as _: Hue?) async -> Passage? {
         guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return nil }
         let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page)
         let i = doc.index(for: page)
@@ -105,7 +102,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         lift.backgroundColor = UIColor(look.paper.color)
         negative.isHidden = !look.night; lift.isHidden = !look.night
         pdf.overrideUserInterfaceStyle = .light
-        if self.look.rubric != look.rubric || !placed { self.look = look; reader.map { paint($0.item.marks) } }
+        if (self.look.stock, self.look.warmth) != (look.stock, look.warmth) || !placed { self.look = look; reader.map { paint($0.item.marks) } }
         guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return }
         let current = pdf.currentPage.map { doc.index(for: $0) }
         let index = placed ? current : reader?.item.place.section
@@ -144,25 +141,25 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         try? await Task.sleep(for: .seconds(1))
         pdf.clearSelection(); flashing = false
     }
-    private func draw(_ section: Int, _ start: Int, _ end: Int, talk: Bool, id: String) -> [PDFAnnotation] {
-        guard let s = selection(section, start, end), let page = s.pages.first else { return [] }
+    private func draw(_ m: Item.Mark) -> [PDFAnnotation] {
+        guard let s = selection(m.section, m.start, m.end), let page = s.pages.first else { return [] }
         return s.selectionsByLine().map { line in
-            let a = RedInk(bounds: line.bounds(for: page), forType: .stamp, withProperties: nil)
-            a.line = talk; a.userName = id; a.red = red
+            let a = Stroke(bounds: line.bounds(for: page), forType: .stamp, withProperties: nil)
+            a.userName = m.id; a.line = m.shade == nil; a.ink = under(m.shade.map { look.marker($0) } ?? look.faint)
             page.addAnnotation(a)
             return a
         }
     }
-    /// The red, before the sheets of light above the page have had their say.
-    private var red: CGColor {
-        let r = look.rubric, over = look.night ? look.ink : look.paper, under = look.night ? look.paper : .init(r: 0, g: 0, b: 0)
+    /// The colour that will look like this one, once the sheets of light above the page have had their say.
+    private func under(_ c: Look.RGB) -> CGColor {
+        let over = look.night ? look.ink : look.paper, under = look.night ? look.paper : .init(r: 0, g: 0, b: 0)
         func ink(_ want: Double, _ tint: Double, _ base: Double) -> Double { let v = min(1, max(0, (want - base) / (255 - base) * 255 / tint)); return look.night ? 1 - v : v }
-        return CGColor(red: ink(r.r, over.r, under.r), green: ink(r.g, over.g, under.g), blue: ink(r.b, over.b, under.b), alpha: 1)
+        return CGColor(red: ink(c.r, over.r, under.r), green: ink(c.g, over.g, under.g), blue: ink(c.b, over.b, under.b), alpha: 1)
     }
     func hold(_: Bool) {}
     func paint(_ marks: [Item.Mark]) {
         drawn.forEach { $0.page?.removeAnnotation($0) }
-        drawn = marks.flatMap { draw($0.section, $0.start, $0.end, talk: $0.talk, id: $0.id) }
+        drawn = marks.flatMap(draw)
     }
     func visible() async -> (section: Int, offset: Int, text: String) {
         let pages = pdf.visiblePages

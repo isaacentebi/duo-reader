@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A passage as a picture to give away: the words in red, as large as they'll go, and along the foot the whole of the book
-/// they came from, with this much of it red.
+/// A passage as a picture to give away: the words highlighted, as large as they'll go, and along the foot the whole of
+/// the book they came from, with where they are in it.
 struct PassageCard: View {
     enum Shape: String, CaseIterable { case square = "Square", tall = "Tall", story = "Story"
         var size: CGSize { switch self { case .square: .init(width: 360, height: 360); case .tall: .init(width: 360, height: 450); case .story: .init(width: 360, height: 640) } }
@@ -22,13 +22,13 @@ struct PassageCard: View {
         VStack(alignment: .leading, spacing: 0) {
             GeometryReader { geo in
                 ViewThatFits(in: .vertical) {
-                    ForEach(cuts(in: geo.size), id: \.size) { Quotation(words: words, cut: $0, red: true, sweep: false) }
+                    ForEach(cuts(in: geo.size), id: \.size) { Quotation(words: words, cut: $0, hue: passage.mark.shade, on: desk.look.paper, sweep: false) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
             .padding(.horizontal, Self.side)
             Text(passage.source).font(.book(14)).lineLimit(2).padding(.top, 26).padding(.bottom, 12).padding(.horizontal, Self.side)
-            BookLine(progress: at, marks: [at...end], length: long, now: Self.side + at * long, thick: 5)
+            BookLine(progress: at, marks: [.init(at: at...end, hue: passage.mark.shade ?? .pink)], length: long, now: Self.side + at * long, thick: 5)
         }
         .foregroundStyle(desk.look.ink.color)
         .padding(.top, shape.air.top).padding(.bottom, shape.air.foot)
@@ -39,7 +39,7 @@ struct PassageCard: View {
     /// A paragraph takes whichever of the three largest sizes that fit sets most evenly.
     private func cuts(in room: CGSize) -> [Cut] {
         guard words.count >= Cut.paragraph else { return Self.cuts.filter { cut in !words.split(whereSeparator: \.isWhitespace).contains { Composition.wide(String($0), Font.book(cut.size).resolve(in: fonts).ctFont) > room.width } } }
-        let set = Self.cuts.lazy.map { ($0, Composition.of(AttributedString(words), cut: $0, measure: room.width, marks: [(NSRange(location: 0, length: words.utf16.count), "")], fonts: fonts)) }
+        let set = Self.cuts.lazy.map { ($0, Composition.of(words, cut: $0, measure: room.width, fonts: fonts)) }
         return set.filter { $0.1.height <= room.height }.prefix(3).min { $0.1.cost < $1.1.cost }.map { [$0.0] } ?? [Self.cuts.last!]
     }
 
