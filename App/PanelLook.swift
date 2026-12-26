@@ -45,7 +45,7 @@ struct LookPanel: View {
                     }
                 }
                 .padding(.horizontal, 28).padding(.top, 24).frame(maxWidth: low ? 680 : 520).frame(minHeight: 0, maxHeight: .infinity, alignment: .top).frame(maxWidth: .infinity)
-                .presentationDetents([.height(low ? 204 : 314)]).presentationDragIndicator(.visible).presentationBackground { Leaf() }.presentationBackgroundInteraction(.enabled)
+                .presentationDetents([.height(low ? 204 : 314)]).presentationDragIndicator(.visible).presentationBackground { Ground() }.presentationBackgroundInteraction(.enabled)
             }
         }
         .foregroundStyle(desk.look.ink.color)

@@ -56,7 +56,7 @@ struct ContentsPanel: View {
         .padding(.top, page ? 2 : Gap.room)
         .frame(maxWidth: 620).frame(minWidth: 0, maxWidth: .infinity)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
-        .presentationBackground { Leaf() }.presentationDragIndicator(.visible)
+        .presentationBackground { Ground() }.presentationDragIndicator(.visible)
     }
     private var side: Double { page ? Gap.page : Gap.wide }
 }

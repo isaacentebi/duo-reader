@@ -55,7 +55,7 @@ struct Claude: Brain {
                 "cache_control": ["type": "ephemeral"],
                 // What Claude thought earlier only counts while its instructions are word for word the same. When a new version
                 // of Folio changes them, those thoughts are let go and the conversation carries on.
-                "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]], "output_config": ["effort": "medium"],
+                "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]], "output_config": ["effort": "low"],
                 "context_management": ["edits": [["type": "compact_20260112"]]],
                 "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema] },
                 "messages": messages,
@@ -115,7 +115,7 @@ struct ChatGPT: Brain {
         while true {
             let request = try post("\(Self.api)/responses", ["Authorization": "Bearer \(try await Accounts.shared.chatGPTToken())"], [
                 "model": model, "instructions": system, "input": messages, "store": false, "stream": true,
-                "include": ["reasoning.encrypted_content"], "prompt_cache_key": book,
+                "include": ["reasoning.encrypted_content"], "reasoning": ["effort": "low"], "prompt_cache_key": book,
                 "context_management": [["type": "compaction", "compact_threshold": 200_000]],
                 "tools": [["type": "namespace", "name": "book", "description": "Look things up in the book being read.",
                            "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema] }]],

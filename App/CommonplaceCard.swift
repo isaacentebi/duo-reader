@@ -13,7 +13,6 @@ struct PassageCard: View {
     let passage: Commonplace.Passage, shape: Shape
     private var words: String { passage.words.replacing("\n", with: " ") }
 
-    private static let grain = UIImage(cgImage: UIImage(contentsOfFile: Bundle.main.path(forResource: "grain", ofType: "png", inDirectory: "Web")!)!.cgImage!, scale: 4, orientation: .up)
     /// The largest that fits is the one that's used. Large type is set close, small type is given room.
     private static let cuts: [Cut] = [47, 45, 43, 40, 37, 34, 31, 28.5, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.17 : s > 21 ? 1.26 : 1.38)).rounded()) }
     private static let left: CGFloat = 46, right: CGFloat = 34
@@ -43,8 +42,6 @@ struct PassageCard: View {
         .frame(width: shape.size.width, height: shape.size.height)
         .background {
             desk.look.paper.color
-                .overlay { if !desk.look.night { Image(uiImage: Self.grain).resizable(resizingMode: .tile).interpolation(.none).blendMode(.multiply).opacity(0.34) } }
-                .overlay { Gutter().frame(width: shape.size.width).offset(x: -shape.size.width / 2) }
         }
         .clipped()
     }
@@ -98,7 +95,7 @@ struct SharePassage: View {
         }
         .padding(.horizontal, Gap.wide).padding(.top, close == nil ? 40 : 2).padding(.bottom, Gap.step)
         .foregroundStyle(desk.look.ink.color)
-        .presentationDetents([.large]).presentationBackground { Leaf() }.presentationDragIndicator(.visible)
+        .presentationDetents([.large]).presentationBackground { Ground() }.presentationDragIndicator(.visible)
         .task(id: shape) {
             guard let image = PassageCard.picture(passage, shape, desk) else { return }
             let file = URL.temporaryDirectory.appending(path: "\(passage.author), \(passage.item.title) \(shape.rawValue).png".replacing("/", with: " "))

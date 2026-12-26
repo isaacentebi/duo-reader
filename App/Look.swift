@@ -55,8 +55,6 @@ nonisolated struct Look: Codable, Equatable {
     var select: RGB { RGB(palette.5).lit(warmth) }
     /// Red words on the dark bar.
     var lit: RGB { night ? RGB(0x9E3118) : RGB(0xF09A7D).lit(warmth * 0.5) }
-    /// A sheet lying on the page: the same paper, a shade nearer the lamp.
-    var leaf: RGB { night ? paper.mix(ink, 0.075) : paper.mix(RGB(0xFFFFFF), 0.35) }
 
     static var saved: Look {
         get { UserDefaults.standard.data(forKey: "look").flatMap { try? JSONDecoder().decode(Look.self, from: $0) } ?? Look() }
@@ -69,40 +67,10 @@ nonisolated struct Look: Codable, Equatable {
     init() { Task { WebPages.warm() } }
 }
 
-/// What the glass is like. The Duo's inner screen is etched matte and scales its picture to fit the panel; the outer
-/// one is glossy and shows every pixel exactly.
-enum Glass { static func matte(_ screen: UIScreen) -> Bool { UIDevice.current.userInterfaceIdiom == .phone && min(screen.bounds.width, screen.bounds.height) > 600 } }
-
-/// The paper. On glossy glass it gets the faint tooth e-ink has, one grain to a pixel. The matte screen has its own.
-struct Paper: View {
+/// What everything stands on: one flat colour, edge to edge.
+struct Ground: View {
     @Environment(Desk.self) private var desk
-    @Environment(\.horizontalSizeClass) private var width
-    @State private var matte = false
-    private static let grain = UIImage(cgImage: UIImage(contentsOfFile: Bundle.main.path(forResource: "grain", ofType: "png", inDirectory: "Web")!)!.cgImage!, scale: 3, orientation: .up)
-    var body: some View {
-        desk.look.paper.color
-            .overlay { if !matte, !desk.look.night { Image(uiImage: Self.grain).resizable(resizingMode: .tile).interpolation(.none).blendMode(.multiply).opacity(0.34) } }
-            .background { ScreenReader(matte: $matte) }
-            .ignoresSafeArea()
-    }
-}
-
-/// A sheet laid over the page. At night it needs a little light of its own or its edge disappears.
-struct Leaf: View {
-    @Environment(Desk.self) private var desk
-    var body: some View { desk.look.leaf.color.ignoresSafeArea() }
-}
-
-struct ScreenReader: UIViewRepresentable {
-    @Binding var matte: Bool
-    final class Probe: UIView {
-        var tell: (Bool) -> Void = { _ in }
-        override func didMoveToWindow() { super.didMoveToWindow(); look() }
-        override func layoutSubviews() { super.layoutSubviews(); look() }
-        func look() { guard let screen = window?.windowScene?.screen else { return }; let m = Glass.matte(screen); DispatchQueue.main.async { self.tell(m) } }
-    }
-    func makeUIView(context _: Context) -> Probe { Probe() }
-    func updateUIView(_ v: Probe, context _: Context) { v.tell = { if matte != $0 { matte = $0 } }; v.look() }
+    var body: some View { desk.look.paper.color.ignoresSafeArea() }
 }
 
 /// The reading light. iPhones dim the last stretch by pulsing the panel, which some eyes feel, so below about a third

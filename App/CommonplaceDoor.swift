@@ -41,7 +41,7 @@ struct CommonplaceCover: View {
             }
             .foregroundStyle(desk.look.ink.color)
         }
-        .background(desk.look.leaf.color)
+        .background(desk.look.paper.color)
         .overlay { Rectangle().strokeBorder(desk.look.ink.color.opacity(0.22), lineWidth: 0.5) }
         .contentShape(.rect)
     }

@@ -31,7 +31,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     /// Sheets of light over the page. At night the first turns white paper black, the second gives the words their ink and the
     /// third lifts the black to the colour of the paper. By day one is enough, and gives the paper its colour.
     private let negative = UIView(), tint = UIView(), lift = UIView()
-    private var hand: Turner!, look = Look()
+    private var look = Look()
     let view = UIView()
     private var drawn: [PDFAnnotation] = []
     private var spoken: PDFAnnotation?
@@ -54,16 +54,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.delegate = self
         pdf.addGestureRecognizer(tap)
-        hand = Turner(view, reader)
-        hand.free = { [pdf] in pdf.currentSelection == nil && pdf.scaleFactor <= pdf.scaleFactorForSizeToFit * 1.05 }
-        hand.now = { [weak self] in self?.photo() }
-        hand.photo = hand.now
-        hand.flip = { [weak self, pdf] on in
-            guard let self, on ? pdf.canGoToNextPage : pdf.canGoToPreviousPage else { return false }
-            await turn(on)
-            try? await Task.sleep(for: .milliseconds(90))       // PDFKit draws the page a moment after it says it has
-            return true
-        }
+        pdf.usePageViewController(true)
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: .PDFViewPageChanged, object: pdf)
     }
@@ -78,7 +69,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
     }
-    private func photo() -> CGImage? { UIGraphicsImageRenderer(bounds: view.bounds).image { _ in view.drawHierarchy(in: view.bounds, afterScreenUpdates: false) }.cgImage }
     @objc private func moved() {
         // Links still work; they just lose the coloured boxes LaTeX draws around them.
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
@@ -111,7 +101,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         lift.backgroundColor = UIColor(look.paper.color)
         negative.isHidden = !look.night; lift.isHidden = !look.night
         pdf.overrideUserInterfaceStyle = .light
-        hand.look = look; hand.sheet = sheet
         if self.look.rubric != look.rubric || !placed { self.look = look; reader.map { paint($0.item.marks) } }
         if self.sheet != sheet || !placed {
             self.sheet = sheet

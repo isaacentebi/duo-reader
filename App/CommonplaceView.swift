@@ -65,13 +65,13 @@ struct CommonplaceView: View {
             if width == .regular, geo.size.width > 760 { spread(geo.size.width) } else { single(geo.size.width, columns: width == .regular ? 2 : 1) }
         }
         .ignoresSafeArea(.container)
-        .background { Paper() }
+        .background { Ground() }
         .environment(volume)
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)
         .preferredColorScheme(desk.look.night ? .dark : .light)
         .fullScreenCover(item: $volume.reader, onDismiss: { WebPages.rest(); book.weaveIfNeeded() }) { ReaderScreen(reader: $0) }
-        .over($volume.sharing) { SharePassage(passage: $0, close: $1) }
+        .over($volume.sharing) { passage, _, close in SharePassage(passage: passage, close: close) }
         .over($volume.settings, gone: { book.weaveIfNeeded() }) { SettingsView(close: $0) }
     }
 
@@ -93,7 +93,6 @@ struct CommonplaceView: View {
             } else {
                 ZStack { right.transition(.opacity) }.frame(width: measure).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Self.outer)
             }
-            Gutter().frame(width: whole).ignoresSafeArea()
         }
         .environment(\.measure, measure)
         .onChange(of: first?.id, initial: true) { if !leading { volume.lead = first?.id } }.onDisappear { if volume.reader == nil { volume.lead = nil } }
@@ -160,7 +159,7 @@ struct CommonplaceView: View {
         @Environment(Desk.self) private var desk
         let measure: CGFloat
         func body(content: Content) -> some View {
-            content.frame(width: measure).environment(\.measure, measure).frame(maxWidth: .infinity, maxHeight: .infinity).background { Paper() }.foregroundStyle(desk.look.ink.color)
+            content.frame(width: measure).environment(\.measure, measure).frame(maxWidth: .infinity, maxHeight: .infinity).background { Ground() }.foregroundStyle(desk.look.ink.color)
                 .ignoresSafeArea(.container).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
         }
     }

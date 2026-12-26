@@ -1,5 +1,5 @@
-// The page engine. A book is a list of sections (chapters). Each is laid out in columns, one column per page, and
-// turning the page slides the columns. Places are (section, character offset), so they survive any change of layout.
+// The page engine. A book is a list of sections (chapters). Each is laid out in columns, one column per page, and the
+// chapters lie side by side in one long strip that the iPhone itself scrolls, a screen at a time. Places are (section, character offset), so they survive any change of layout.
 const F = {}
 const root = document.documentElement
 const stage = document.getElementById('stage')
@@ -620,12 +620,62 @@ function offsetOf(s, node, o) {
 
 // ---------- showing ----------
 
+// Where each chapter lies along the strip. The one you're in, and those either side of it, once they're ready. Nothing on
+// the strip ever moves while you're on it; after a jump it starts again from the middle.
+const placed = new Map(), MIDDLE = 300, LONG = 900
+const screen_ = () => up * stride(), screens = s => Math.ceil(s.cols / up)
+
+function lay(s, at) {
+  placed.set(s.i, at)
+  s.el.style.left = `${at * screen_()}px`; s.el.style.width = `${screens(s) * screen_()}px`
+  s.el.classList.add('on')
+}
+function neighbours() {
+  const s = ready.get(here.section), at = placed.get(here.section)
+  if (!s || at === undefined) return
+  const before = [...placed.keys()].join()
+  for (const i of [...placed.keys()]) if (Math.abs(i - s.i) > 1 || !ready.has(i)) { placed.delete(i); ready.get(i)?.el.classList.remove('on') }
+  const next = ready.get(s.i + 1), prev = ready.get(s.i - 1)
+  if (next && !placed.has(next.i)) lay(next, at + screens(s))
+  if (prev && !placed.has(prev.i)) lay(prev, at - screens(prev))
+  // How far the finger can go.
+  const from = prev ? placed.get(prev.i) : at, to = next ? placed.get(next.i) + screens(next) : at + screens(s)
+  post('strip', { from, to: to - 1 })
+  if (back || before !== [...placed.keys()].join()) paint()
+}
+
 // Puts a page in front of you, now.
 function put(s, col, offset) {
   here = { section: s.i, col: Math.floor(col / up) * up, offset }
-  for (const other of stage.children) other.classList.toggle('on', other === s.el)
-  s.flow.style.transform = s.under.style.transform = `translate(${-here.col * stride()}px)`       // not translate3d, which clips what hangs past the last page
-  paint()
+  let at = placed.get(s.i)
+  if (at === undefined || at < 40 || at + screens(s) > LONG - 40) {
+    for (const i of placed.keys()) ready.get(i)?.el.classList.remove('on')
+    placed.clear()
+    stage.style.width = `${Math.max(LONG, MIDDLE + screens(s) + 200) * screen_()}px`
+    lay(s, at = MIDDLE)
+    paint()
+  }
+  scrollTo((at + here.col / up) * screen_(), 0)
+  neighbours()
+}
+
+// The finger has carried another page on to the screen.
+F.at = k => {
+  for (const [i, at] of placed) {
+    const s = ready.get(i), col = (k - at) * up
+    if (!s || col < 0 || col >= screens(s) * up) continue
+    if (i === here.section && col === here.col) return
+    here = { section: i, col }
+    turned = true
+    settle(s)
+    return
+  }
+}
+let flips = 0, busy = 0, turned = false
+// Everything else about a new page waits until you've seen it.
+function settle(s) {
+  const mine = ++flips
+  requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(s); neighbours(); tidy(s.i) } }))
 }
 
 async function show(i, place) {
@@ -637,8 +687,7 @@ async function show(i, place) {
   return true
 }
 
-// A tap turns the page inside the tap itself. Everything else about it waits until you've seen it.
-let flips = 0, busy = 0, turned = false
+// A tap turns the page inside the tap itself.
 function flip(forward) {
   const s = ready.get(here.section)
   if (busy || !s) return forward ? F.next() : F.prev()
@@ -651,8 +700,7 @@ function flip(forward) {
   }
   put(to, col)
   turned = true
-  const mine = ++flips
-  requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(to); tidy(to.i) } }))
+  settle(to)
 }
 
 function report(s) {
@@ -669,9 +717,9 @@ function tidy(i) {
       if (Math.abs(k - i) <= 1 || k === beingCounted) continue
       const old = await live.get(k)
       if (Math.abs(k - here.section) <= 1 || here.section !== i) continue
-      old.el.remove(); live.delete(k); ready.delete(k); hurry.delete(k)
+      old.el.remove(); live.delete(k); ready.delete(k); hurry.delete(k); placed.delete(k)
     }
-    for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) await section(k, true)
+    for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) { await section(k, true); neighbours() }
   }, 60)
 }
 
@@ -679,6 +727,7 @@ async function layout() {
   if (!book) return
   // The chapter you're looking at first; its neighbours are set again when they're next needed.
   ++flips
+  placed.clear()
   for (const [k, p] of live) if (k !== here.section) { live.delete(k); ready.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
   await show(here.section, { offset: here.offset })
@@ -693,7 +742,7 @@ const type = Promise.all(["400 18px 'EB Garamond'", "italic 400 18px 'EB Garamon
 F.open = async (b, place, look, m) => {
   await type
   book = b; marks = m
-  stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear()
+  stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear(); placed.clear()
   style(look)
   shape = mould(look)
   return show(Math.min(place.section, b.spine.length - 1), { offset: place.offset })
@@ -713,7 +762,7 @@ const mould = ({ vars, even }) => [3, even, ...['--size', '--line', '--font', '-
 F.look = async look => {
   style(look)
   const now = mould(look)
-  if (now === shape) return show(here.section, { offset: here.offset })
+  if (now === shape) { placed.clear(); return show(here.section, { offset: here.offset }) }
   shape = now
   await layout()
   return true
@@ -773,12 +822,12 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)'), SOFT = 9
 
 F.marks = m => {
   const old = new Set(marks.map(k => k.id)), now = new Set(m.map(k => k.id))
-  const fresh = old.size || m.length === 1 ? m.filter(k => !old.has(k.id) && !k.talk && k.section === here.section) : []
-  const gone = marks.filter(k => !now.has(k.id) && !k.talk && k.section === here.section)
+  const fresh = old.size || m.length === 1 ? m.filter(k => !old.has(k.id) && k.section === here.section && !marks.some(p => p.id === 'pen' && p.start === k.start && p.end === k.end)) : []
+  const gone = marks.filter(k => k.id !== 'pen' && !now.has(k.id) && k.section === here.section)
   marks = m
   for (const k of fresh) if (!calm.matches) soak(k)
   paint()
-  if (gone.length && !calm.matches) drain(gone); else if (!fresh.length) post('still')
+  if (gone.length && !calm.matches) drain(gone)
 }
 F.press = id => { pressed = id; step() }
 
@@ -787,7 +836,7 @@ function soak(m) {
   soaking.set(m.id, m.start)
   const step = () => {
     const t = (performance.now() - began) / 1000 * speed
-    if (t >= far || !marks.some(k => k.id === m.id)) { soaking.delete(m.id); post('still') }
+    if (t >= far || !marks.some(k => k.id === m.id)) soaking.delete(m.id)
     else { soaking.set(m.id, m.start + t); requestAnimationFrame(step) }
     rub()
   }
@@ -799,7 +848,7 @@ function drain(gone) {
   const ranges = gone.map(m => range(s, m.start, m.end))
   CSS.highlights.set('damp', new Highlight(...ranges))
   setTimeout(() => { CSS.highlights.delete('damp'); CSS.highlights.set('faint', new Highlight(...ranges)) }, 80)
-  setTimeout(() => { CSS.highlights.delete('faint'); post('still') }, 170)
+  setTimeout(() => CSS.highlights.delete('faint'), 170)
 }
 
 // Touch a mark, or arrive at a passage, and the rest of the page steps back to leave those words standing. While the book is
@@ -813,12 +862,11 @@ function step() {
   if (stepping) return
   stepping = true
   const next = () => {
-    const on = standing(), goal = !on ? 0 : on === saying ? 3 : BACK
+    const on = standing(), goal = !on ? 0 : on === saying ? 2 : BACK
     back = calm.matches ? goal : back + Math.sign(goal - back)
     rest()
     if (back !== goal) return setTimeout(next, 34)
     stepping = false
-    post('still')
   }
   next()
 }
@@ -833,7 +881,7 @@ function rest() {
   // Everything on the page but the words left standing.
   const away = (to, a, b) => { for (const [x, y] of [[a, Math.min(b, stood.start)], [Math.max(a, stood.end), b]]) if (y > x) to.push(range(s, x, y)) }
   let at = from
-  for (const m of marks.filter(m => m.section === s.i && !m.talk && m.end > from && m.start < to).sort((a, b) => a.start - b.start)) {
+  for (const m of marks.filter(m => m.section === s.i && m.end > from && m.start < to).sort((a, b) => a.start - b.start)) {
     away(ink, at, m.start); away(red, Math.max(at, m.start), Math.min(to, m.end))
     at = Math.max(at, m.end)
   }
@@ -846,22 +894,24 @@ const inks = document.head.appendChild(document.createElement('style'))
 function reds(ink, red, paper) {
   const n = c => c.match(/[\d.]+/g).map(Number), mix = (a, b, t) => `rgb(${n(a).map((v, i) => Math.round(v + (n(b)[i] - v) * t)).join()})`
   const rules = { rubric: red, damp: mix(ink, red, .66), faint: mix(ink, red, .33) }
-  for (let k = 1; k <= BACK; k++) { rules[`back${k}`] = mix(ink, paper, k / BACK * .62); rules[`far${k}`] = mix(red, paper, k / BACK * .55) }
+  for (let k = 1; k <= BACK; k++) { rules[`back${k}`] = mix(ink, paper, k / BACK * .78); rules[`far${k}`] = mix(red, paper, k / BACK * .7) }
   inks.textContent = Object.entries(rules).map(([k, v]) => `::highlight(${k}) { color: ${v} }`).join('\n')
 }
 
+const reach = () => [...placed.keys()].map(i => ready.get(i)).filter(Boolean)
+
 function rub() {
-  const s = ready.get(here.section)
-  if (!s) return
   const dry = [], damp = [], faint = []
-  for (const l of s.flow.querySelectorAll('.l.red')) l.classList.remove('red')
-  for (const m of marks) {
-    if (m.section !== s.i || m.talk) continue
-    const at = soaking.get(m.id) ?? m.end + SOFT * 2, a = Math.max(m.start, Math.min(m.end, at - SOFT * 2)), b = Math.max(m.start, Math.min(m.end, at - SOFT)), c = Math.min(m.end, at)
-    if (a > m.start) dry.push(range(s, m.start, a))
-    if (b > a) damp.push(range(s, a, b))
-    if (c > b) faint.push(range(s, b, c))
-    for (const h of s.hyphens) if (h.at > m.start && h.at <= a) h.line.classList.add('red')
+  for (const s of reach()) {
+    for (const l of s.flow.querySelectorAll('.l.red')) l.classList.remove('red')
+    for (const m of marks) {
+      if (m.section !== s.i) continue
+      const at = soaking.get(m.id) ?? m.end + SOFT * 2, a = Math.max(m.start, Math.min(m.end, at - SOFT * 2)), b = Math.max(m.start, Math.min(m.end, at - SOFT)), c = Math.min(m.end, at)
+      if (a > m.start) dry.push(range(s, m.start, a))
+      if (b > a) damp.push(range(s, a, b))
+      if (c > b) faint.push(range(s, b, c))
+      for (const h of s.hyphens) if (h.at > m.start && h.at <= a) h.line.classList.add('red')
+    }
   }
   CSS.highlights.set('rubric', new Highlight(...dry))
   if (soaking.size) { CSS.highlights.set('damp', new Highlight(...damp)); CSS.highlights.set('faint', new Highlight(...faint)) }
@@ -884,28 +934,29 @@ function linesOf(s, start, end) {
 }
 
 function paint() {
-  const s = ready.get(here.section)
-  if (!s) return
   rub()
   if (back) rest()
-  const out = document.createDocumentFragment(), wide = stride(), text = wide - gap()
-  for (const m of marks) {
-    if (m.section !== s.i) continue
-    // What you asked about has a line under it.
-    if (m.talk) for (const { y, l, r, h } of linesOf(s, m.start, m.end)) {
-      const i = document.createElement('i')
-      i.style.cssText = `left:${l}px;width:${r - l}px;top:${y + h * .36}px`
-      out.append(i)
+  const wide = stride()
+  for (const s of reach()) {
+    const out = document.createDocumentFragment()
+    for (const m of marks) {
+      if (m.section !== s.i) continue
+      // What you asked about has a line under it.
+      if (m.talk) for (const { y, l, r, h } of linesOf(s, m.start, m.end)) {
+        const i = document.createElement('i')
+        i.style.cssText = `left:${l}px;width:${r - l}px;top:${y + h * .36}px`
+        out.append(i)
+      }
+      if (!m.tie) continue
+      // A point in the margin: something elsewhere speaks to this, or you wrote beside it.
+      const first = linesOf(s, m.start, Math.min(m.end, m.start + 60))[0]
+      if (!first) continue
+      const dot = document.createElement('b')
+      dot.style.cssText = `top:${first.y - 2.5}px;left:${Math.floor((first.l + 8) / wide) * wide - 18}px`
+      out.append(dot)
     }
-    if (!m.tie) continue
-    // A point in the outer margin: something elsewhere speaks to this, or you wrote beside it.
-    const first = linesOf(s, m.start, Math.min(m.end, m.start + 60))[0]
-    if (!first) continue
-    const page = Math.floor((first.l + 8) / wide), dot = document.createElement('b')
-    dot.style.cssText = `top:${first.y - 2.5}px;left:${up === 2 && page % 2 ? page * wide + text + 13 : page * wide - 18}px`
-    out.append(dot)
+    s.under.replaceChildren(out)
   }
-  s.under.replaceChildren(out)
 }
 
 F.say = async (i, start, end) => {
@@ -922,15 +973,6 @@ F.flash = async (i, start, end) => {
   back = BACK
   setTimeout(() => { found = null; step() }, 1500)
   return show(i, { offset: start })
-}
-
-F.selection = async () => {
-  const sel = getSelection()
-  if (!sel.rangeCount || sel.isCollapsed) return null
-  const s = await section(here.section), r = sel.getRangeAt(0), start = offsetOf(s, r.startContainer, r.startOffset), end = offsetOf(s, r.endContainer, r.endOffset)
-  const out = { section: here.section, start, end, text: words(s).slice(start, end).trim() }
-  sel.removeAllRanges()
-  return out
 }
 
 F.visible = async () => {
@@ -977,33 +1019,74 @@ function said(el) {
   return el ? read(el).replace(/\s+/g, ' ').trim() : ''
 }
 
-// Words are being chosen. Once they stop changing, say where they are, so what you can do with them can appear beside them.
-let choosing = 0
-document.addEventListener('selectionchange', () => {
-  const sel = getSelection(), on = !sel.isCollapsed && !!sel.toString().trim()
-  clearTimeout(choosing)
-  post('selecting', { on })
-  if (!on) return
-  choosing = setTimeout(() => {
-    if (getSelection().isCollapsed) return
-    const boxes = [...getSelection().getRangeAt(0).getClientRects()].filter(b => b.width > 1 && b.right > 0 && b.left < innerWidth)
-    if (!boxes.length) return
-    const x = Math.min(...boxes.map(b => b.left)), y = Math.min(...boxes.map(b => b.top)), r = Math.max(...boxes.map(b => b.right)), b = Math.max(...boxes.map(b => b.bottom))
-    post('chosen', { x, y, w: r - x, h: b - y })
-  }, 260)
-})
+// Rest a finger on a word and it turns red; draw it along and the red follows, word by word. Lift it and that's a highlight.
+// While one is standing, take hold of either end to move it.
+let pen = null, resting = 0, lifted = 0, down = null
+const letter = /[\p{L}\p{N}\p{M}’'\-]/u
 
-document.addEventListener('copy', async e => {
-  const s = await section(here.section), r = getSelection().getRangeAt(0)
-  webkit.messageHandlers.folio.postMessage({ type: 'copy', text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
-})
+function wordAt(x, y) {
+  const at = document.caretRangeFromPoint(x, y), s = ready.get(+at?.startContainer.parentElement?.closest('.section')?.dataset.section)
+  if (!s || at.startContainer.nodeType !== 3 || !s.starts.has(at.startContainer)) return null
+  const t = s.text ??= words(s), o = Math.min(offsetOf(s, at.startContainer, at.startOffset), t.length - 1)
+  let a = o, b = o
+  if (!letter.test(t[a] ?? '') && letter.test(t[a - 1] ?? '')) a = b = a - 1
+  while (a > 0 && letter.test(t[a - 1])) a--
+  while (b < t.length && letter.test(t[b])) b++
+  return b > a ? { s, a, b } : null
+}
+function draw(x, y) {
+  const w = wordAt(x, y)
+  if (!w || w.s !== pen.s) return
+  const start = Math.min(pen.a, w.a), end = Math.max(pen.b, w.b)
+  if (pen.mark && start === pen.mark.start && end === pen.mark.end) return
+  pen.mark = { id: 'pen', section: pen.s.i, start, end, talk: false, tie: false }
+  marks = [...marks.filter(m => m.id !== 'pen' && m.id !== pen.was), pen.mark]
+  if (pen.was) stood = pen.mark
+  rub(); if (back) rest()
+}
+const box = (s, m) => {
+  const f = s.flow.getBoundingClientRect(), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth + 1)
+  const top = Math.min(...on.map(b => b.y - b.h / 2)), bottom = Math.max(...on.map(b => b.y + b.h / 2)), left = Math.min(...on.map(b => b.l)), right = Math.max(...on.map(b => b.r))
+  return { x: f.left + left, y: f.top + top, w: right - left, h: bottom - top }
+}
 
-// Touching away from chosen words only lets go of them. (By the time a click arrives they're already let go.)
-let chosen = false
-document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
+document.addEventListener('touchstart', e => {
+  clearTimeout(resting)
+  const t = e.touches[0]
+  down = { x: t.clientX, y: t.clientY }
+  if (e.touches.length > 1) return
+  const m = marks.find(m => m.id === pressed), s = m && ready.get(m.section)
+  if (s) {
+    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end).sort((a, b) => Math.round((a.l - b.l) / stride()) || a.y - b.y)
+    const near = (x, y) => Math.hypot(t.clientX - f.left - x, t.clientY - f.top - y) < 34
+    const end = near(l.at(-1).r, l.at(-1).y), start = !end && near(l[0].l, l[0].y)
+    // The end you didn't take stays where it is.
+    if (start || end) { const w = start ? { a: m.end - 1, b: m.end } : { a: m.start, b: m.start + 1 }; pen = { s, ...w, was: m.id, mark: null }; return }
+  }
+  if (held) return
+  resting = setTimeout(() => {
+    const w = wordAt(down.x, down.y)
+    if (!w) return
+    pen = w
+    post('pen')
+    draw(down.x, down.y)
+  }, 190)
+}, { passive: true })
+document.addEventListener('touchmove', e => {
+  const t = e.touches[0]
+  if (pen) { e.preventDefault(); return draw(t.clientX, t.clientY) }
+  if (Math.hypot(t.clientX - down.x, t.clientY - down.y) > 9) clearTimeout(resting)
+}, { passive: false })
+for (const over of ['touchend', 'touchcancel']) document.addEventListener(over, () => {
+  clearTimeout(resting)
+  if (!pen) return
+  const { s, mark, was } = pen
+  pen = null; lifted = performance.now()
+  if (mark) post('drawn', { section: s.i, start: mark.start, end: mark.end, text: (s.text ??= words(s)).slice(mark.start, mark.end), was: was ?? '', ...box(s, mark) })
+})
 
 document.addEventListener('click', async e => {
-  if (chosen || !getSelection().isCollapsed) { chosen = false; return }
+  if (performance.now() - lifted < 400) return
   const s = ready.get(here.section)
   if (!s) return
   const note = e.target.closest('.ltx_note_mark')
@@ -1032,9 +1115,7 @@ document.addEventListener('click', async e => {
     const o = offsetOf(s, at.startContainer, at.startOffset)
     const m = marks.find(m => m.section === s.i && m.start <= o && o <= m.end)
     if (m && !held) {
-      const f = s.flow.getBoundingClientRect(), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth)
-      const top = f.top + Math.min(...on.map(b => b.y - b.h / 2)), bottom = f.top + Math.max(...on.map(b => b.y + b.h / 2)), left = f.left + Math.min(...on.map(b => b.l)), right = f.left + Math.max(...on.map(b => b.r))
-      return post('mark', { id: m.id, x: left, y: top, w: right - left, h: bottom - top })
+      return post('mark', { id: m.id, ...box(s, m) })
     }
   }
   // Kindle's map: the top opens the controls, the left edge goes back, everywhere else goes on.

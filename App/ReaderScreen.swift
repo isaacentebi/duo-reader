@@ -19,45 +19,43 @@ struct ReaderScreen: View {
             let fold = geo.reservedRegions(kind: .division).first?.frame
             // Set down like a laptop, the page stands above the fold and the conversation lies below it.
             let laptop = inner && !wide && fold != nil
-            let beside = inner && (reader.talking || laptop)
-            let seam = wide ? size.width / 2 : (fold.map { $0.midY + edge.top } ?? size.height * 0.56)
-            let page = CGSize(width: beside && wide ? seam : size.width, height: beside && !wide ? seam : size.height)
-            // The outer camera sits in a corner. The running head shares its line, so the text can have the full width below.
+            let seam = fold.map { $0.midY + edge.top } ?? size.height * 0.56
+            let page = CGSize(width: size.width, height: laptop ? seam : size.height), half = size.width / 2
+            // The outer camera sits in a corner. The first line of the page starts below it.
             let camera = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.map(\.maxY).min()
-            let sheet = sheet(page: page, edge: edge, camera: camera, inner: inner, wide: wide, spread: wide && !beside, stacked: beside && !wide)
+            let sheet = sheet(page: page, edge: edge, camera: camera, inner: inner, wide: wide, stacked: laptop)
+            // The answer takes the other side of the fold from the words it's about.
+            let left = wide && (reader.about?.midX ?? 0) > half
 
             ZStack(alignment: .topLeading) {
-                Paper()
+                Ground()
                 PageHost(pages: reader.pages, look: desk.look, sheet: sheet)
                     .frame(width: page.width, height: page.height)
                     .opacity(reader.ready && reader.plate == nil ? 1 : 0).animation(Motion.settle, value: reader.ready)
-                margins(sheet, page: page)
-                if wide { Gutter().frame(width: size.width, height: size.height) }
-                if let plate = reader.plate {
-                    Group { if plate == .title { TitlePlate(item: reader.item, spread: sheet.pages == 2) } else { EndPlate(item: reader.item, spread: sheet.pages == 2) } }
-                        .frame(width: page.width, height: page.height).contentShape(.rect)
-                        .onTapGesture { withAnimation(Motion.carry) { reader.plate = nil } }
-                        .gesture(Pull { _ in withAnimation(Motion.carry) { reader.plate = nil } })
-                        .overlay(alignment: .topLeading) { IconButton("Library", "chevron.backward", quiet: true, action: close).padding(.leading, sheet.left - 16).frame(height: sheet.top) }
-                        .transition(.opacity)
+                Group {
+                    if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width).offset(x: wide ? half : 0) } else { Foot(reader: reader, sheet: sheet) }
                 }
-                if let chosen = reader.chosen, reader.held == nil {
-                    ChoiceBar(reader: reader).modifier(Beside(spot: chosen, page: page, above: true)).transition(.opacity.combined(with: .scale(scale: 0.95)))
-                }
+                .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(reader.ready && reader.plate == nil ? 1 : 0)
                 if let held = reader.held {
-                    MarkSlip(reader: reader, held: held).id(held.mark.id)
-                        .modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: page.height - keyboard)))
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: held.at.midY < page.height * 0.5 ? .top : .bottom)))
+                    MarkWords(reader: reader, held: held, size: page, sheet: sheet, spread: wide, keyboard: keyboard).id(held.mark.id).transition(.opacity.animation(Motion.settle))
                 }
-                if beside {
-                    TalkView(reader: reader, closable: !laptop, sheet: wide ? sheet : nil)
-                        .padding(wide ? .trailing : [], edge.trailing)
-                        .padding(.bottom, keyboard > 0 ? keyboard : wide ? 0 : edge.bottom)
-                        .padding(wide ? .top : [], wide ? edge.top : 0)
-                        .frame(width: wide ? size.width - seam : size.width, height: wide ? size.height : size.height - seam)
-                        .offset(x: wide ? seam : 0, y: wide ? 0 : seam)
+                if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen, page: page, above: true)).transition(.opacity) }
+                if reader.chrome { PageMenu(reader: reader, sheet: sheet, size: page, spread: wide, panel: $panel, close: close).frame(width: page.width, height: page.height).transition(.opacity.animation(Motion.settle)) }
+                if let plate = reader.plate {
+                    Group { if plate == .title { TitlePlate(item: reader.item, sheet: sheet) } else { EndPlate(reader: reader, sheet: sheet) } }
+                        .frame(width: page.width, height: page.height).contentShape(.rect)
+                        .onTapGesture { withAnimation(Motion.settle) { reader.plate = nil } }
+                        .gesture(Pull { _ in withAnimation(Motion.settle) { reader.plate = nil } })
+                        .overlay(alignment: .bottomLeading) { Say("Library", action: close).padding(.leading, sheet.left).padding(.bottom, 24) }
                         .transition(.opacity)
                 }
+                if laptop {
+                    TalkView(reader: reader, sheet: sheet, beside: false, laid: true).padding(.bottom, keyboard).frame(width: size.width, height: size.height - seam).background { Ground() }.offset(y: seam)
+                } else if reader.talking {
+                    let part = CGSize(width: wide ? half : size.width, height: size.height)
+                    Uncover(from: left ? .trailing : .leading, size: part, close: reader.fold) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.offset(x: wide && !left ? half : 0)
+                }
+                if !laptop, reader.talking || reader.folded { InTheFold(reader: reader).position(x: wide ? half : 2, y: size.height / 2).transition(.opacity) }
             }
             .ignoresSafeArea()
         }
@@ -83,32 +81,14 @@ struct ReaderScreen: View {
 
     private func close() { reader.close(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() }
 
-    @ViewBuilder private func margins(_ sheet: Sheet, page: CGSize) -> some View {
-        let quiet = reader.ready && reader.plate == nil && !reader.turning && !reader.chrome
-        ZStack {
-            Head(reader: reader, sheet: sheet).opacity(quiet ? 1 : 0)
-            TopControls(reader: reader, sheet: sheet, panel: $panel, close: close).opacity(reader.chrome ? 1 : 0).allowsHitTesting(reader.chrome)
-        }
-        .frame(width: page.width, height: sheet.top)
-        ZStack {
-            Foot(reader: reader, sheet: sheet).opacity(quiet && !reader.narrator.on ? 1 : 0)
-            BottomControls(reader: reader, sheet: sheet).opacity(reader.chrome ? 1 : 0).allowsHitTesting(reader.chrome)
-            if reader.narrator.on, !reader.chrome { NarratorBar(reader: reader).offset(x: sheet.pages == 2 ? page.width / 4 : 0).transition(.opacity) }
-        }
-        .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom)
-    }
-
-    /// The page: a comfortable line length, clear of the camera on the outer screen and of the curve at the fold inside.
-    private func sheet(page: CGSize, edge: EdgeInsets, camera: CGFloat?, inner: Bool, wide: Bool, spread: Bool, stacked: Bool) -> Sheet {
-        let across = spread ? page.width / 2 : page.width
+    /// The page: a comfortable line, in the middle of its half of the phone. Both screens set the same line, 395.5 points,
+    /// so folding the phone doesn't move a single word.
+    private func sheet(page: CGSize, edge: EdgeInsets, camera: CGFloat?, inner: Bool, wide: Bool, stacked: Bool) -> Sheet {
+        let across = wide ? page.width / 2 : page.width
         // A line much past 34 ems is hard to follow back, so extra width becomes margin.
-        let spare = max(0, across - desk.look.size * 34) / 2
-        // Both screens set the same line, 395.5 points, so folding the phone doesn't move a single word. Inside, the two
-        // margins at the fold read as one, which is what makes two columns an open book.
-        let outer = max((inner ? 50 : 35.25) * desk.look.margin, spare), fold = wide ? max(29.5 * desk.look.margin, 24, spare) : outer
+        let side = max((wide ? 40 : inner ? 50 : 35.25) * desk.look.margin, (across - desk.look.size * 34) / 2, 24)
         let top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 24, bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
-        return Sheet(pages: spread ? 2 : 1, left: outer, width: across - outer - fold, gap: wide ? fold * 2 : outer * 2 + 12,
-                     top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66, matte: inner)
+        return Sheet(pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66)
     }
 }
 
@@ -132,25 +112,21 @@ private struct PageHost: UIViewRepresentable {
     func updateUIView(_: UIView, context _: Context) { Task { pages.arrange(look, sheet) } }
 }
 
-/// Where two pages meet. The left page rolls down into the spine and loses the light; the right one rises out of it and
-/// catches some. Closing the phone deepens it, with your hands.
-struct Gutter: View {
+/// The conversation, folded away: a line in the fold, where the phone itself folds. Touch it and it opens; touch it again
+/// and it's gone. It breathes while an answer is being written, and is red once there's one you haven't seen.
+struct InTheFold: View {
     @Environment(Desk.self) private var desk
-    @State private var bend = 0.0
+    let reader: Reader
+    @State private var breath = false
+    @State private var waiting = false
     var body: some View {
-        let depth = 1 + 2.2 * bend, reach = 74 + 60 * bend, night = desk.look.night
-        let shade = night ? Color.black : Color(red: 0.24, green: 0.17, blue: 0.08), light = night ? desk.look.ink.color : .white
-        HStack(spacing: 0) {
-            LinearGradient(stops: Self.fall(shade, peak: (night ? 0.42 : 0.135) * depth), startPoint: .leading, endPoint: .trailing).frame(width: reach)
-            ZStack {
-                LinearGradient(stops: Self.fall(shade, peak: (night ? 0.36 : 0.095) * depth), startPoint: .trailing, endPoint: .leading).frame(width: reach * 0.42).frame(maxWidth: .infinity, alignment: .leading)
-                LinearGradient(stops: [.init(color: light.opacity(0), location: 0.1), .init(color: light.opacity(night ? 0.03 : 0.42), location: 0.55), .init(color: light.opacity(0), location: 1)], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 27).frame(maxWidth: .infinity, alignment: .leading)     // stops short of the words
-            }.frame(width: reach)
+        let busy = reader.companion.busy && !reader.talking
+        Button { reader.talking ? reader.fold() : reader.open(about: reader.about) } label: {
+            Rectangle().fill(waiting && !reader.talking ? desk.look.rubric.color : desk.look.ink.color).frame(width: 4, height: busy && breath ? 104 : 64)
+                .animation(busy ? .easeInOut(duration: 0.8).repeatForever() : Motion.settle, value: breath && busy).frame(width: 44, height: 120).contentShape(.rect)
         }
-        .frame(maxWidth: .infinity).allowsHitTesting(false)
-        .onHingeChange { _, now in bend = now.hinge.map { $0.status == .partiallyOpen ? 1 - min(1, abs($0.angle.degrees) / 180) : 0 } ?? 0 }
+        .buttonStyle(Press()).accessibilityLabel(reader.talking ? "Fold the conversation away" : "Open the conversation")
+        .onChange(of: busy, initial: true) { was, now in if now { breath = true; waiting = true } else { breath = false } }
+        .onChange(of: reader.talking) { if reader.talking { waiting = false } }
     }
-    /// Light doesn't fall off in a straight line across a curve; it goes slowly, then all at once.
-    private static func fall(_ c: Color, peak: Double) -> [Gradient.Stop] { (0...10).map { let t = Double($0) / 10; return .init(color: c.opacity(peak * pow(t, 3.2)), location: t) } }
 }

@@ -30,12 +30,11 @@ struct LibraryView: View {
         GeometryReader { geo in
             let page = Leaflet(geo, inner: width == .regular), now = now
             ZStack(alignment: .topLeading) {
-                Paper()
+                Ground()
                 if page.spread {
                     // Open like a book: what you're in the middle of on the left, everything else on the right.
                     left(now, page).frame(width: page.measure, height: page.size.height).padding(.leading, page.outer)
                     right(now, page).frame(width: page.across, height: page.size.height).offset(x: page.across)
-                    Gutter().frame(width: page.size.width, height: page.size.height)
                 } else {
                     right(now, page).frame(width: page.across, height: page.size.height)
                 }

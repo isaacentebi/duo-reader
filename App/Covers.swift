@@ -117,7 +117,7 @@ extension Jacket {
     enum Stock { case book, article, paper }
     init(author: String = "", title: String = "", source: String = "", stock: Stock, look: Look, ruled: Double = 8) {
         let ground = switch stock {
-        case .book: look.leaf
+        case .book: look.paper
         case .article: look.paper.mix(look.ink, look.night ? 0.13 : 0.12)
         case .paper: look.night ? look.paper.mix(look.ink, 0.27) : look.ink
         }

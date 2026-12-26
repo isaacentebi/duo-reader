@@ -1,71 +1,79 @@
 import SwiftUI
 
-/// Touch a highlight and this rises beside it: your note, what the passage speaks to in other books, and what you can do.
-struct MarkSlip: View {
+/// Touch a highlight, or finish drawing one, and the rest of the page steps back. What you can do with it is said in the
+/// space that makes: across the fold when the phone is open, beside the words when it's closed.
+struct MarkWords: View {
     @Environment(Desk.self) private var desk
     @Environment(Commonplace.self) private var commonplace
-    let reader: Reader, held: Reader.Held
+    let reader: Reader, held: Reader.Held, size: CGSize, sheet: Sheet, spread: Bool
+    var keyboard = 0.0
     @State private var thought = ""
+    @State private var noting = false
+    @State private var tall = 200.0
     @FocusState private var writing: Bool
 
     var body: some View {
-        let answers = commonplace.answers(to: held.mark.id)
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(answers.prefix(2), id: \.0.id) { passage, why in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(passage.item.title).font(.book(14).smallCaps()).tracking(1).foregroundStyle(desk.look.faint.color)
-                    Text(why).font(.small).lineSpacing(1).fixedSize(horizontal: false, vertical: true)
-                }.padding(.horizontal, 20).padding(.vertical, 12)
-                Rule().padding(.horizontal, 20)
+        let half = size.width / 2, right = spread && held.at.midX < half
+        // Closed, the words stand just under the passage, or just over it when it's near the foot.
+        let under = held.at.maxY + 6, over = held.at.minY - 6 - tall, room = size.height - keyboard
+        let top = under + tall < room - 12 ? under : over > 12 ? over : max(12, room - tall - 12)
+        ZStack(alignment: .topLeading) {
+            if spread {
+                desk.look.paper.color.opacity(0.94).frame(width: half).contentShape(.rect).onTapGesture(perform: drop).offset(x: right ? half : 0)
+                words.padding(.horizontal, sheet.left).frame(width: half, alignment: .leading).frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, max(sheet.top - 8, min(held.at.minY - 8, room - tall - 24))).offset(x: right ? half : 0)
+            } else {
+                words.padding(.horizontal, sheet.left).padding(.vertical, Gap.near).frame(width: size.width, alignment: .leading).background(desk.look.paper.color).offset(y: top)
             }
-            TextField("", text: $thought, prompt: Text("Write a note").foregroundStyle(desk.look.faint.color), axis: .vertical)
-                .font(.book(17, italic: true)).lineLimit(1...6).focused($writing).padding(.horizontal, 20).padding(.top, 15).padding(.bottom, 13)
-                .submitLabel(.done).onSubmit { writing = false }
-            Rule().padding(.horizontal, 20)
-            HStack(spacing: 0) {
-                act("Ask") { reader.act(.ask, on: passage) }
-                Spacer()
-                act("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
-                Spacer()
-                act("Share") {
-                    let mark = held.mark
-                    drop()
-                    withAnimation(Motion.settle) { reader.sharing = .init(mark: mark, item: reader.item, place: reader.item.whereabouts(.init(section: mark.section, offset: mark.start))) }
-                }
-                Spacer()
-                act("Remove") { let id = held.mark.id; drop(); reader.unmark(id) }
-            }.padding(.horizontal, 10)
         }
-        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color).frame(width: 316)
-        .background {
-            RoundedRectangle(cornerRadius: 12).fill(desk.look.leaf.color)
-                .shadow(color: .black.opacity(desk.look.night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.1), radius: 30, y: 14)
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(desk.look.hair.color.opacity(0.7), lineWidth: 0.5) }
-        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .onAppear { thought = held.mark.thought ?? "" }
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }
 
+    private var words: some View {
+        VStack(alignment: .leading, spacing: Gap.near) {
+            if !noting {
+                ForEach(commonplace.answers(to: held.mark.id).prefix(2), id: \.0.id) { passage, why in
+                    Text("\(Text(passage.item.title).foregroundStyle(desk.look.rubric.color))  \(why)").font(.text).lineHeight(.exact(points: 25)).fixedSize(horizontal: false, vertical: true).padding(.bottom, Gap.near)
+                }
+            }
+            if noting || !thought.isEmpty {
+                TextField("", text: $thought, prompt: Text("What do you think?").foregroundStyle(desk.look.faint.color), axis: .vertical)
+                    .font(.book(22)).lineLimit(1...8).focused($writing).submitLabel(.done).padding(.bottom, Gap.near)
+                    .onChange(of: thought) { if thought.contains("\n") { thought = thought.replacing("\n", with: ""); writing = false } }
+                    .onChange(of: writing) { withAnimation(Motion.touch) { noting = writing } }
+            }
+            if !noting {
+                let lay = spread ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(Wrapped(spacing: 26))
+                lay {
+                    Say("Explain") { reader.act(.explain, on: passage) }
+                    Say("Ask") { reader.act(.ask, on: passage) }
+                    if thought.isEmpty { Say("Note") { withAnimation(Motion.touch) { noting = true }; writing = true } }
+                    Say("Share") { let mark = held.mark; drop(); withAnimation(Motion.carry) { reader.sharing = .init(mark: mark, item: reader.item, place: reader.item.whereabouts(.init(section: mark.section, offset: mark.start))) } }
+                    Say("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
+                    if held.mark.text.split(separator: " ").count < 4 { Say("Look up") { let words = held.mark.text; drop(); reader.term = .init(id: words) } }
+                    Say(held.new ? "Undo" : "Remove") { let id = held.mark.id; drop(); reader.unmark(id) }
+                }
+            }
+        }
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
+    }
     private var passage: Passage { .init(section: held.mark.section, start: held.mark.start, end: held.mark.end, text: held.mark.text) }
-    private func drop() { withAnimation(Motion.touch) { reader.held = nil } }
-    private func act(_ name: String, _ go: @escaping () -> Void) -> some View { Button(action: go) { face(name) }.buttonStyle(Press()) }
-    private func face(_ name: String) -> some View { Text(name).font(.small).padding(.horizontal, 10).frame(minHeight: 48).contentShape(.rect) }
+    private func drop() { withAnimation(Motion.settle) { reader.held = nil } }
 }
 
-/// What you can do with the words you've chosen. It keeps off them, and off the lines around them where it can.
+/// What you can do with words you've chosen in a PDF, where choosing is the system's.
 struct ChoiceBar: View {
     @Environment(Desk.self) private var desk
     let reader: Reader
     var body: some View {
-        HStack(spacing: 0) {
-            word("Highlight", .mark); bar; word("Explain", .explain); bar; word("Ask", .ask); bar; word("Copy", .copy); bar; word("Look up", .look)
-        }
-        .padding(.horizontal, 4).fixedSize()
-        .background { Capsule().fill(desk.look.ink.color).shadow(color: .black.opacity(0.16), radius: 18, y: 7) }
+        HStack(spacing: 0) { word("Highlight", .mark); word("Explain", .explain); word("Ask", .ask); word("Copy", .copy); word("Look up", .look) }
+            .padding(.horizontal, 8).fixedSize().background(desk.look.ink.color)
     }
-    private var bar: some View { Rectangle().fill(desk.look.paper.color.opacity(0.2)).frame(width: 0.5, height: 18) }
     private func word(_ s: String, _ ask: Reader.Ask) -> some View {
-        Button { reader.act(ask) } label: { Text(s).font(.small).foregroundStyle(ask == .mark ? desk.look.lit.color : desk.look.paper.color).padding(.horizontal, 13).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
+        Button { reader.act(ask) } label: { Text(s).font(.small).foregroundStyle(ask == .mark ? desk.look.lit.color : desk.look.paper.color).padding(.horizontal, 11).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
     }
 }
 

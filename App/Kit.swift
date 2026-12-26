@@ -24,11 +24,11 @@ enum Gap { static let hair = 4.0, near = 8.0, step = 12.0, room = 20.0, wide = 3
 
 enum Motion {
     /// Something under your finger answering.
-    static let touch = Animation.spring(duration: 0.2, bounce: 0)
+    static let touch = Animation.spring(duration: 0.14, bounce: 0)
     /// Things coming and going.
-    static let settle = Animation.spring(duration: 0.34, bounce: 0)
-    /// A page, a book or a card moving through space.
-    static let carry = Animation.spring(duration: 0.48, bounce: 0.06)
+    static let settle = Animation.spring(duration: 0.24, bounce: 0)
+    /// Something larger being uncovered.
+    static let carry = Animation.spring(duration: 0.3, bounce: 0)
 }
 
 /// What you feel. Used sparingly: reading is quiet.
@@ -36,7 +36,7 @@ enum Feel {
     private static let soft = UIImpactFeedbackGenerator(style: .soft), light = UIImpactFeedbackGenerator(style: .light), step = UISelectionFeedbackGenerator()
     /// Ink going down on the page.
     static func mark() { soft.impactOccurred(intensity: 0.7) }
-    /// A sheet landing.
+    /// A page passing.
     static func land() { soft.impactOccurred(intensity: 0.35) }
     /// Something kept or finished.
     static func keep() { light.impactOccurred(intensity: 0.8) }
@@ -75,20 +75,6 @@ struct InkButton: View {
         Button(action: action) {
             Text(words).font(.book(18, .medium)).lineLimit(1).foregroundStyle(desk.look.paper.color).padding(.horizontal, 26).frame(minHeight: 48).background(desk.look.ink.color, in: .capsule)
         }.buttonStyle(Press())
-    }
-}
-
-/// A choice you can tap, outlined; `on` draws it in full ink.
-struct Chip: View {
-    @Environment(Desk.self) private var desk
-    let words: String
-    var on = false, font = Font.small
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Text(words).font(font).lineLimit(1).padding(.horizontal, 15).frame(minHeight: 40)
-                .overlay { Capsule().strokeBorder(on ? desk.look.ink.color : desk.look.hair.color, lineWidth: on ? 1.25 : 0.75) }.contentShape(.capsule)
-        }.buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -227,15 +213,58 @@ extension View {
     }
 }
 
-/// A slip of paper lying on the page.
+/// Something small standing over the page: the page's colours the other way round, and nothing else. No box, no shadow.
 struct Slip: ViewModifier {
     @Environment(Desk.self) private var desk
-    func body(content: Content) -> some View {
-        let night = desk.look.night
-        content.background {
-            RoundedRectangle(cornerRadius: 12).fill(desk.look.leaf.color)
-                .shadow(color: .black.opacity(night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(night ? 0.5 : 0.1), radius: 30, y: 14)
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(desk.look.hair.color.opacity(0.7), lineWidth: 0.5) }
+    func body(content: Content) -> some View { content.background(desk.look.paper.color) }
+}
+
+/// Something you can do, said large. The page has stepped back to make room for it.
+struct Say: View {
+    @Environment(Desk.self) private var desk
+    let words: String, action: () -> Void
+    init(_ words: String, action: @escaping () -> Void) { self.words = words; self.action = action }
+    var body: some View { Button(action: action) { Text(words).font(.book(27)).foregroundStyle(desk.look.ink.color).lineLimit(1).fixedSize().frame(minHeight: 46).contentShape(.rect.inset(by: -6)) }.buttonStyle(Press()) }
+}
+
+/// A book, drawn as what it is: one long line of words. Black is what you've read, red is what you marked, and `now` is
+/// where the fold is. What's behind you lies to the left of it and what's ahead to the right.
+struct BookLine: View {
+    @Environment(Desk.self) private var desk
+    let progress: Double, marks: [ClosedRange<Double>], length: Double
+    /// Where you are, across the space it's given.
+    let now: Double
+    var joints: [Double] = [], thick = 4.0
+    var body: some View {
+        Stroke(progress: progress, now: now, length: length, marks: marks, joints: joints, thick: thick, ink: desk.look.ink.color, ahead: desk.look.hair.mix(desk.look.ink, 0.1).color, red: desk.look.rubric.color).frame(height: thick).accessibilityHidden(true)
+    }
+    private struct Stroke: View, Animatable {
+        var progress: Double, now: Double, length: Double
+        let marks: [ClosedRange<Double>], joints: [Double], thick: Double, ink: Color, ahead: Color, red: Color
+        var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> { get { .init(progress, .init(now, length)) } set { progress = newValue.first; now = newValue.second.first; length = newValue.second.second } }
+        var body: some View {
+            Canvas { c, size in
+                func x(_ at: Double) -> Double { now + (at - progress) * length }
+                func lay(_ a: Double, _ b: Double, _ colour: Color) { c.fill(Path(CGRect(x: a, y: 0, width: max(0, b - a), height: thick)), with: .color(colour)) }
+                lay(x(progress), x(1), ahead); lay(x(0), x(progress), ink)
+                for m in marks { let mid = (x(m.lowerBound) + x(m.upperBound)) / 2, w = max(thick, x(m.upperBound) - x(m.lowerBound)); lay(mid - w / 2, mid + w / 2, red) }
+                c.blendMode = .destinationOut
+                for j in joints { c.fill(Path(CGRect(x: x(j) - 1, y: 0, width: 2, height: thick)), with: .color(.black)) }
+            }
         }
     }
+}
+
+/// How things come and go: they're uncovered where they lie, from the fold outwards. Nothing slides and nothing is stacked.
+struct Unfold: ViewModifier, Animatable {
+    var open: Double
+    let from: Edge
+    var animatableData: Double { get { open } set { open = newValue } }
+    private var anchor: UnitPoint { switch from { case .leading: .leading; case .trailing: .trailing; case .top: .top; case .bottom: .bottom } }
+    func body(content: Content) -> some View {
+        content.mask { Rectangle().ignoresSafeArea().scaleEffect(x: from == .top || from == .bottom ? 1 : open, y: from == .top || from == .bottom ? open : 1, anchor: anchor) }
+    }
+}
+extension AnyTransition {
+    static func unfold(_ from: Edge) -> AnyTransition { .modifier(active: Unfold(open: 0, from: from), identity: Unfold(open: 1, from: from)) }
 }

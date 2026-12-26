@@ -2,17 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// The page. Choosing words brings up our own bar, not the system's bubble, which hides the lines you're reading.
-final class PageView: WKWebView {
-    override func buildMenu(with builder: any UIMenuBuilder) {
-        super.buildMenu(with: builder)
-        if builder.system == .context { builder.replaceChildren(ofMenu: .root) { _ in [] } }
-    }
-}
-
-final class WebPages: NSObject, Pages, WKScriptMessageHandler {
+final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDelegate {
     private weak var reader: Reader?
-    private let web: PageView
+    private let web: WKWebView
     private let ear: Ear
     let view = UIView()
     private var look = Look(), sheet = Sheet()
@@ -27,13 +19,17 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
         guard used else { return }
         used = false; one.1.pages = nil; one.1.clean(one.0)
     }
-    private static func make() -> (PageView, Ear) {
+    private static func make() -> (WKWebView, Ear) {
         let setup = WKWebViewConfiguration(), ear = Ear()
         setup.setURLSchemeHandler(Shelf(), forURLScheme: "folio")
+        setup.preferences.isTextInteractionEnabled = false      // you draw on this page with your finger; no blue handles
         setup.userContentController.add(ear, name: "folio")
         setup.userContentController.addScriptMessageHandler(Hyphenator(), contentWorld: .page, name: "hyphens")
-        let web = PageView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
-        web.scrollView.isScrollEnabled = false
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
+        // The iPhone's own scrolling, a screen at a time: the real page under the finger, at the full speed of the glass.
+        web.scrollView.isPagingEnabled = true
+        web.scrollView.showsHorizontalScrollIndicator = false; web.scrollView.showsVerticalScrollIndicator = false
+        web.scrollView.bounces = false; web.scrollView.scrollsToTop = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.allowsLinkPreview = false
         web.isOpaque = false
@@ -56,12 +52,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
         web.frame = view.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(web)
-        hand = Turner(view, reader)
-        hand.free = { [weak self] in self?.selecting == false }
-        hand.now = { [weak self] in self?.picture }
-        // Two frames later the new page is really there to be photographed.
-        hand.flip = { [weak self] on in await self?.js("const moved = await F.\(on ? "next" : "prev")(); await frame(); await frame(); return moved") as? Bool == true }
-        hand.photo = { [weak self] in await self?.photo() }
+        web.scrollView.delegate = self
         #if DEBUG
         // Try things on the live page: write JavaScript to tmp/try.js in the app's container, read tmp/try.out.
         Task { [weak self] in
@@ -80,27 +71,32 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
 
     // MARK: Turning a page by hand
 
-    private var hand: Turner!
-    private var picture: CGImage?       // the pages you're looking at, ready to be lifted
-    private var selecting = false
-    private var pictures = 0
+    /// The first and last screens on the strip you can get to.
+    private var strip = 0.0...0.0
+    private var screen = 0
 
-    /// Photographs the pages once they've settled, so the next turn can start on the very first movement.
-    private func photograph() {
-        pictures += 1
-        let mine = pictures
-        picture = nil
-        Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard mine == pictures else { return }
-            let shot = await photo()
-            if mine == pictures { picture = shot }
-        }
+    func scrollViewWillBeginDragging(_: UIScrollView) {
+        guard let reader, reader.held != nil || reader.chosen != nil else { return }
+        withAnimation(Motion.touch) { reader.held = nil; reader.chosen = nil }
     }
-    private func photo() async -> CGImage? {
-        let how = WKSnapshotConfiguration()
-        how.afterScreenUpdates = false
-        return try? await web.takeSnapshot(configuration: how).cgImage
+    func scrollViewDidScroll(_ scroll: UIScrollView) {
+        let wide = scroll.bounds.width
+        guard wide > 0, opened else { return }
+        // The book has a beginning and an end, and the page won't go past either.
+        let x = min(strip.upperBound * wide, max(strip.lowerBound * wide, scroll.contentOffset.x))
+        if x != scroll.contentOffset.x || scroll.contentOffset.y != 0 { scroll.contentOffset = CGPoint(x: x, y: 0) }
+        let now = Int((x / wide).rounded())
+        guard now != screen else { return }
+        screen = now
+        if scroll.isTracking || scroll.isDecelerating { Feel.land() }
+        Task { await js("F.at(k)", ["k": now]) }
+    }
+    func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity _: CGPoint, targetContentOffset _: UnsafeMutablePointer<CGPoint>) { pulled(scroll) }
+    func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate _: Bool) { pulled(scroll) }
+    /// Pulling on at the last page finishes the book.
+    private func pulled(_ scroll: UIScrollView) {
+        guard scroll.contentOffset.x >= strip.upperBound * scroll.bounds.width - 1, scroll.panGestureRecognizer.translation(in: scroll).x < -60, let reader, reader.item.place.section == reader.item.spine.count - 1 else { return }
+        reader.finished()
     }
 
     // MARK: Talking to the page
@@ -133,33 +129,28 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
         func s(_ k: String) -> String { m[k] as? String ?? "" }
         switch type {
         case "ready": Task { await openIfReady() }
-        case "selecting": selecting = m["on"] as? Bool ?? false; withAnimation(Motion.touch) { reader.chosen = nil }
-        case "chosen": withAnimation(Motion.settle) { reader.chosen = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")) }
-        case "page": photograph(); reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false)
-        case "still": photograph()          // the ink is dry
+        case "strip": strip = d("from")...max(d("from"), d("to"))
+        case "page": reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false)
         case "tap": reader.touched()
         case "end": reader.finished()
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")))
         case "jump": let to = s("href"); reader.leap { await self.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
-        case "copy": UIPasteboard.general.string = s("text")
+        case "pen": Feel.mark(); withAnimation(Motion.touch) { reader.chrome = false; reader.folded = false }
+        case "drawn": reader.drew(.init(section: n("section"), start: n("start"), end: n("end"), text: s("text")), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")), moving: s("was").isEmpty ? nil : s("was"))
         case "mark": reader.pick(s("id"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         default: break
         }
     }
 
-    func take() async -> Passage? {
-        guard let r = await js("return await F.selection()") as? [String: Any], let text = r["text"] as? String, !text.isEmpty else { return nil }
-        func n(_ k: String) -> Int { (r[k] as? NSNumber)?.intValue ?? 0 }
-        return Passage(section: n("section"), start: n("start"), end: n("end"), text: text)
-    }
+    func take() async -> Passage? { nil }       // words are drawn on this page, not chosen
 
     // MARK: Pages
 
     func arrange(_ look: Look, _ sheet: Sheet) {
         guard look != self.look || sheet != self.sheet || !opened else { return }
-        (self.look, self.sheet) = (look, sheet); (hand.look, hand.sheet) = (look, sheet)
+        (self.look, self.sheet) = (look, sheet)
         // Choosing words already looks like the ink about to go down on them.
         web.tintColor = UIColor(look.rubric.color)
         Task { if opened { await js("await F.look(look)", ["look": style]); await number() } else { await openIfReady() } }
@@ -178,7 +169,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
         let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), face = look.face, literata = face == .literata
         return ["night": look.night, "pages": sheet.pages, "even": look.justify, "complete": face.complete, "vars": [
             "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--rubric": look.rubric.css, "--select": look.select.css,
-            "--grain": sheet.matte || look.night ? "0" : "0.34",
             "--size": "\(look.size * face.scale)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
             // Literata can really change weight; other faces get a hair more ink around each letter, as e-ink does.
             // Light letters on dark look heavier than they are, so they're cut a little finer.
@@ -231,7 +221,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler {
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
     func flash(_ p: Passage) async { await js("await F.flash(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) }
     func paint(_ marks: [Item.Mark]) { Task { await js("F.marks(m)", ["m": encode(marks)]) } }
-    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk, "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
+    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk || $0.asked == true, "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
 
     func visible() async -> (section: Int, offset: Int, text: String) {
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]

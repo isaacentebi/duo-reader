@@ -1,18 +1,31 @@
 import SwiftUI
 
-/// Everything that can lie over the page. On the open book a panel is a leaf laid on the right-hand page, so the left
-/// one goes on showing what you're doing. On the closed phone, or held tall, it rises from the foot.
+/// A part of the screen given over to something else. It's uncovered from the fold outwards, and folds back into it when
+/// you push it there. Nothing underneath moves.
+struct Uncover<What: View>: View {
+    let from: Edge, size: CGSize, close: () -> Void
+    @ViewBuilder let what: What
+    @State private var pushed = 0.0
+    var body: some View {
+        let across = from == .leading || from == .trailing, whole = across ? size.width : size.height, away = from == .leading || from == .top ? -1.0 : 1.0
+        what.frame(width: size.width, height: size.height).background { Ground() }.contentShape(.rect)
+            .modifier(Unfold(open: 1 - pushed, from: from))
+            .gesture(Pull(moved: { pushed = min(1, max(0, (across ? $0.width : $0.height) * away / whole)) }) { end in
+                if (across ? end.width : end.height) * away > whole * 0.3 { close() }
+                withAnimation(Motion.carry) { pushed = 0 }
+            })
+            .transition(.unfold(from))
+    }
+}
+
+/// Everything you can call up over the page: contents, text, a note, a picture, something to share.
 struct Panels: ViewModifier {
-    @Environment(Desk.self) private var desk
-    @Environment(\.horizontalSizeClass) private var width
     @Bindable var reader: Reader
     @Binding var panel: ReaderScreen.Panel?
-    @State private var size = CGSize.zero
     @State private var search: Search?
-    @State private var pulled = 0.0
+    @State private var tall = false
 
-    private var spread: Bool { width == .regular && size.width > size.height }
-    /// What the little pages in the text settings are set with: the page you're on.
+    /// What the samples in the text settings are set with: the page you're on.
     private var words: String {
         let place = reader.item.place
         guard reader.text.indices.contains(place.section) else { return "" }
@@ -21,121 +34,64 @@ struct Panels: ViewModifier {
         // Running text only, not the headings above it.
         return (String(s[from..<to]) ?? "").split(separator: "\n").filter { $0.count > 60 }.joined(separator: " ").split(whereSeparator: \.isWhitespace).prefix(120).joined(separator: " ")
     }
-    private func close() { panel = nil }
 
     func body(content: Content) -> some View {
         content
-            .overlay {
-                ZStack(alignment: .trailing) {
-                    // Touching the book closes whatever is lying on it.
-                    if panel != nil { Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true) }
-                    if spread, let panel {
-                        what(panel, page: true)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background { LeafOnPage() }
-                            .frame(width: size.width / 2)
-                            .offset(x: pulled)
-                            .gesture(Pull(moved: { pulled = max(0, $0.width) }) { end in
-                                if end.width > size.width / 5 { close() }
-                                withAnimation(Motion.settle) { pulled = 0 }
-                            })
-                            .transition(.move(edge: .trailing))
-                    }
+            .over($panel, low: panel == .look ? 330 : nil) { which, spread, close in
+                switch which {
+                case .look: if words.isEmpty { LookPanel(page: spread, close: close) } else { LookPanel(words: words, page: spread, close: close) }
+                case .contents: ContentsPanel(reader: reader, search: search, page: spread, close: close)
                 }
-                .ignoresSafeArea(.container)
-                .animation(Motion.settle, value: panel)
             }
+            .over($reader.sharing) { passage, _, close in SharePassage(passage: passage, close: close) }
             .overlay {
-                ZStack {
+                GeometryReader { geo in
                     if let note = reader.note {
-                        NoteView(note: note, at: note.at, spread: spread, close: { reader.note = nil }) { reader.note = nil; if let web = reader.pages as? WebPages { Task { await web.follow(note.href) } } }.id(note.id)
+                        NoteView(note: note, at: note.at, spread: geo.size.width > 700 && geo.size.width > geo.size.height, close: { reader.note = nil }) { reader.note = nil; if let web = reader.pages as? WebPages { reader.leap { await web.follow(note.href) } } }.id(note.id)
                     }
                 }
                 .ignoresSafeArea().animation(Motion.settle, value: reader.note?.id)
             }
             .overlay { if let picture = reader.picture { PictureView(url: picture.id, from: picture.from) { reader.picture = nil } } }
-            .onGeometryChange(for: CGSize.self) { let e = $0.safeAreaInsets; return CGSize(width: $0.size.width + e.leading + e.trailing, height: $0.size.height + e.top + e.bottom) } action: { size = $0 }
-            .sheet(item: Binding { spread ? nil : panel } set: { if !spread { panel = $0 } }) { which in
-                what(which, page: false).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().environment(desk)
-            }
-            .sheet(isPresented: Binding { reader.talking && width != .regular } set: { on in
-                // Opening the phone takes this sheet away too, but then the conversation moves to the facing page.
-                if (reader.pages.view.window?.windowScene?.screen.bounds.width ?? 0) < 600 { reader.talking = on }
-            }) {
-                TalkView(reader: reader, closable: true).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().environment(desk)
-                    .presentationDetents([.medium, .large]).presentationBackground { Leaf() }.presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationContentInteraction(.scrolls)
-            }
-            .over($reader.sharing) { SharePassage(passage: $0, close: $1) }
             .onChange(of: panel, initial: true) {
                 guard panel != nil else { return }
-                withAnimation(Motion.settle) { reader.chrome = false; reader.held = nil }
+                withAnimation(Motion.touch) { reader.chrome = false; reader.held = nil }
                 if search == nil { search = Search(reader) }
             }
     }
-
-    @ViewBuilder private func what(_ which: ReaderScreen.Panel, page: Bool) -> some View {
-        switch which {
-        case .look: if words.isEmpty { LookPanel(page: page, low: size.height < 500, close: close) } else { LookPanel(words: words, page: page, low: size.height < 500, close: close) }
-        case .contents: ContentsPanel(reader: reader, search: search, page: page, close: close)
-        }
-    }
 }
 
-/// Something that lies over what you're looking at. On the open book it's a leaf laid on the right-hand page, clear of the
-/// fold; on the closed phone, or held tall, it rises from the foot.
+/// Lays something over a screen: across the fold on the open phone, over all of it on the closed one, or only its foot when
+/// what's above should stay in sight.
 private struct Over<Item: Identifiable, What: View>: ViewModifier {
-    @Environment(Desk.self) private var desk
     @Environment(\.horizontalSizeClass) private var width
     @Binding var item: Item?
-    let gone: () -> Void
-    /// What lies there. As a leaf it's told how to close itself.
-    @ViewBuilder let what: (Item, (() -> Void)?) -> What
+    let low: Double?, gone: () -> Void
+    @ViewBuilder let what: (Item, Bool, @escaping () -> Void) -> What
     @State private var size = CGSize.zero
-    @State private var pulled = 0.0
     private var spread: Bool { width == .regular && size.width > size.height }
-    private func close() { Reader.lowerKeyboard(); item = nil; gone() }
+    private func close() { Reader.lowerKeyboard(); withAnimation(Motion.carry) { item = nil }; gone() }
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                ZStack(alignment: .trailing) {
-                    if spread, let item {
+                ZStack(alignment: .bottomTrailing) {
+                    if let item {
                         Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true)
-                        what(item, close)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity).background { LeafOnPage() }
-                            .frame(width: size.width / 2).offset(x: pulled)
-                            .gesture(Pull(moved: { pulled = max(0, $0.width) }) { end in
-                                if end.width > size.width / 5 { close() }
-                                withAnimation(Motion.settle) { pulled = 0 }
-                            })
-                            .transition(.move(edge: .trailing))
+                        let part = low.flatMap { spread ? nil : CGSize(width: size.width, height: min($0, size.height)) } ?? CGSize(width: spread ? size.width / 2 : size.width, height: size.height)
+                        Uncover(from: low != nil && !spread ? .bottom : .leading, size: part, close: close) { what(item, spread, close) }.id(item.id)
                     }
                 }
-                .ignoresSafeArea(.container).animation(Motion.settle, value: item?.id)
+                .ignoresSafeArea(.container).animation(Motion.carry, value: item?.id)
             }
             .onGeometryChange(for: CGSize.self) { let e = $0.safeAreaInsets; return CGSize(width: $0.size.width + e.leading + e.trailing, height: $0.size.height + e.top + e.bottom) } action: { size = $0 }
-            .sheet(item: Binding { spread ? nil : item } set: { if !spread { item = $0 } }, onDismiss: { if item == nil { gone() } }) { what($0, nil).statusBarHidden().environment(desk) }
     }
 }
 struct Shown: Identifiable { let id = 0 }
 extension View {
-    func over<Item: Identifiable>(_ item: Binding<Item?>, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (Item, (() -> Void)?) -> some View) -> some View { modifier(Over(item: item, gone: gone, what: what)) }
-    func over(_ on: Binding<Bool>, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping ((() -> Void)?) -> some View) -> some View {
-        modifier(Over(item: Binding { on.wrappedValue ? Shown() : nil } set: { on.wrappedValue = $0 != nil }, gone: gone) { _, close in what(close) })
-    }
-}
-
-/// A leaf lying on the right-hand page. It dips into the spine and catches the light there, like the page beneath it.
-struct LeafOnPage: View {
-    @Environment(Desk.self) private var desk
-    var body: some View {
-        let night = desk.look.night, shade = night ? Color.black : Color(red: 0.24, green: 0.17, blue: 0.08)
-        Leaf()
-            .overlay(alignment: .leading) {
-                LinearGradient(stops: (0...10).map { let t = Double($0) / 10; return .init(color: shade.opacity((night ? 0.36 : 0.095) * pow(1 - t, 3.2)), location: t) }, startPoint: .leading, endPoint: .trailing).frame(width: 31)
-            }
-            .shadow(color: .black.opacity(night ? 0.5 : 0.08), radius: 14)
-            .ignoresSafeArea()
+    func over<Item: Identifiable>(_ item: Binding<Item?>, low: Double? = nil, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (Item, Bool, @escaping () -> Void) -> some View) -> some View { modifier(Over(item: item, low: low, gone: gone, what: what)) }
+    func over(_ on: Binding<Bool>, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (@escaping () -> Void) -> some View) -> some View {
+        modifier(Over(item: Binding { on.wrappedValue ? Shown() : nil } set: { on.wrappedValue = $0 != nil }, low: nil, gone: gone) { _, _, close in what(close) })
     }
 }
 

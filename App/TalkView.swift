@@ -1,17 +1,16 @@
 import SwiftUI
 
-/// The conversation, set as the facing page of the book: the same face, the same size, the same measure, the same lines.
+/// The conversation: what you asked, and a short answer, across the fold from the words it's about.
 struct TalkView: View {
     @Environment(Desk.self) private var desk
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
-    let reader: Reader, closable: Bool
-    /// The page of the book opposite, when there is one, so the lines on both run level.
-    var sheet: Sheet?
+    let reader: Reader, sheet: Sheet
+    /// The words it's about can be seen beside it.
+    let beside: Bool
+    /// It lies below the fold with the page standing above it, and can't be put away.
+    var laid = false
     @State private var settings = false
     @State private var leaving = false              // asked to start over, and not yet sure
-    @State private var across = 0.0
-    @State private var pulled = 0.0
     @State private var finder: Finder?
     @State private var position = ScrollPosition(idType: String.self)
     @FocusState private var typing: Bool
@@ -19,18 +18,11 @@ struct TalkView: View {
     private var companion: Companion { reader.companion }
     private var voice: Voice { companion.voice }
     private var line: Double { (desk.look.size * desk.look.lead).rounded() }
-    private var facing: Bool { width == .regular && across < 560 }
-    /// The same margins as the page of the book: narrow at the fold, wide at the edge.
-    private var margins: (Double, Double) {
-        let spare = max(0, across - desk.look.size * 34) / 2
-        if facing { return (max(29.5 * desk.look.margin, 24, spare), max(50 * desk.look.margin, spare)) }
-        let both = max((width == .regular ? 50 : 35.25) * desk.look.margin, spare)
-        return (both, both)
-    }
+    private var margins: (Double, Double) { (sheet.left, sheet.left) }
     /// Where the first line begins. Beside the book, it's level with the book's own first line, to the point: the page hangs
     /// its letters from the full height of the typeface, SwiftUI from their size.
     private var head: Double {
-        guard let sheet else { return 56 }
+        if laid { return 56 }
         let face = desk.look.type(), up = face.ascender.rounded(), down = (-face.descender).rounded()
         return sheet.top + ((sheet.height - (sheet.height / line).rounded(.down) * line) / 2).rounded() + max(0, line - up - down) / 2 + up - face.pointSize + 0.67
     }
@@ -46,22 +38,14 @@ struct TalkView: View {
                     if alone { reconnect } else { composer }
                 }
             }
-            .overlay(alignment: .top) { top }.offset(x: settings ? 0 : pulled).opacity(settings ? 1 : 1 - min(0.8, pulled / 260)).accessibilityElement(children: .contain).accessibilityHidden(settings)
+            .overlay(alignment: .top) { top }.accessibilityElement(children: .contain).accessibilityHidden(settings)
             if settings {
-                SettingsView { withAnimation(Motion.settle) { settings = false } }.background { if facing { LeafOnPage() } else { Leaf() } }
-                    .offset(x: pulled)
-                    .transition(facing ? .move(edge: .trailing) : .move(edge: .bottom))
+                SettingsView { withAnimation(Motion.settle) { settings = false } }.background { Ground() }.transition(.opacity)
             }
         }
         .clipped()
         .contentShape(.rect)
-        // Swipe it off to the side, as you would the sheet on the closed phone.
-        .gesture(Pull(on: width == .regular, moved: { if settings || closable { pulled = max(0, $0.width) } }) { end in
-            if end.width > across / 3 { withAnimation(Motion.settle) { if settings { settings = false } else if closable { voice.stop(); reader.talking = false } } }
-            withAnimation(Motion.settle) { pulled = 0 }
-        })
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
-        .onGeometryChange(for: Double.self) { $0.size.width } action: { across = $0 }
         .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
         .onAppear { voice.said = { [weak companion] in companion?.ask($0, aloud: true) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
@@ -72,7 +56,7 @@ struct TalkView: View {
     }
 
     private func jump(_ passage: Passage) {
-        if width != .regular { withAnimation(Motion.settle) { reader.talking = false } }
+        if !beside, !laid { reader.fold() }
         reader.leap { await reader.pages.flash(passage) }
     }
 
@@ -87,10 +71,10 @@ struct TalkView: View {
             } else {
                 if !companion.turns.isEmpty { Act("Start over", quiet: true) { withAnimation(Motion.settle) { leaving = true } } }
                 Spacer()
-                if closable { Act("Close", quiet: true) { withAnimation(Motion.settle) { voice.stop(); reader.talking = false } } }
+                if !laid { Act("Hide", quiet: true) { reader.fold() } }
             }
         }
-        .clearOfCamera().padding(.leading, margins.0).padding(.trailing, margins.1).frame(height: 44).padding(.top, sheet == nil ? 10 : 2)
+        .clearOfCamera().padding(.leading, margins.0).padding(.trailing, margins.1).frame(height: 44).padding(.top, laid ? 10 : 2)
     }
 
     // MARK: Before anything is said
@@ -110,7 +94,7 @@ struct TalkView: View {
     private var reconnect: some View {
         VStack(spacing: 0) {
             Rule()
-            HStack { Text("Nobody is connected.").font(.book(18, italic: true)).foregroundStyle(desk.look.faint.color); Spacer(); Act("Connect", font: .text) { withAnimation(Motion.settle) { settings = true } } }
+            HStack { Text("Nobody is connected.").font(.text).foregroundStyle(desk.look.faint.color); Spacer(); Act("Connect", font: .text) { withAnimation(Motion.settle) { settings = true } } }
         }
         .padding(.leading, margins.0).padding(.trailing, margins.1).padding(.bottom, foot)
     }
@@ -121,7 +105,7 @@ struct TalkView: View {
                 if let p = companion.attached { Quoted(p.text, lines: 9).padding(.bottom, line) }
                 ForEach(ideas, id: \.self) { idea in
                     Button { ask(idea) } label: {
-                        Text(idea).font(Font(desk.look.type(italic: true))).lineHeight(.exact(points: line)).multilineTextAlignment(.leading).padding(.bottom, max(line / 2, 44 - line)).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        Text(idea).font(Font(desk.look.type())).lineHeight(.exact(points: line)).multilineTextAlignment(.leading).padding(.bottom, max(line / 2, 44 - line)).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                     }.buttonStyle(Press())
                 }
             }
@@ -152,7 +136,7 @@ struct TalkView: View {
                     ZStack(alignment: .top) {
                         // Room under the newest question, so it can sit at the top while its answer is written below it.
                         if last { Color.clear.containerRelativeFrame(.vertical) }
-                        ExchangeView(exchange: e, last: last, reader: reader, finder: finder, line: line, settings: { withAnimation(Motion.settle) { settings = true } }, jump: jump, ask: ask)
+                        ExchangeView(exchange: e, last: last, reader: reader, finder: finder, line: line, bare: beside && last, settings: { withAnimation(Motion.settle) { settings = true } }, jump: jump, ask: ask)
                             .padding(.bottom, last ? line : line * 2)
                     }
                 }
@@ -210,7 +194,7 @@ struct TalkView: View {
                             Quoted(p.text, lines: 2).padding(.top, Gap.step).frame(maxWidth: .infinity, alignment: .leading)
                             Act("Remove", quiet: true) { withAnimation(Motion.settle) { companion.attached = nil } }
                         }
-                        if companion.asking.isEmpty { Wrapped(spacing: Gap.room) { ForEach(["Say it simply", "Give an example", "Argue against it"], id: \.self) { idea in Aside(words: idea) { ask(idea) } } } }
+                        if companion.asking.isEmpty { Wrapped(spacing: Gap.room) { ForEach(["Simpler", "An example", "Argue back"], id: \.self) { idea in Aside(words: idea) { ask(idea) } } } }
                     }
                     if let problem = voice.problem {
                         HStack(spacing: Gap.room) {
@@ -219,8 +203,8 @@ struct TalkView: View {
                         }
                     }
                     HStack(alignment: .bottom, spacing: Gap.room) {
-                        TextField("", text: $companion.asking, prompt: Text(companion.attached == nil ? "Ask anything" : "Ask about this passage").font(.book(18, italic: true)).foregroundStyle(desk.look.faint.color), axis: .vertical)
-                            .font(.book(18, italic: true)).lineLimit(1...6).focused($typing).submitLabel(.return).padding(.vertical, 9)
+                        TextField("", text: $companion.asking, prompt: Text(companion.attached == nil ? "Ask anything" : "Ask about this passage").font(.text).foregroundStyle(desk.look.faint.color), axis: .vertical)
+                            .font(.text).lineLimit(1...6).focused($typing).submitLabel(.return).padding(.vertical, 9)
                             .onSubmit(send)
                             // Return sends. A box that grows would rather start a new line.
                             .onChange(of: companion.asking) { old, new in if new == old + "\n" { companion.asking = old; send() } }
@@ -240,7 +224,7 @@ struct TalkView: View {
         .animation(Motion.settle, value: voice.mode == .off).animation(Motion.settle, value: companion.attached).animation(Motion.settle, value: voice.problem)
     }
     /// Puts the last line level with the page number opposite.
-    private var foot: Double { sheet.map { max(Gap.near, $0.bottom / 2 - 22) } ?? (width == .regular ? Gap.near : 0) }
+    private var foot: Double { laid ? Gap.near : max(Gap.near, sheet.bottom / 2 - 22) }
     private var blank: Bool { companion.asking.allSatisfy(\.isWhitespace) }
     private func send() {
         let s = companion.asking.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,10 +232,10 @@ struct TalkView: View {
     }
 }
 
-/// A quiet thing you could say next. What you say is always in italic.
+/// A quiet thing you could say next.
 private struct Aside: View {
     let words: String, action: () -> Void
-    var body: some View { Act(words, quiet: true, font: .book(16, italic: true), action: action) }
+    var body: some View { Act(words, quiet: true, font: .text, action: action) }
 }
 
 /// Things set one after another, running on to the next line when they need to.
@@ -276,10 +260,10 @@ struct Wrapped: Layout {
     }
 }
 
-/// A question, the passage it's about, and the answer. You speak in italic; the book speaks in red.
+/// A question and its answer. The book speaks in red.
 private struct ExchangeView: View {
     @Environment(Desk.self) private var desk
-    let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?, line: Double
+    let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?, line: Double, bare: Bool
     let settings: () -> Void, jump: (Passage) -> Void, ask: (String) -> Void
 
     private var companion: Companion { reader.companion }
@@ -287,11 +271,12 @@ private struct ExchangeView: View {
     var body: some View {
         let q = exchange.question, a = exchange.answer, live = last && companion.busy
         VStack(alignment: .leading, spacing: 0) {
-            if let p = q.passage {
-                Button { jump(p) } label: { Quoted(p.text, lines: 6).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
+            // The words themselves, unless they're right there across the fold.
+            if let p = q.passage, !bare {
+                Button { jump(p) } label: { Quoted(p.text, lines: 4).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
                     .buttonStyle(Press()).accessibilityHint("Goes to this place in the book").padding(.bottom, line)
             }
-            Text(q.text).font(Font(desk.look.type(italic: true))).lineHeight(.exact(points: line)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, line)
+            if q.text != Companion.explain { Text(q.text).font(.book(26)).lineHeight(.exact(points: 32)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, line) }
             if live || a?.text.isEmpty == false { Answer(text: a?.text ?? "", live: live, companion: companion, finder: finder, line: line, jump: jump) }
             if !live {
                 if a == nil, Accounts.shared.brain == nil {
@@ -305,7 +290,7 @@ private struct ExchangeView: View {
                         if why.contains("Settings") { Act("Settings", font: .text, action: settings) }
                     }.padding(.top, a?.text.isEmpty == false ? line / 2 : -10)
                 } else if last, Accounts.shared.brain != nil {
-                    Wrapped(spacing: Gap.room) { ForEach(["Say it simply", "Give an example", "Argue against it", "Go deeper"].filter { $0 != q.text }.prefix(3), id: \.self) { idea in Aside(words: idea) { ask(idea) } } }
+                    Wrapped(spacing: Gap.room) { ForEach(["Simpler", "An example", "Go deeper"].filter { $0 != q.text }, id: \.self) { idea in Aside(words: idea) { ask(idea) } } }
                         .padding(.top, line / 2).transition(.opacity.animation(Motion.settle.delay(0.6)))
                 }
             }
@@ -360,7 +345,7 @@ private struct VoiceStrip: View {
                 InkLine(mood: voice.mode == .speaking ? .speaking : voice.mode == .thinking ? .thinking : voice.live ? .listening : .still, level: { voice.level }).frame(height: 60)
                 ZStack(alignment: .topLeading) {
                     // Your words, until they're the question on the page.
-                    if voice.mode == .listening { Text(voice.heard).font(.book(18, italic: true)).lineHeight(.exact(points: 25)).lineLimit(4).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading).transition(.opacity) }
+                    if voice.mode == .listening { Text(voice.heard).font(.text).lineHeight(.exact(points: 25)).lineLimit(4).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading).transition(.opacity) }
                     Text(hint).font(.text).lineHeight(.exact(points: 25)).foregroundStyle(desk.look.faint.color).id(hint).transition(.opacity)
                 }
                 .padding(.trailing, 56).padding(.bottom, Gap.near).frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)

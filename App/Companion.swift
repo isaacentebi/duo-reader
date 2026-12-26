@@ -34,7 +34,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
 
     private unowned let reader: Reader
     private(set) var turns: [Turn] = []
-    var attached: Passage? { didSet { if let attached { show(attached) } } }
+    var attached: Passage?
     var asking = ""                 // what you've typed so far; it stays when the phone folds
     var showing: String?            // turn to scroll to
     private(set) var asked = 0      // goes up with every question
@@ -87,8 +87,8 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         }
     }
 
-    /// Opening the conversation takes one of the two pages away. The one that stays is the one you're asking about.
-    private func show(_ p: Passage) { Task { [reader] in try? await Task.sleep(for: .milliseconds(80)); await reader.pages.go(p.section, p.start) } }
+
+    static let explain = "Explain this to me."
 
     func showMark(_ id: String) {
         guard let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
@@ -101,7 +101,6 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     }
 
     func ask(_ words: String, about passage: Passage? = nil, aloud: Bool = false) {
-        if let passage { show(passage) }
         let passage = passage ?? attached
         attached = nil
         // A question put before anyone was there to answer it, then put again, is one question.
@@ -167,9 +166,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
                 }
                 wireBrain = brain.id
             }
-            let (section, offset, page) = await reader.pages.visible()
-            var words = "<page chapter=\"\(reader.item.whereabouts(.init(section: section, offset: offset)))\" section=\"\(section)\" progress=\"\(Int(reader.item.progress * 100))%\">\n\(page)\n</page>\n\n"
-            if let p = question.passage { words += "<passage section=\"\(p.section)\">\n\(p.text)\n</passage>\n\n" }
+            var words = await scene(question)
             words += question.text
             if aloud { words += "\n\n(Spoken aloud. Answer the way you'd say it out loud: a few sentences, no formatting.)" }
 
@@ -212,17 +209,44 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
 
     // MARK: What the companion knows
 
+    /// What's in front of the reader: the page, what led up to it, a little of what follows, and the words they've stopped at,
+    /// marked where they stand.
+    private func scene(_ question: Turn) async -> String {
+        let (section, offset, page) = await reader.pages.visible()
+        guard reader.text.indices.contains(section) else { return "<page>\n\(page)\n</page>\n\n" }
+        let text = reader.text[section].text as NSString, p = question.passage, here = p?.section == section
+        func cut(_ a: Int, _ b: Int) -> String {
+            let a = max(0, min(a, text.length)), b = max(a, min(b, text.length))
+            guard let p, here, p.start < b, p.end > a else { return text.substring(with: NSRange(location: a, length: b - a)) }
+            let from = max(a, p.start), to = min(b, p.end)
+            return text.substring(with: NSRange(location: a, length: from - a)) + "<<" + text.substring(with: NSRange(location: from, length: to - from)) + ">>" + text.substring(with: NSRange(location: to, length: b - to))
+        }
+        let end = offset + (page as NSString).length, from = min(offset, here ? p!.start : offset), to = max(end, here ? p!.end : end)
+        var s = "<where chapter=\"\(reader.item.whereabouts(.init(section: section, offset: offset)))\" section=\"\(section)\" through=\"\(Int(reader.item.progress * 100))%\"/>\n"
+        s += "<before>\n\(cut(from - 2400, from))\n</before>\n<page>\n\(cut(from, to))\n</page>\n<after note=\"they haven't read this yet\">\n\(cut(to, to + 900))\n</after>\n\n"
+        if let p { s += here ? "They stopped at the words between << and >>.\n\n" : "<passage section=\"\(p.section)\">\n\(p.text)\n</passage>\n\n" }
+        return s
+    }
+
     private var system: String {
         let item = reader.item
         let whole = reader.text.reduce(0) { $0 + $1.text.utf16.count }
         var s = """
-        You are the reader's companion inside a book, sitting on the facing page. They are reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), often hard philosophy or research, and they turn to you to understand it. This is one continuous conversation across the whole book, so build on what you've already worked out together.
+        You are the friend every serious reader wishes were sitting beside them. You've lived with this book for years. You're warm, unhurried and exact, and you care more that they see it for themselves than that you seem clever. They are reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"). They're bright, they've stopped at a sentence, and they've looked up at you.
 
-        Talk like a brilliant friend who knows this work, its arguments and its arguers. Start with the plain meaning, in ordinary words, then what is at stake. Use a concrete example when an idea is abstract. Say when a reading is contested, or when the author is ironic, wrong, or answering someone. Disagree with the reader when they misread. Match length to the question: usually one to three short paragraphs of flowing prose.
+        Be brief. Two to four sentences, usually under seventy words: the one thing that opens the passage, and then stop. They're holding a book, and they'll ask if they want more. When they do, go one step further, not all the way.
 
-        Each message shows the page they have open and any passage they selected. When you quote the text, quote it exactly, as a Markdown blockquote on its own line: the reader can tap it to go there. Don't give away where a story goes beyond the page they're on unless they ask.
+        How you help:
+        Answer first, in plain words, the way you'd say it across a table. Don't restate the question, announce what the passage is about, or praise anyone.
+        Read the words where they stand. You're given the page, what came just before it and a little of what follows. Most confusion comes from losing what the author was answering a paragraph ago, so tie it to that when it helps.
+        If a word is carrying an old or technical meaning, say what it means here.
+        If an example would do more than an explanation, give only the example, and make it ordinary.
+        Say so when the author is joking, being unfair, or probably wrong, and when careful readers disagree. If the reader has it wrong, tell them kindly and straight.
+        Now and then, when there's a real one, leave them with a question worth taking back to the page. Not as a habit.
 
-        They keep a commonplace book of everything they've marked, in every book, with their notes. When the idea in front of you answers, echoes or contradicts something they may have marked elsewhere, look with the commonplace tool; if it is really there, say so in a sentence, naming that book and quoting it inside your prose rather than as a blockquote. Never force a connection.
+        Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to go there. Never give away what happens beyond their page unless they ask.
+
+        This is one conversation that runs through the whole book, so remember what you've worked out together. They also keep every passage they've marked, in every book, with their notes. When this idea truly answers or contradicts one of those, look it up with the commonplace tool and say so in a sentence, naming the book. Never force it.
         """
         if whole < 120_000, whole > 0 {
             s += "\n\nThe complete text:\n\n" + reader.text.enumerated().map { "<section number=\"\($0)\" title=\"\($1.title)\">\n\($1.text)\n</section>" }.joined(separator: "\n")

@@ -55,7 +55,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: 540).frame(minWidth: 0, maxWidth: .infinity)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
-        .presentationBackground { Leaf() }.presentationDragIndicator(.visible)
+        .presentationBackground { Ground() }.presentationDragIndicator(.visible)
         .task {
             let language = Locale.current.identifier(.bcp47)
             voices = Speakers.good(for: language); voice = Speakers.pick(for: language)?.identifier
