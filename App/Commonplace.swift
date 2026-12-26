@@ -96,7 +96,10 @@ import SwiftUI
     var fresh: [Thread] { threads.filter { !$0.seen } }
     /// What a passage speaks to elsewhere.
     func answers(to id: String) -> [(Passage, why: String)] {
-        saved.links.compactMap { l in (l.a == id ? byID[l.b] : l.b == id ? byID[l.a] : nil).map { ($0, why: l.why) } }
+        Self.answers(to: id, links: saved.links, byID: byID)
+    }
+    nonisolated static func answers(to id: String, links: [Link], byID: [String: Passage]) -> [(Passage, why: String)] {
+        links.compactMap { l in (l.a == id ? byID[l.b] : l.b == id ? byID[l.a] : nil).map { ($0, why: l.why) } }
     }
     /// The passages in a book that speak to something elsewhere, for the points in its margins.
     func ties(in item: Item) -> Set<String> { Set(saved.links.filter { byID[$0.a] != nil && byID[$0.b] != nil }.flatMap { [$0.a, $0.b] }).intersection(item.marks.map(\.id)) }
@@ -152,8 +155,9 @@ import SwiftUI
         copying = Task {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            let sheets = markdown()
-            Self.disk.async { Self.lay(sheets) }
+            Self.disk.async { [books, threads, links, byID] in
+                Self.lay(Self.markdown(books, threads: threads, links: links, byID: byID))
+            }
         }
     }
 }
