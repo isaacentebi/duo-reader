@@ -157,6 +157,7 @@ async function compose(was) {
   paginate(s)
   flow.classList.remove('measuring')
   Object.assign(s, walk(flow))
+  s.seen = s.nodes.filter(n => n.node.data.trim())
   s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
   s.hyphens = [...flow.querySelectorAll('.l.hy')].map(line => { const n = walk(line).nodes.at(-1)?.node; return { line, at: (s.starts.get(n) ?? 0) + (n?.length ?? 0) } })
   s.cols = Math.max(1, Math.round((flow.scrollWidth + gap()) / stride()))
@@ -556,10 +557,14 @@ function pour({ p, lines, indent, em, drop, items }, r) {
 const gap = () => parseFloat(root.style.getPropertyValue('--gap'))
 const stride = () => parseFloat(root.style.getPropertyValue('--w')) + gap()
 
-function find(s, offset) {
+function nodeIndex(s, offset) {
   let lo = 0, hi = s.nodes.length - 1
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; s.nodes[mid].at <= offset ? lo = mid : hi = mid - 1 }
-  const n = s.nodes[lo]
+  return lo
+}
+
+function find(s, offset) {
+  const n = s.nodes[nodeIndex(s, offset)]
   return n ? [n.node, Math.min(Math.max(0, offset - n.at), n.node.length)] : [s.flow, 0]
 }
 
@@ -590,7 +595,7 @@ function columnAt(s, offset) {
 function firstIn(s, col) {
   if (col <= 0) return 0
   if (col >= s.cols) return s.length
-  const seen = s.nodes.filter(n => n.node.data.trim())
+  const seen = s.seen
   let lo = 0, hi = seen.length
   const last = n => { for (let k = n.node.length - 1; k >= 0; k--) { const c = columnOf(s, n.node, k); if (c !== null) return c } return -1 }
   while (lo < hi) { const mid = (lo + hi) >> 1; last(seen[mid]) >= col ? hi = mid : lo = mid + 1 }
@@ -612,16 +617,18 @@ function offsetOf(s, node, o) {
 // ---------- showing ----------
 
 // Puts a page in front of you, now.
-function put(s, col, offset) {
+function put(s, col, offset, turn) {
   here = { section: s.i, col: Math.floor(col / up) * up, offset }
   for (const other of stage.children) other.classList.toggle('on', other === s.el)
   s.flow.style.transform = s.under.style.transform = `translate3d(${-here.col * stride()}px, 0, 0)`
-  paint()
+  // A turn slides the whole chapter, including its marks. Only the spotlight follows a single page.
+  if (!turn) paint()
+  else if (back) rest()
 }
 
 async function show(i, place) {
   const s = await section(i)
-  put(s, place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0), place.offset)
+  put(s, place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0), place.offset, i === here.section && place.col !== undefined)
   report(s)
   await frame()
   tidy(i)
@@ -640,7 +647,7 @@ function flip(forward) {
     if (!(to = ready.get(i))) return forward ? F.next() : F.prev()
     col = forward ? 0 : to.cols - 1
   }
-  put(to, col)
+  put(to, col, undefined, to === s)
   const mine = ++flips
   requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(to); tidy(to.i) } }))
 }
@@ -858,8 +865,10 @@ function rub() {
 // The lines a passage covers, measured from the corner of the first page of the chapter.
 function linesOf(s, start, end) {
   const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), wide = stride(), lines = new Map(), r = document.createRange()
-  for (const { node, at } of s.nodes) {
-    if (at + node.length <= start || at >= end || !node.data.trim()) continue
+  for (let i = nodeIndex(s, start); i < s.nodes.length; i++) {
+    const { node, at } = s.nodes[i]
+    if (at >= end) break
+    if (at + node.length <= start || !node.data.trim()) continue
     r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
     for (const b of r.getClientRects()) {
       if (b.width < 1) continue
