@@ -203,7 +203,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         for (i, s) in text.enumerated() {
             let n = s.text.utf16.count
             if left < n || i == text.count - 1 {
-                let page = numbers.flatMap { $0.cols.indices.contains(i) ? number(section: i, col: Int(Double($0.cols[i]) * Double(left) / Double(max(1, n)))) : nil }
+                let page = fraction == 1 ? last : numbers.flatMap { $0.cols.indices.contains(i) ? number(section: i, col: Int(Double($0.cols[i]) * Double(left) / Double(max(1, n)))) : nil }
                 return (item.chapter(at: .init(section: i, offset: left)), item.kind == .pdf ? i + 1 : page)
             }
             left -= n
