@@ -49,6 +49,12 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         for (v, how) in [(negative, "differenceBlendMode"), (tint, "multiplyBlendMode"), (lift, "screenBlendMode")] { v.isUserInteractionEnabled = false; v.layer.compositingFilter = how }
         negative.backgroundColor = .white
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        // A long press belongs to PDFKit even when there's no word under the finger.
+        let hold = UILongPressGestureRecognizer()
+        hold.delegate = self
+        hold.cancelsTouchesInView = false
+        pdf.addGestureRecognizer(hold)
+        tap.require(toFail: hold)
         tap.delegate = self
         pdf.addGestureRecognizer(tap)
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
