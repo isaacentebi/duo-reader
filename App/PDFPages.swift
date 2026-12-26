@@ -67,7 +67,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     }
     // PDFKit announces a turn before its page controller updates currentPage.
     @objc private func changed() { Task { moved() } }
-    private func moved() {
+    private func moved(reflow: Bool = false) {
         guard placed else { return }
         // Links still work; they just lose the coloured boxes LaTeX draws around them.
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
@@ -77,7 +77,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         // PDFKit can land on the right page. Keep that bookmark, but number the spread from the left.
         let first = i - i % sheet.pages
         guard reader.item.place.section != i || reader.up != sheet.pages || reader.cols != count else { return }
-        reader.arrived(section: i, offset: 0, end: n, length: n, col: first, cols: count, up: sheet.pages, turned: turned)
+        reader.arrived(section: i, offset: 0, end: n, length: n, col: first, cols: count, up: sheet.pages, turned: turned, reflow: reflow)
         turned = false
     }
 
@@ -110,7 +110,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         negative.isHidden = !look.night; lift.isHidden = !look.night
         pdf.overrideUserInterfaceStyle = .light
         if (self.look.stock, self.look.warmth) != (look.stock, look.warmth) || !placed { self.look = look; reader.map { paint($0.item.marks) } }
-        let held = reader?.held?.mark
         guard !placed || self.sheet.screen != sheet.screen || self.sheet.pages != sheet.pages else { return }
         // The page controller goes away on a fold. The words belong to the document.
         let chosen = flashing ? nil : pdf.currentSelection?.copy() as? PDFSelection
@@ -122,7 +121,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
                 // PDFKit restores the range without its handles. Show which words the bar acts on.
                 picked = draw(chosen, ink: look.select)
             }
-            Task { await reader?.settled(on: sheet.screen, holding: held) }
+            Task { await reader?.settled(on: sheet.screen) }
         }
         guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return self.sheet = sheet }
         let current = (chosen?.pages.first ?? pdf.currentPage).map { doc.index(for: $0) }
@@ -143,7 +142,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.autoScales = true
         doc.page(at: min(count - 1, max(0, index ?? 0))).map(pdf.go(to:))
         placed = true
-        moved()
+        moved(reflow: true)
     }
     private func selection(_ section: Int, _ start: Int, _ end: Int) -> PDFSelection? {
         guard (0..<count).contains(section), let page = pdf.document?.page(at: section),

@@ -162,7 +162,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     // MARK: Where you are
 
-    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false) {
+    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false, reflow: Bool = false) {
         if byHand, back != nil { withAnimation(Motion.touch) { back = nil } }
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
@@ -172,20 +172,29 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         turned = (.now, end)
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
         self.opens = opens && col == 0
-        if held != nil { held = nil }
+        if !reflow, held != nil { held = nil }
         item.place = .init(section: section, offset: offset)
         measure()
         library.keep(record)
     }
 
+    @ObservationIgnored private var setting = 0
     /// The page is set for this screen, and what stands beside its words goes where they are now.
-    func settled(on screen: CGSize, holding mark: Item.Mark? = nil) async {
-        if let mark, let at = await pages.box(mark.passage) { held = .init(mark: mark, at: at) }
-        if talking, let words, let at = await pages.box(words) { about = at }
+    func settled(on screen: CGSize) async {
+        // A second fold can finish while the first is still finding the words.
+        setting += 1
+        let mine = setting, picked = held?.mark
+        let at: CGRect? = if let picked { await pages.box(picked.passage) } else { nil }
+        let topic: CGRect? = if talking, let words { await pages.box(words) } else { nil }
+        guard setting == mine else { return }
+        if let picked, held?.mark.id == picked.id {
+            held = at.map { Held(mark: picked, at: $0) }
+        }
+        if talking { about = topic }
         laid = screen
         pages.view.show(on: screen)
     }
-    func unsettled() { laid = .zero; chosen = nil; pages.view.hide() }
+    func unsettled() { setting += 1; laid = .zero; chosen = nil; pages.view.hide() }
 
     private func measure() {
         let total = text.reduce(0) { $0 + $1.text.utf16.count }

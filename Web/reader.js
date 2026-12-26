@@ -708,7 +708,7 @@ function settle(s) {
 async function show(i, place) {
   const s = await section(i)
   put(s, place.col === 'last' ? s.cols - 1 : place.col ?? columnAt(s, place.offset ?? 0), place.offset)
-  report(s)
+  report(s, place.reflow)
   await frame()
   tidy(i)
   return true
@@ -730,10 +730,10 @@ function flip(forward) {
   settle(to)
 }
 
-function report(s) {
+function report(s, reflow = false) {
   here.offset ??= firstIn(s, here.col)
   touched = performance.now()
-  post('page', { section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up, turned, opens: !!s.flow.querySelector('.opening') })
+  post('page', { reflow, section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up, turned, opens: !!s.flow.querySelector('.opening') })
   turned = false
 }
 
@@ -806,7 +806,7 @@ F.look = async (look, focus) => {
     await type(look.vars['--font'])
     await layout()
   }
-  await show(here.section, { offset })
+  await show(here.section, { offset, reflow: true })
   if (kept) choose(kept)
   return true
 }

@@ -205,7 +205,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "strip":
             let from = d("from"), to = d("to")
             if from.isFinite, to.isFinite, from <= to { strip = from...to }
-        case "page": reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false)
+        case "page": reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false, reflow: m["reflow"] as? Bool ?? false)
         case "tap": reader.touched()
         case "end": reader.finished()
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")))
@@ -234,7 +234,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         guard ear.pages === self else { return }
         guard look != self.look || sheet != self.sheet || !opened else { return }
         stopTurn()
-        let held = reader?.held?.mark
         if sheet.screen != self.sheet.screen { reader?.chosen = nil }
         (self.look, self.sheet) = (look, sheet)
         web.tintColor = UIColor(look.pick.color); web.backgroundColor = UIColor(look.paper.color)
@@ -244,7 +243,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
             await js("await F.look(look, focus)", ["look": style, "focus": focus ?? NSNull()])
             // Only the last word counts. A fold can bring several.
             guard (look, sheet) == (self.look, self.sheet) else { return }
-            await reader?.settled(on: sheet.screen, holding: held)
+            await reader?.settled(on: sheet.screen)
             await number()
         }
     }
