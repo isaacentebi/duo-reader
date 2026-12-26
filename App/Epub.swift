@@ -71,7 +71,7 @@ nonisolated final class Node: NSObject, XMLParserDelegate {
 }
 
 nonisolated struct Epub {
-    var title = "", author = "", language = "en", cover: String?
+    var title = "", author = "", language = "en"
     var spine: [String] = [], contents: [Item.Heading] = []
     var start = 0                   // where the book itself begins, past the title pages
 
@@ -99,12 +99,6 @@ nonisolated struct Epub {
         spine = (opf.first("spine")?.all("itemref") ?? []).filter { $0.attributes["linear"] != "no" }
             .compactMap { byID[$0.attributes["idref"] ?? ""]?.attributes["href"] }.map { path($0, from: base) }
         guard !spine.isEmpty else { throw Problem() }
-
-        let coverID = meta?.all("meta").first { $0.attributes["name"] == "cover" }?.attributes["content"]
-        cover = (manifest.first { $0.attributes["properties"]?.contains("cover-image") == true }
-            ?? coverID.flatMap { byID[$0] }
-            ?? manifest.first { ($0.attributes["media-type"] ?? "").hasPrefix("image/") && ($0.attributes["href"] ?? "").lowercased().contains("cover") })?
-            .attributes["href"].map { path($0, from: base) }
 
         func add(_ title: String, _ href: String, _ depth: Int, from base: String) {
             let bits = href.split(separator: "#", maxSplits: 1).map(String.init)

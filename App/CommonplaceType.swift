@@ -102,48 +102,14 @@ private struct Reddening: TextRenderer {
     }
 }
 
-/// Whose words they are: the author in small capitals, the book in italic. In a narrow column each gets a line.
+/// Whose words they are, or where in the book.
 struct Source: View {
     @Environment(Desk.self) private var desk
-    let passage: Commonplace.Passage
-    var size: CGFloat = 15, stacked = false
-    var body: some View {
-        let author = Text(passage.author).font(.book(size - 1).smallCaps()).tracking(1.1), title = Text(passage.author == passage.item.title ? "" : passage.item.title).font(.book(size, italic: true))
-        Text(stacked ? "\(author)\n\(title)" : "\(author)  \(title)").lineHeight(.exact(points: 21)).lineLimit(3).foregroundStyle(desk.look.faint.color).multilineTextAlignment(.leading)
-    }
-}
-
-/// Words that name where you are, at the head of a page.
-struct Running: View {
-    @Environment(Desk.self) private var desk
     let words: String
-    var on = false
-    init(_ words: String, on: Bool = false) { self.words = words; self.on = on }
-    var body: some View {
-        // "I: Prejudices" is how a file says it. A page would put a point between them.
-        let said = words.replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1) · " }
-        // Garamond's small 1 is an I, so figures keep their ordinary shape.
-        said.matches(of: /\d+|\D+/).reduce(Text("")) { so, m in Text("\(so)\(Text(String(m.0)).font(m.0.first!.isNumber ? .book(14) : .book(14).smallCaps()))") }.tracking(1.1).lineLimit(1).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color)
-    }
+    var body: some View { Text(words).font(.fine).lineHeight(.exact(points: 20)).lineLimit(3).foregroundStyle(desk.look.faint.color).multilineTextAlignment(.leading) }
 }
 
-/// A page that scrolls. Words fade out as they reach the head and the foot, and what hangs in the margins isn't cut off.
-struct Column: ViewModifier {
-    var foot: CGFloat = 28
-    func body(content: Content) -> some View {
-        content.scrollIndicators(.hidden).scrollClipDisabled().mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: foot)
-            }
-            .padding(.horizontal, -28)
-        }
-    }
-}
-
-/// A thread's essay. It opens like a chapter, and what it quotes from your marks is printed in your red. Touch
-/// those words and you go there.
+/// A thread's essay. What it quotes from your marks is in your red. Touch those words and you go there.
 struct Essay: View {
     let note: String, passages: [Commonplace.Passage], go: (String) -> Void
 
@@ -152,7 +118,7 @@ struct Essay: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(note.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.enumerated()), id: \.offset) { i, p in
                 let words = Self.rich(p)
-                Paragraph(words: words, cut: Cut(size: 18, line: 26), opens: i == 0, follows: i > 0, marks: Self.quoted(String(words.characters), sources), touch: go)
+                Paragraph(words: words, cut: Cut(size: 17, line: 25), follows: i > 0, marks: Self.quoted(String(words.characters), sources), touch: go)
             }
         }
     }

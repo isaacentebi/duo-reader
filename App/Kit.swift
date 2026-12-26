@@ -270,3 +270,99 @@ struct Unfold: ViewModifier {
 extension AnyTransition {
     static func unfold(_ from: Edge) -> AnyTransition { .modifier(active: Unfold(open: 0, from: from), identity: Unfold(open: 1, from: from)) }
 }
+
+extension Font {
+    /// Something you can touch, in a word: a title in a list, or a thing to do.
+    static let word = Font.book(17)
+}
+
+extension Motion {
+    /// One screen giving way to another. What's going goes first, so two sets of words are never read at once.
+    static let leave = Animation.easeOut(duration: 0.08), come = Animation.easeOut(duration: 0.12).delay(0.08)
+}
+
+extension Cut {
+    /// A quotation among others, or with a page to itself. Short ones are a little larger; none of them shouts.
+    static func calm(_ words: String, alone: Bool = false) -> Cut {
+        let n = words.count
+        return alone ? (n < 90 ? Cut(size: 24, line: 32) : n < paragraph ? Cut(size: 21, line: 29) : Cut(size: 18, line: 26)) : (n < 90 ? Cut(size: 19, line: 26) : Cut(size: 17, line: 24))
+    }
+}
+
+/// The screen in your hand: how big it is, where the fold runs, and the margins. They're the reader's own.
+struct Span: Equatable {
+    let size: CGSize, spread: Bool, side: Double, top: Double
+    init(_ geo: GeometryProxy, inner: Bool) {
+        let edge = geo.safeAreaInsets
+        size = CGSize(width: geo.size.width + edge.leading + edge.trailing, height: geo.size.height + edge.top + edge.bottom)
+        spread = inner && size.width > size.height
+        side = spread ? 40 : inner ? 50 : 35.25
+        let camera = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.map(\.maxY).min()
+        top = inner ? 44 : camera.map { $0 + 6 } ?? edge.top + 24
+    }
+    /// A page: half the open phone, or all of the closed one. And how long a line of words on it is.
+    var page: Double { spread ? size.width / 2 : size.width }
+    var measure: Double { page - side * 2 }
+    /// A list runs in two columns with the fold between them, or in one. And how wide each is, and what's between.
+    var columns: Int { size.width - side * 2 > 500 ? 2 : 1 }
+    var gap: Double { spread ? side * 2 : 44 }
+    var column: Double { (size.width - side * 2 - gap * Double(columns - 1)) / Double(columns) }
+    var grid: [GridItem] { Array(repeating: GridItem(.fixed(column), spacing: gap, alignment: .topLeading), count: columns) }
+}
+
+/// Uncovered from the fold outwards, to both sides of it at once.
+private struct Part: ViewModifier, Animatable {
+    var open: Double
+    let fold: Double
+    var animatableData: Double { get { open } set { open = newValue } }
+    func body(content: Content) -> some View { content.mask { Rectangle().ignoresSafeArea().scaleEffect(x: open, anchor: UnitPoint(x: fold, y: 0.5)) } }
+}
+/// Stays as it was until whatever is being uncovered over it is there.
+private struct Wait: ViewModifier, Animatable {
+    var animatableData: Double
+    func body(content: Content) -> some View { content }
+}
+extension AnyTransition {
+    /// `fold` is where the fold is across the screen, 0 to 1.
+    static func part(_ fold: Double) -> AnyTransition { .modifier(active: Part(open: 0, fold: fold), identity: Part(open: 1, fold: fold)) }
+    /// Uncovered over what was there before it, from the fold.
+    static let over = AnyTransition.asymmetric(insertion: .unfold(.leading), removal: .modifier(active: Wait(animatableData: 0), identity: Wait(animatableData: 1)))
+}
+
+extension View {
+    /// Where the words at the foot of a page stand, the same everywhere. A touch that falls between two of them stops there,
+    /// and doesn't go through to what has faded out underneath.
+    func atFoot(_ span: Span) -> some View {
+        padding(.horizontal, span.side).padding(.bottom, 10).frame(width: span.page, alignment: .leading)
+            .background { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) }.frame(height: span.size.height, alignment: .bottom)
+    }
+    /// Words fade as they scroll out at the head and the foot of a page.
+    func fading() -> some View {
+        mask { VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
+            Color.clear.frame(height: 48)
+        } }
+    }
+}
+
+/// The name of the thing you're looking at.
+struct Name: View {
+    let words: String
+    init(_ words: String) { self.words = words }
+    var body: some View { Text(words).font(.book(22)).lineHeight(.exact(points: 30)).multilineTextAlignment(.leading).accessibilityAddTraits(.isHeader) }
+}
+
+extension Item {
+    /// How long it is, in letters. Something with no words in it, like a scan, is guessed at from its pages.
+    var size: Double { let l = lengths ?? []; return Double(max(l.reduce(0, +), l.count * 600, 1200)) }
+    /// How far through a place is, 0 to 1.
+    func along(_ section: Int, _ offset: Int) -> Double { min(1, Double((lengths ?? []).prefix(section).reduce(0, +) + offset) / size) }
+    /// The stretches of its line that are red.
+    var red: [ClosedRange<Double>] { marks.map { let a = along($0.section, $0.start); return a...max(a, along($0.section, $0.end)) } }
+    var writers: String { author.writers }
+    /// How long to draw its line, when the longest here is `room`. A line grows with the square root of its book, so a novel
+    /// and an essay can share a screen.
+    func drawn(in room: Double, longest: Double) -> Double { max(24, room * sqrt(size / longest)) }
+}

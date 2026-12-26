@@ -51,26 +51,26 @@ enum CommonplaceSample {
         Two more passages say what the I does with its time, if it isn’t in charge. It takes the credit and it covers up. Memory reports, pride objects, and “eventually—the memory yields.” A philosopher does the same at length, and calls the result a system, when it is “a species of involuntary and unconscious autobiography.”
 
         You asked who Nietzsche can be arguing with if thinking just happens. It is the right question, and Ahab is a better answer to it than anything in Nietzsche. He knows all this, and goes on saying I.
-        """, passages: ["bg-it", "md-who", "bg-memory", "bg-confession"], updated: .now.addingTimeInterval(-86400 * 3), seen: true),
+        """, passages: ["bg-it", "md-who", "bg-memory", "bg-confession"], updated: .now.addingTimeInterval(-86400 * 3)),
         .init(id: "gaze", title: "You become what you keep looking at", note: """
         Marcus Aurelius writes that “the soul is dyed by the thoughts,” and he means it as good news. Choose what you think about and the colour takes.
 
         Nietzsche has the same dye and a darker vat: “if thou gaze long into an abyss, the abyss will also gaze into thee.” Ishmael learns it at the helm, staring into the fire until he has turned the ship around without knowing it. “There is a wisdom that is woe,” he decides, “but there is a woe that is madness.”
 
         None of them says to look away for good. What they leave you with is how long, and who is steering meanwhile.
-        """, passages: ["me-dyed", "bg-abyss", "md-woe"], updated: .now.addingTimeInterval(-86400 * 6), seen: true),
+        """, passages: ["me-dyed", "bg-abyss", "md-woe"], updated: .now.addingTimeInterval(-86400 * 6)),
         .init(id: "silence", title: "The best map leaves out the true places", note: """
         Wittgenstein draws the line twice. First around the reader: “The limits of my language mean the limits of my world.” Then across the page, where the book stops: “Whereof one cannot speak, thereof one must be silent.” It reads like a door closing.
 
         Melville is standing on the other side of it. Queequeg’s island “is not down in any map; true places never are.” The map isn’t wrong. It is complete, and the one thing you care about is missing, which is just what Wittgenstein admits when he says that with every scientific question answered “the problems of life have still not been touched at all.”
 
         Socrates would call this the place to begin and not the place to end, since “philosophy begins in wonder.” Whether wonder ever crosses the line, or only shows you where it runs, none of them says.
-        """, passages: ["tr-limits", "tr-silent", "md-map", "tr-problems", "pl-wonder"], updated: .now.addingTimeInterval(-86400 * 9), seen: true),
+        """, passages: ["tr-limits", "tr-silent", "md-map", "tr-problems", "pl-wonder"], updated: .now.addingTimeInterval(-86400 * 9)),
         .init(id: "present", title: "Death takes nothing but the present", note: """
         Marcus Aurelius does it as arithmetic. “The present is the only thing of which a man can be deprived,” so the longest life and the shortest lose the same. Wittgenstein does it as grammar. “Death is not an event of life,” and so “he lives eternally who lives in the present.” Seventeen centuries apart, they arrive at the same afternoon.
 
         Socrates has just been condemned, and makes neither argument. “I to die, and you to live. Which is better God only knows.” He is the only one of the three with an appointment, and the only one who leaves the question standing.
-        """, passages: ["me-present", "tr-death", "pl-departure"], updated: .now.addingTimeInterval(-86400 * 15), seen: true),
+        """, passages: ["me-present", "tr-death", "pl-departure"], updated: .now.addingTimeInterval(-86400 * 15)),
     ]
 
     private static let links: [Commonplace.Link] = [

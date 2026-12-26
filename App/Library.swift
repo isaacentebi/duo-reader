@@ -29,7 +29,6 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var site = ""
     var link: URL?
     var language = "en"
-    var cover: String?
     var spine: [String] = []
     var contents: [Heading] = []
     var added = Date.now
@@ -46,13 +45,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 
     var folder: URL { Library.root.appending(path: id) }
     var files: URL { folder.appending(path: "files") }
-    var coverURL: URL? { cover.map { files.appending(path: $0) } }
     var byline: String { author.isEmpty ? site : author }
-
-    /// Academic work, however it arrived. A PDF counts when it came from arXiv or is too short to be a book.
-    var isPaper: Bool { kind == .paper || (kind == .pdf && (link?.host()?.hasSuffix("arxiv.org") == true || (lengths?.count ?? 0) <= 60)) }
-    /// Who wrote it, short enough for a cover.
-    var writers: String { Jacket.names(author) }
 
     /// The headings a place sits under, outermost first.
     func headings(at place: Place) -> [Heading] {
@@ -66,7 +59,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }
 
-/// Something on its way in. It holds its place on the shelf until it's ready to read.
+/// Something on its way in. It holds its place in the library until it's ready to read.
 struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?, note: String?; var trouble: String? }
 
 @Observable final class Library {
@@ -78,6 +71,11 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     struct Shelf: Equatable { var items: [Item] = [], arriving: [Arrival] = [] }
     private(set) var shelf = Shelf()
     var items: [Item] { shelf.items }
+    /// What you're in the middle of: the last thing you had open and didn't finish. Failing that, whatever has waited longest.
+    var now: Item? {
+        let open = items.filter { $0.opened != nil }.sorted { $0.opened! > $1.opened! }
+        return open.first { $0.progress < 1 } ?? items.filter { $0.opened == nil }.min { $0.added < $1.added } ?? open.first
+    }
     @ObservationIgnored private var coming: [Arrival] = []
     @ObservationIgnored var reading = false { didSet { if !reading { arrange() } } }
     /// A finished thing keeps the place it was given while it was on its way, so the one turns into the other.
@@ -96,7 +94,6 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         }
         all = books.withLock { $0.compactMap { $0 } }
         arrange()
-        Plates.shared.warm(items)
         measure()
         if folders.isEmpty, !UserDefaults.standard.bool(forKey: "gift"), let gift = Bundle.main.url(forResource: "beyond-good-and-evil", withExtension: "epub") {
             UserDefaults.standard.set(true, forKey: "gift")
@@ -215,7 +212,6 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
                 if old.opened == nil, old.marks.isEmpty { all.removeAll { $0.id == old.id }; Self.disk.async { try? FileManager.default.removeItem(at: old.folder) } }
                 else { try? FileManager.default.removeItem(at: item.folder); item = old; item.added = .now }
             }
-            _ = await Plates.shared.make(item)
             places[item.id] = arrival.id
             coming.removeAll { $0.id == arrival.id }
             withAnimation(Motion.settle) { save(item) }
@@ -264,7 +260,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
             try Zip.extract(file, to: item.files)
             let epub = try Epub(folder: item.files)
             if !epub.title.isEmpty { item.title = epub.title.curled.calm }
-            item.author = epub.author; item.language = epub.language; item.cover = epub.cover
+            item.author = epub.author; item.language = epub.language
             item.spine = epub.spine; item.contents = epub.contents
             // Not every file says where the book begins. Failing that, it's the first thing on the contents page.
             item.place.section = epub.start > 0 ? epub.start : item.chapters.first?.section ?? 0
@@ -293,11 +289,6 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         let pages = (0..<doc.pageCount).map { SectionText(title: "Page \($0 + 1)", text: doc.page(at: $0)?.string ?? "") }
         try JSONEncoder().encode(pages).write(to: item.folder.appending(path: "text.json"))
         item.lengths = pages.map(\.text.count)
-        // A book's first page is usually its cover. A paper's is just page one, and gets a cover of its own.
-        if !item.isPaper, let first = doc.page(at: 0), pages[0].text.count < 300 {
-            try? first.thumbnail(of: CGSize(width: 900, height: 1350), for: .cropBox).jpegData(compressionQuality: 0.85)?.write(to: item.files.appending(path: "cover.jpg"))
-            item.cover = "cover.jpg"
-        }
         func visit(_ node: PDFOutline, _ depth: Int) {
             for i in 0..<node.numberOfChildren {
                 guard let child = node.child(at: i) else { continue }
@@ -365,14 +356,6 @@ nonisolated extension Item {
         let top = told.map(\.depth).min() ?? 0
         return told.filter { $0.depth <= top + 1 }.map { var h = $0; h.depth -= top; return h }
     }
-    /// The page a chapter starts on. Nobody knows until the pages have been counted, which happens the first time a book is open.
-    func page(of h: Heading, _ counted: Reader.Numbers?) -> Int? {
-        if kind == .pdf { return h.section + 1 }
-        guard let counted, let i = contents.filter({ $0.section == h.section }).firstIndex(where: { $0.title == h.title && $0.offset == h.offset }),
-              counted.places.indices.contains(h.section), counted.places[h.section].indices.contains(i) else { return nil }
-        return counted.cols.prefix(h.section).reduce(0, +) + counted.places[h.section][i] + 1
-    }
-    var counted: Reader.Numbers? { (try? JSONDecoder().decode([Reader.Numbers].self, from: Data(contentsOf: folder.appending(path: "pages.json"))))?.first }
     /// "Page 5 of 12", or "34%, about 6 hours left".
     var standing: String {
         guard let lengths, !lengths.isEmpty else { return progress > 0 ? "\(Int(progress * 100))%" : "" }

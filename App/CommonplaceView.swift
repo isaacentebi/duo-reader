@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Where the commonplace book lies open. The spread and the closed screen read the same thing, so folding loses nothing.
+/// Where Red lies open. The spread and the closed screen read the same thing, so folding loses nothing.
 @Observable final class Volume {
     enum Way: String, CaseIterable { case newest = "Newest", books = "Books", threads = "Threads" }
     enum Stop: Hashable { case book(String), thread(String), passage(String) }
@@ -10,7 +10,6 @@ import SwiftUI
     var sharing: Commonplace.Passage?
     /// Taken out a moment ago. It can be put back until you turn away.
     var removed: Commonplace.Passage?
-    var reader: Reader?
     var settings = false
     /// The passage at the head of each wall, kept so it's still there after a fold.
     @ObservationIgnored var tops: [String: String] = [:]
@@ -19,20 +18,17 @@ import SwiftUI
     var section: Stop? { path.last { if case .passage = $0 { false } else { true } } }
     /// The passage in hand, and how many you followed to get to it.
     var held: String? { if case .passage(let id) = path.last { id } else { nil } }
-    /// What the right-hand page shows until you pick something.
-    var lead: String?
-    var shown: String? { held ?? (section == nil || way == .books ? lead : nil) }
     var followed: Int { path.reversed().prefix { if case .passage = $0 { true } else { false } }.count }
 
     func turn(to way: Way) { withAnimation(Motion.settle) { self.way = way; path = [] } }
-    func turn(to stop: Stop) { withAnimation(Motion.settle) { path.append(stop) } }
-    func back() { withAnimation(Motion.settle) { _ = path.popLast() } }
+    func turn(to stop: Stop) { withAnimation(Motion.carry) { path.append(stop) } }
+    func back() { withAnimation(Motion.carry) { _ = path.popLast() } }
     /// Leaves the book or thread on the left page.
-    func up() { withAnimation(Motion.settle) { while let last = path.popLast() { if case .passage = last { continue }; break } } }
-    /// Picks a slip off the wall. On the spread it takes the place of the one before it.
+    func up() { withAnimation(Motion.carry) { while let last = path.popLast() { if case .passage = last { continue }; break } } }
+    /// Picks a passage. On the spread it takes the place of the one before it.
     func take(_ id: String) {
         guard held != id else { return }
-        withAnimation(Motion.settle) { path.removeLast(followed); path.append(.passage(id)) }
+        withAnimation(Motion.carry) { path.removeLast(followed); path.append(.passage(id)) }
     }
 
     func remove(_ p: Commonplace.Passage, from book: Commonplace) {
@@ -40,181 +36,126 @@ import SwiftUI
         withAnimation(Motion.settle) { removed = p; book.remove(p) }
     }
     func passage(_ id: String, in book: Commonplace) -> Commonplace.Passage? { book.passage(id) ?? (removed?.id == id ? removed : nil) }
-
-    /// Opens the book where the passage is.
-    func open(_ p: Commonplace.Passage, from book: Commonplace, then act: ((Reader) -> Void)? = nil) {
-        guard let item = book.library.item(p.item.id) else { return }
-        let reader = Reader(item, library: book.library, at: p.spot)
-        reader.ties = book.ties(in: item)
-        self.reader = reader
-        act?(reader)
-    }
 }
 
+/// Everything you've marked, in red.
 struct CommonplaceView: View {
     @Environment(Commonplace.self) private var book
-    @Environment(Library.self) private var library
+    @Environment(Table.self) private var table
     @Environment(Desk.self) private var desk
-    @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.dismiss) private var dismiss
-    @State private var volume = Volume()
-    @Namespace private var space
+    @Bindable var volume: Volume
+    let span: Span
 
     var body: some View {
-        GeometryReader { geo in
-            if width == .regular, geo.size.width > 760 { spread(geo.size.width) } else { single(geo.size.width, columns: width == .regular ? 2 : 1) }
+        ZStack(alignment: .topLeading) {
+            if span.spread { spread } else {
+                Uncover(from: .leading, size: span.size, close: shut) { page(nil) }
+                ForEach(Array(volume.path.enumerated()), id: \.offset) { i, stop in Uncover(from: .leading, size: span.size, close: volume.back) { page(stop) }.zIndex(Double(i + 1)) }
+            }
         }
-        .ignoresSafeArea(.container)
-        .background { Ground() }
-        .environment(volume)
-        .foregroundStyle(desk.look.ink.color)
-        .statusBarHidden().persistentSystemOverlays(.hidden)
-        .preferredColorScheme(desk.look.night ? .dark : .light)
-        .fullScreenCover(item: $volume.reader, onDismiss: { WebPages.rest(); book.weaveIfNeeded() }) { ReaderScreen(reader: $0) }
+        .ignoresSafeArea()
+        .environment(volume).environment(\.measure, measure)
+        .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .over($volume.sharing) { passage, _, close in SharePassage(passage: passage, close: close) }
         .over($volume.settings, gone: { book.weaveIfNeeded() }) { SettingsView(close: $0) }
+        .transition(.part(span.spread ? 0.5 : 0))
+        .accessibilityAction(.escape, shut)
     }
+    private func shut() { withAnimation(Motion.carry) { table.red = nil } }
+    /// Held upright the glass is wide, but a line of reading isn't.
+    private var measure: Double { min(span.measure, 440) }
 
     // MARK: Open: two facing pages
 
-    /// The margins are the reader's own: wide outside, narrower at the fold, where two of them meet and read as one.
-    private static let outer: CGFloat = 50, inner: CGFloat = 29.5
-
-    private func spread(_ whole: CGFloat) -> some View {
-        let half = whole / 2, measure = half - Self.outer - Self.inner
-        return ZStack {
-            VStack(spacing: 0) {
-                PageHead(back: volume.section == nil ? "Library" : "Back", ways: true) { if volume.section == nil { dismiss() } else { volume.up() } }.frame(width: measure)
-                ZStack { if volume.way != .threads || !volume.path.isEmpty { left.transition(.opacity) } }.frame(width: measure).frame(maxHeight: .infinity)
+    private var spread: some View {
+        // Lists of books and threads have both pages.
+        let alone = volume.section == nil && volume.way != .newest, page = span.page
+        return ZStack(alignment: .topLeading) {
+            Ground()
+            ZStack { left.transition(.over) }.frame(width: alone ? span.size.width : page, height: span.size.height).clipped()
+            if !alone { ZStack { right.background { Ground() }.transition(.over) }.frame(width: page, height: span.size.height).offset(x: page) }
+            Group {
+                if volume.followed > 1 || threadID != nil && volume.held != nil { Act("Back", font: .word) { volume.back() } }
+                else if volume.section != nil { Act("Back", font: .word) { volume.up() } }
+                else { Act("Library", font: .word, action: shut) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, Self.outer)
-            if volume.way == .threads, volume.path.isEmpty {
-                ThreadList(spread: true).padding(.horizontal, Self.outer).padding(.top, PageHead<EmptyView>.tall(true)).transition(.opacity)
-            } else {
-                ZStack { right.transition(.opacity) }.frame(width: measure).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Self.outer)
-            }
+            .atFoot(span)
+            if !alone, let p = shown { PassageWords(passage: p).atFoot(span).offset(x: page) }
         }
-        .environment(\.measure, measure)
-        .onChange(of: first?.id, initial: true) { if !leading { volume.lead = first?.id } }.onDisappear { if volume.reader == nil { volume.lead = nil } }
     }
     @ViewBuilder private var left: some View {
         switch volume.section {
-        case .book(let id): BookWall(id: id).id(id)
-        case .thread(let id): if let t = book.threads.first(where: { $0.id == id }) { ThreadNote(thread: t).id(id) }
-        default: if volume.way == .books { BookList() } else { Wall() }
+        case .book(let id): BookWall(id: id, span: span, shown: shown?.id).background { Ground() }.id(id)
+        case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span).background { Ground() }.id(id) }
+        default: root.background { Ground() }.id(volume.way)
         }
     }
     @ViewBuilder private var right: some View {
-        if let id = volume.held, let p = volume.passage(id, in: book) { PassagePage(passage: p, back: volume.followed > 1 || threadID != nil).id(id) }
-        else if let id = threadID, let t = book.threads.first(where: { $0.id == id }) { ThreadVoices(thread: t).id(id) }
-        else if let p = first { PassagePage(passage: p, back: false).id(p.id) }
+        if let p = shown { PassagePage(passage: p, span: span).id(p.id) }
+        else if let id = threadID, let t = thread(id) { ThreadEssay(thread: t, span: span).id(id) }
     }
     private var threadID: String? { if case .thread(let id) = volume.section { id } else { nil } }
-    /// Until you pick one, the book falls open somewhere: at an older passage, a different one each day, and one with something to say if it can.
-    /// The passage lying open belongs there, so it stays, whatever else has changed.
-    private var leading: Bool {
-        guard let p = volume.lead.flatMap(book.passage) else { return false }
-        if case .book(let id) = volume.section { return p.item.id == id }
-        return true
-    }
-    private var first: Commonplace.Passage? {
-        var all = book.passages
-        if case .book(let id) = volume.section { all = all.filter { $0.item.id == id } }
-        let older = all.count > 5 ? Array(all.dropFirst(3)) : Array(all.suffix(1)), speaking = older.filter { !book.answers(to: $0.id).isEmpty }
-        let from = (speaking.isEmpty ? older : speaking).sorted { $0.id < $1.id }
-        return from.isEmpty ? nil : from[Int(Date.now.timeIntervalSinceReferenceDate / 86400) % from.count]
+    private func thread(_ id: String) -> Commonplace.Thread? { book.threads.first { $0.id == id } }
+    /// The passage on the right: the one you picked, or until then the first in the list.
+    private var shown: Commonplace.Passage? {
+        if let p = volume.held.flatMap({ volume.passage($0, in: book) }) { return p }
+        return switch volume.section {
+        case .book(let id): book.books.first { $0.item.id == id }?.passages.first
+        case .thread: nil
+        default: volume.way == .newest ? book.passages.first : nil
+        }
     }
 
     // MARK: Closed, or held upright: one page at a time
 
-    private func single(_ whole: CGFloat, columns: Int) -> some View {
-        // Held upright the glass is wide, but a line of reading isn't, so passages take one measure and walls take two.
-        let line = columns == 2 ? 440 : min(395.5, whole - 70.5), wall = columns == 2 ? whole - Self.outer * 2 : line
-        return NavigationStack(path: $volume.path) {
-            VStack(spacing: 0) {
-                PageHead(back: "Library", ways: true) { dismiss() }
-                ZStack {
-                    switch volume.way {
-                    case .newest: Wall(columns: columns).transition(.opacity)
-                    case .books: BookList().transition(.opacity)
-                    case .threads: ThreadList().transition(.opacity)
-                    }
-                }
+    private func page(_ stop: Volume.Stop?) -> some View {
+        ZStack(alignment: .topLeading) {
+            switch stop {
+            case nil: ZStack { root.background { Ground() }.id(volume.way).transition(.over) }
+            case .book(let id): BookWall(id: id, span: span)
+            case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span, whole: true) }
+            case .passage(let id): if let p = volume.passage(id, in: book) { PassagePage(passage: p, span: span) }
             }
-            .background { SwipeBack() }
-            .modifier(Page(measure: wall))
-            .navigationDestination(for: Volume.Stop.self) { stop in
-                switch stop {
-                case .passage(let id): Group { if let p = volume.passage(id, in: book) { PassagePage(passage: p, back: true) } }.modifier(Page(measure: line))
-                case .book(let id): VStack(spacing: 0) { PageHead(back: "Books") { volume.back() }; BookWall(id: id, columns: columns) }.modifier(Page(measure: wall))
-                case .thread(let id): Group { if let t = book.threads.first(where: { $0.id == id }) { VStack(spacing: 0) { PageHead(back: "Threads") { volume.back() }; ThreadPage(thread: t) } } }.modifier(Page(measure: line))
-                }
+            Group {
+                if case .passage(let id) = stop, let p = volume.passage(id, in: book) { PassageWords(passage: p, back: volume.back) }
+                else if stop == nil { Act("Library", font: .word, action: shut) } else { Act("Back", font: .word) { volume.back() } }
             }
+            .atFoot(span)
         }
-        // Swiping goes back a page. Only from the first one does it put the book away.
-        .interactiveDismissDisabled(!volume.path.isEmpty)
+        .frame(width: span.size.width, height: span.size.height, alignment: .topLeading)
     }
 
-    private struct Page: ViewModifier {
-        @Environment(Desk.self) private var desk
-        let measure: CGFloat
-        func body(content: Content) -> some View {
-            content.frame(width: measure).environment(\.measure, measure).frame(maxWidth: .infinity, maxHeight: .infinity).background { Ground() }.foregroundStyle(desk.look.ink.color)
-                .ignoresSafeArea(.container).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden()
+    @ViewBuilder private var root: some View {
+        switch volume.way {
+        case .newest: Wall(span: span, shown: span.spread ? shown?.id : nil)
+        case .books: BookList(span: span)
+        case .threads: ThreadList(span: span)
         }
     }
 }
 
-/// Without a bar at the top iOS stops letting you swipe back. This lets you again.
-private struct SwipeBack: UIViewControllerRepresentable {
-    final class Hand: UIViewController, UIGestureRecognizerDelegate {
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            for g in [navigationController?.interactivePopGestureRecognizer, navigationController?.interactiveContentPopGestureRecognizer] { g?.isEnabled = true; g?.delegate = self }
-        }
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let nav = navigationController, nav.viewControllers.count > 1, nav.transitionCoordinator == nil else { return false }
-            if g is UIScreenEdgePanGestureRecognizer { return true }
-            guard let v = (g as? UIPanGestureRecognizer)?.velocity(in: nav.view) else { return true }
-            return v.x > abs(v.y) * 1.4
-        }
-    }
-    func makeUIViewController(context _: Context) -> Hand { Hand() }
-    func updateUIViewController(_: Hand, context _: Context) {}
-}
-
-/// The line above the page, where a book has its running head: the way back, the three ways in, and where you are.
-struct PageHead<Trail: View>: View {
+/// The three ways in. The one you've taken is the title of the page.
+struct Ways: View {
     @Environment(Desk.self) private var desk
     @Environment(Volume.self) private var volume
-    @Environment(Commonplace.self) private var book
-    @Environment(\.horizontalSizeClass) private var width
-    let back: String?
-    var ways = false
-    let go: () -> Void
-    @ViewBuilder let trail: Trail
-    static func tall(_ inner: Bool) -> CGFloat { inner ? 48 : 58 }
-
-    init(back: String?, ways: Bool = false, go: @escaping () -> Void, @ViewBuilder trail: () -> Trail = { EmptyView() }) { self.back = back; self.ways = ways; self.go = go; self.trail = trail() }
-
     var body: some View {
-        HStack(spacing: Gap.room) {
-            if let back { IconButton(back, "chevron.backward", quiet: true, action: go).padding(.leading, -16).padding(.trailing, -Gap.near) }
-            if ways {
-                ForEach(Volume.Way.allCases, id: \.self) { way in
-                    let on = volume.way == way, new = way == .threads && !book.fresh.isEmpty
-                    Button { volume.turn(to: way) } label: {
-                        Running(way.rawValue, on: on)
-                            .overlay(alignment: .trailing) { if new { Circle().fill(desk.look.rubric.color).frame(width: 5, height: 5).offset(x: 10, y: 0.5).transition(.opacity) } }
-                            .frame(minHeight: 44).contentShape(.rect)
-                    }
-                    .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : []).accessibilityHint(new ? "Something new" : "")
-                }
+        HStack(spacing: 22) {
+            ForEach(Volume.Way.allCases, id: \.self) { way in
+                let on = volume.way == way
+                Button { if !on { Feel.notch(); volume.turn(to: way) } } label: { Text(way.rawValue).font(.book(20)).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color).fixedSize().frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }
+                    .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
             }
-            Spacer(minLength: 0)
-            // The outer camera has the corner to itself.
-            trail.padding(.trailing, width == .regular ? 0 : 40)
         }
-        .frame(height: Self.tall(width == .regular), alignment: width == .regular ? .center : .bottom)
+    }
+}
+
+/// A page that scrolls. Words fade as they reach the head and the foot, and what hangs in the margins isn't cut off.
+struct Leaf<What: View>: View {
+    let span: Span
+    @ViewBuilder let what: What
+    var body: some View {
+        ScrollView { VStack(alignment: .leading, spacing: 0) { what }.padding(.top, span.top - 10).padding(.bottom, 84).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
+            .scrollIndicators(.hidden)
+            .fading()
     }
 }

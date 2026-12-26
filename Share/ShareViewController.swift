@@ -1,15 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One tap on Folio in the share sheet: the thing you saved gets its cover, and that's all.
+/// One tap on Folio in the share sheet: the thing you saved gets its line, and that's all.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        // iOS brings this up on a sheet of its own, so the sheet is a page of the book.
-        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.207, green: 0.191, blue: 0.175, alpha: 1) : UIColor(red: 0.977, green: 0.967, blue: 0.941, alpha: 1) }
+        // iOS brings this up on a sheet of its own.
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.153, green: 0.141, blue: 0.129, alpha: 1) : UIColor(red: 0.965, green: 0.949, blue: 0.910, alpha: 1) }
         // The type lives in the app this button came with.
         let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        for file in ["Garamond", "Garamond-Italic"] { CTFontManagerRegisterFontsForURL(app.appending(path: "Web/\(file).ttf") as CFURL, .process, nil) }
+        CTFontManagerRegisterFontsForURL(app.appending(path: "Web/Garamond.ttf") as CFURL, .process, nil)
         Task {
             let saved = await save()
             let card = UIHostingController(rootView: Card(saved: saved))
@@ -22,10 +22,8 @@ final class ShareViewController: UIViewController {
     }
 
     struct Saved {
-        var author = ""
         var title: String
-        var source = ""
-        var paper = false
+        var author = ""
     }
 
     private func save() async -> Saved? {
@@ -36,8 +34,8 @@ final class ShareViewController: UIViewController {
                let page = (d[NSExtensionJavaScriptPreprocessingResultsKey] as? NSDictionary)?["page"] as? String, (try? Inbox.leave(page: page)) != nil {
                 let told = (try? JSONSerialization.jsonObject(with: Data(page.utf8))) as? [String: Any] ?? [:]
                 func say(_ key: String) -> String { told[key] as? String ?? "" }
-                let site = say("site"), by = Jacket.names(say("byline"))
-                return Saved(author: by, title: say("title").isEmpty ? name(URL(string: say("url"))) : say("title"), source: site == by ? "" : site, paper: told["paper"] as? Bool ?? false)
+                let by = say("byline").writers
+                return Saved(title: say("title").isEmpty ? name(URL(string: say("url"))) : say("title"), author: by.isEmpty ? say("site") : by)
             }
         }
         for p in given where p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -58,30 +56,27 @@ final class ShareViewController: UIViewController {
 private struct Card: View {
     @Environment(\.colorScheme) private var scheme
     let saved: ShareViewController.Saved?
-    @State private var ruled = 0.0
+    @State private var drawn = 0.0
     @State private var gone = false
     static let done = "Saved to Folio", sorry = "There’s nothing here Folio can read."
 
-    /// The app's paper by day and by night.
-    private var night: Bool { scheme == .dark }
-    private var leaf: Color { night ? Color(red: 0.207, green: 0.191, blue: 0.175) : Color(red: 0.977, green: 0.967, blue: 0.941) }
-    private var ink: Color { night ? Color(red: 0.804, green: 0.769, blue: 0.718) : Color(red: 0.137, green: 0.122, blue: 0.106) }
-    private var stock: Color { night ? Color(red: 0.237, green: 0.22, blue: 0.2) : Color(red: 0.866, green: 0.85, blue: 0.813) }
+    /// The app's ink by day and by night.
+    private var ink: Color { scheme == .dark ? Color(red: 0.804, green: 0.769, blue: 0.718) : Color(red: 0.137, green: 0.122, blue: 0.106) }
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(alignment: .leading, spacing: 2) {
             if let saved {
-                let solid = saved.paper && !night, face = solid ? leaf : ink
-                Jacket(author: saved.author, title: saved.title, source: saved.source, ground: solid ? ink : stock, ink: face, line: face.opacity(0.42), ruled: ruled)
-                    .overlay { Rectangle().strokeBorder(ink.opacity(0.2), lineWidth: 0.5) }.frame(width: 208)
+                Text(saved.title).font(Font(UIFont.garamond(20))).lineLimit(3)
+                if !saved.author.isEmpty { Text(saved.author).font(Font(UIFont.garamond(14))).opacity(0.7).lineLimit(1) }
+                Rectangle().fill(ink.opacity(0.25)).frame(height: 4).scaleEffect(x: drawn, anchor: .leading).padding(.top, 8).padding(.bottom, 14)
             }
-            Text(saved == nil ? Self.sorry : Self.done).font(Font(UIFont.garamond(22, italic: true))).foregroundStyle(ink).multilineTextAlignment(.center)
+            Text(saved == nil ? Self.sorry : Self.done).font(Font(UIFont.garamond(17)))
         }
-        .padding(34).offset(y: -20).opacity(gone ? 0 : 1).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
+        .foregroundStyle(ink).frame(maxWidth: 320, alignment: .leading).padding(40).opacity(gone ? 0 : 1).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
         .task {
-            withAnimation(.easeInOut(duration: 0.62).delay(0.2)) { ruled = 8 }
-            // The last rule goes down, and you feel it.
-            try? await Task.sleep(for: .seconds(0.78))
+            withAnimation(.easeInOut(duration: 0.55).delay(0.15)) { drawn = 1 }
+            // The line reaches its end, and you feel it.
+            try? await Task.sleep(for: .seconds(0.7))
             UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
             try? await Task.sleep(for: .seconds(saved == nil ? 1.2 : 0.6))
             withAnimation(.easeOut(duration: 0.18)) { gone = true }

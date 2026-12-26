@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Your commonplace book: every passage you've marked, in every book, and the threads that run between them.
+/// Everything in red: every passage you've marked, in every book, and the threads that run between them.
 @Observable final class Commonplace {
     /// A passage together with where it came from.
     nonisolated struct Passage: Identifiable, Hashable {
@@ -20,7 +20,7 @@ import SwiftUI
         /// The nearest heading. A bare number says nothing on its own, so it brings the chapter with it.
         var chapter: String {
             let names = item.headings(at: spot).map(\.title).filter { $0 != item.title }
-            return names.last.map { $0.count > 5 ? $0 : names.suffix(2).joined(separator: ", ") } ?? ""
+            return (names.last.map { $0.count > 5 ? $0 : names.suffix(2).joined(separator: ", ") } ?? "").replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1)  " }
         }
 
         static func == (a: Self, b: Self) -> Bool { a.mark == b.mark && a.item.id == b.item.id && a.place == b.place && a.item.gone == b.item.gone }
@@ -33,7 +33,6 @@ import SwiftUI
         var note: String
         var passages: [String]
         var updated = Date.now
-        var seen = false
     }
     /// Two passages that speak to each other, and what they say.
     struct Link: Codable, Hashable { var a: String, b: String, why: String
@@ -50,7 +49,6 @@ import SwiftUI
     /// Newest first.
     private(set) var passages: [Passage] = []
     private var byID: [String: Passage] = [:]
-    var open = false
     var weaving = false
     /// What went wrong the last time, if it did.
     var trouble: String?
@@ -94,8 +92,6 @@ import SwiftUI
     /// The ones that still rest on something, latest first.
     var threads: [Thread] { saved.threads.filter { passages(of: $0).count > 1 }.sorted { $0.updated > $1.updated } }
     var links: [Link] { saved.links }
-    /// Threads written or rewritten since you last looked.
-    var fresh: [Thread] { threads.filter { !$0.seen } }
     /// What a passage speaks to elsewhere.
     func answers(to id: String) -> [(Passage, why: String)] {
         Self.answers(to: id, links: saved.links, byID: byID)
@@ -103,7 +99,7 @@ import SwiftUI
     nonisolated static func answers(to id: String, links: [Link], byID: [String: Passage]) -> [(Passage, why: String)] {
         links.compactMap { l in (l.a == id ? byID[l.b] : l.b == id ? byID[l.a] : nil).map { ($0, why: l.why) } }
     }
-    /// The passages in a book that speak to something elsewhere, for the points in its margins.
+    /// The passages in a book that speak to something elsewhere.
     func ties(in item: Item) -> Set<String> { Set(saved.links.filter { byID[$0.a] != nil && byID[$0.b] != nil }.flatMap { [$0.a, $0.b] }).intersection(item.marks.map(\.id)) }
     func why(_ a: String, _ b: String) -> String? { saved.links.first { $0.joins(a, b) }?.why }
     func threads(with id: String) -> [Thread] { threads.filter { $0.passages.contains(id) } }
@@ -115,8 +111,6 @@ import SwiftUI
     }
 
     // MARK: Changing things
-
-    func see(_ thread: Thread) { if let i = saved.threads.firstIndex(where: { $0.id == thread.id }), !saved.threads[i].seen { saved.threads[i].seen = true; keep() } }
 
     private func change(_ p: Passage, _ how: (inout [Item.Mark]) -> Void) {
         guard var item = library.all.first(where: { $0.id == p.item.id }) else { return }
