@@ -54,8 +54,9 @@ struct ReaderScreen: View {
                 } else if reader.talking {
                     let part = CGSize(width: wide ? half : size.width, height: size.height)
                     Uncover(from: left ? .trailing : .leading, size: part, close: reader.fold) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.frame(width: size.width, alignment: wide && !left ? .trailing : .leading)
+                        .zIndex(1)
                 }
-                if !laptop, reader.talking || reader.folded { InTheFold(reader: reader).position(x: wide ? half : 2, y: size.height / 2).transition(.opacity) }
+                if !laptop, reader.talking || reader.folded { InTheFold(reader: reader).position(x: wide ? half : 2, y: size.height / 2).transition(.opacity).zIndex(2) }
             }
             .ignoresSafeArea()
         }

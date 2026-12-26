@@ -5,6 +5,7 @@ import SwiftUI
 struct Uncover<What: View>: View {
     let from: Edge, size: CGSize, close: () -> Void
     @ViewBuilder let what: What
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pushed = 0.0
     var body: some View {
         let across = from == .leading || from == .trailing, whole = across ? size.width : size.height, away = from == .leading || from == .top ? -1.0 : 1.0
@@ -12,9 +13,9 @@ struct Uncover<What: View>: View {
             .modifier(Unfold(open: 1 - pushed, from: from))
             .gesture(Pull(moved: { pushed = min(1, max(0, (across ? $0.width : $0.height) * away / whole)) }) { end in
                 if (across ? end.width : end.height) * away > whole * 0.3 { close() }
-                withAnimation(Motion.carry) { pushed = 0 }
+                else { withAnimation(Motion.carry) { pushed = 0 } }
             })
-            .transition(.unfold(from))
+            .transition(reduceMotion ? .opacity : .unfold(from))
     }
 }
 
