@@ -1,5 +1,6 @@
 import PDFKit
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 
 nonisolated struct Item: Codable, Identifiable, Hashable {
@@ -88,7 +89,12 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? []
-        all = folders.compactMap { try? JSONDecoder().decode(Item.self, from: Data(contentsOf: $0.appending(path: "item.json"))) }
+        let books = Mutex(Array<Item?>(repeating: nil, count: folders.count))
+        DispatchQueue.concurrentPerform(iterations: folders.count) { i in
+            let item = try? JSONDecoder().decode(Item.self, from: Data(contentsOf: folders[i].appending(path: "item.json")))
+            books.withLock { $0[i] = item }
+        }
+        all = books.withLock { $0.compactMap { $0 } }
         arrange()
         Plates.shared.warm(items)
         measure()
