@@ -12,9 +12,9 @@ struct PassagePage: View {
     var body: some View {
         ScrollViewReader { scroll in
             Leaf(span: span) {
-                VStack(alignment: .leading, spacing: 36) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Quotation(words: passage.words, cut: .of(passage.words, alone: true), red: !gone)
+                VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: Gap.near) {
+                        Quotation(words: passage.words, cut: .calm(passage.words, alone: true), red: !gone)
                         VStack(alignment: .leading, spacing: 0) {
                             Source(words: passage.source)
                             Source(words: [passage.chapter, passage.mark.date.formatted(.dateTime.day().month(.wide).year())].filter { !$0.isEmpty }.joined(separator: ", "))
@@ -40,12 +40,12 @@ struct PassagePage: View {
     private var gone: Bool { book.passage(passage.id) == nil }
     private var answers: [(Commonplace.Passage, why: String)] { book.answers(to: passage.id) }
     private var threads: [Commonplace.Thread] { book.threads(with: passage.id) }
-    private func label(_ s: String) -> some View { Text(s).font(.text).foregroundStyle(desk.look.faint.color) }
+    private func label(_ s: String) -> some View { Text(s).font(.word).foregroundStyle(desk.look.faint.color) }
 
     private var questions: some View {
         VStack(alignment: .leading, spacing: Gap.hair) {
             label("You asked")
-            ForEach(asked, id: \.self) { Text($0).font(.text).lineHeight(.exact(points: 26)) }
+            ForEach(asked, id: \.self) { Text($0).font(.word).lineHeight(.exact(points: 24)) }
         }
     }
     /// What it speaks to, with the other's words in the same red.
@@ -54,8 +54,8 @@ struct PassagePage: View {
             ForEach(answers, id: \.0.id) { other, why in
                 Button { volume.turn(to: .passage(other.id)) } label: {
                     VStack(alignment: .leading, spacing: Gap.near) {
-                        Text(why).font(.text).lineHeight(.exact(points: 26))
-                        Text(other.words).font(.text).lineHeight(.exact(points: 26)).lineLimit(3).foregroundStyle(desk.look.rubric.color)
+                        Text(why).font(.word).lineHeight(.exact(points: 24))
+                        Text(other.words).font(.word).lineHeight(.exact(points: 24)).lineLimit(3).foregroundStyle(desk.look.rubric.color)
                         Source(words: other.source)
                     }
                     .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -84,7 +84,7 @@ private struct Note: View {
     @FocusState private var pen: Bool
     var body: some View {
         TextField("", text: $words, prompt: Text("What do you think?").foregroundStyle(desk.look.faint.color), axis: .vertical)
-            .font(.book(22)).focused($pen).submitLabel(.done).frame(minHeight: 32)
+            .font(.word).focused($pen).submitLabel(.done).frame(minHeight: 32)
             .onChange(of: passage.mark.thought, initial: true) { if !pen { words = passage.mark.thought ?? ""; was = words } }
             // Return puts the pen down, as it does everywhere a note is one thought long.
             .onChange(of: words) { if words.contains("\n") { words = words.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces); pen = false } else if pen { follow() } }
@@ -108,26 +108,26 @@ struct PassageWords: View {
     @State private var copied = false
     var body: some View {
         HStack(spacing: 0) {
-            if let back { Act("Back", font: .text, action: back); Spacer(minLength: 0) }
+            if let back { Act("Back", font: .word, action: back); Spacer(minLength: 0) }
             if book.passage(passage.id) == nil {
-                Act("Put back", font: .text) { withAnimation(Motion.settle) { book.putBack(passage) } }
+                Act("Put back", font: .word) { withAnimation(Motion.settle) { book.putBack(passage) } }
                 if back == nil { Spacer(minLength: 0) }
             } else {
                 if let item = library.item(passage.item.id) {
-                    Act("Open", font: .text) { table.open(item, at: passage.spot) }
+                    Act("Open", font: .word) { table.open(item, at: passage.spot) }
                     Spacer(minLength: 0)
-                    Act("Ask", font: .text) { table.open(item, at: passage.spot) { $0.act(.ask, on: .init(section: passage.mark.section, start: passage.mark.start, end: passage.mark.end, text: passage.mark.text)) } }
+                    Act("Ask", font: .word) { table.open(item, at: passage.spot) { $0.act(.ask, on: .init(section: passage.mark.section, start: passage.mark.start, end: passage.mark.end, text: passage.mark.text)) } }
                     Spacer(minLength: 0)
                 }
-                Act(copied ? "Copied" : "Copy", font: .text) {
+                Act(copied ? "Copied" : "Copy", font: .word) {
                     UIPasteboard.general.string = "“\(passage.plain)”\n\n\(passage.source)"
                     Feel.keep(); copied = true
                 }
                 .task(id: copied) { guard copied, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }; copied = false }
                 Spacer(minLength: 0)
-                Act("Share", font: .text) { volume.sharing = passage }
+                Act("Share", font: .word) { volume.sharing = passage }
                 Spacer(minLength: 0)
-                Act("Remove", font: .text) { volume.remove(passage, from: book) }
+                Act("Remove", font: .word) { volume.remove(passage, from: book) }
             }
         }
         .frame(maxWidth: 395.5)

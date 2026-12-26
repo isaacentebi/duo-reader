@@ -18,8 +18,6 @@ import SwiftUI
     var section: Stop? { path.last { if case .passage = $0 { false } else { true } } }
     /// The passage in hand, and how many you followed to get to it.
     var held: String? { if case .passage(let id) = path.last { id } else { nil } }
-    /// What the right-hand page shows until you pick something.
-    var lead: String?
     var followed: Int { path.reversed().prefix { if case .passage = $0 { true } else { false } }.count }
 
     func turn(to way: Way) { withAnimation(Motion.settle) { self.way = way; path = [] } }
@@ -60,7 +58,7 @@ struct CommonplaceView: View {
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .over($volume.sharing) { passage, _, close in SharePassage(passage: passage, close: close) }
         .over($volume.settings, gone: { book.weaveIfNeeded() }) { SettingsView(close: $0) }
-        .transition(.part(span.fold / span.size.width))
+        .transition(.part(span.spread ? 0.5 : 0))
         .accessibilityAction(.escape, shut)
     }
     private func shut() { withAnimation(Motion.carry) { table.red = nil } }
@@ -70,24 +68,24 @@ struct CommonplaceView: View {
     // MARK: Open: two facing pages
 
     private var spread: some View {
-        let half = span.fold, alone = volume.section == nil && volume.way == .threads
+        // The list of threads has both pages.
+        let alone = volume.section == nil && volume.way == .threads, page = span.page
         return ZStack(alignment: .topLeading) {
             Ground()
-            ZStack { left.transition(.over) }.frame(width: alone ? span.size.width : half, height: span.size.height).clipped()
-            if !alone { ZStack { right.background { Ground() }.transition(.over) }.frame(width: half, height: span.size.height).offset(x: half) }
+            ZStack { left.transition(.over) }.frame(width: alone ? span.size.width : page, height: span.size.height).clipped()
+            if !alone { ZStack { right.background { Ground() }.transition(.over) }.frame(width: page, height: span.size.height).offset(x: page) }
             Group {
-                if volume.followed > 1 || threadID != nil && volume.held != nil { Act("Back", font: .text) { volume.back() } }
-                else if volume.section != nil { Act("Back", font: .text) { volume.up() } }
-                else { Act("Library", font: .text, action: shut) }
+                if volume.followed > 1 || threadID != nil && volume.held != nil { Act("Back", font: .word) { volume.back() } }
+                else if volume.section != nil { Act("Back", font: .word) { volume.up() } }
+                else { Act("Library", font: .word, action: shut) }
             }
             .atFoot(span)
-            if !alone, let p = shown { PassageWords(passage: p).atFoot(span, wide: half).offset(x: half) }
+            if !alone, let p = shown { PassageWords(passage: p).atFoot(span).offset(x: page) }
         }
-        .onChange(of: first?.id, initial: true) { if !leading { volume.lead = first?.id } }
     }
     @ViewBuilder private var left: some View {
         switch volume.section {
-        case .book(let id): BookWall(id: id, span: span).background { Ground() }.id(id)
+        case .book(let id): BookWall(id: id, span: span, shown: shown?.id).background { Ground() }.id(id)
         case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span).background { Ground() }.id(id) }
         default: root.background { Ground() }.id(volume.way)
         }
@@ -98,23 +96,14 @@ struct CommonplaceView: View {
     }
     private var threadID: String? { if case .thread(let id) = volume.section { id } else { nil } }
     private func thread(_ id: String) -> Commonplace.Thread? { book.threads.first { $0.id == id } }
-    /// The passage on the right: the one you picked, or until then wherever it fell open.
-    private var shown: Commonplace.Passage? { volume.held.flatMap { volume.passage($0, in: book) } ?? (threadID == nil ? first : nil) }
-
-    /// Until you pick one, it falls open somewhere: at an older passage, a different one each day, and one with something to say if it can.
-    /// The passage lying open belongs there, so it stays, whatever else has changed.
-    private var leading: Bool {
-        guard let p = volume.lead.flatMap(book.passage) else { return false }
-        if case .book(let id) = volume.section { return p.item.id == id }
-        return true
-    }
-    private var first: Commonplace.Passage? {
-        if leading { return volume.lead.flatMap(book.passage) }
-        var all = book.passages
-        if case .book(let id) = volume.section { all = all.filter { $0.item.id == id } }
-        let older = all.count > 5 ? Array(all.dropFirst(3)) : Array(all.suffix(1)), speaking = older.filter { !book.answers(to: $0.id).isEmpty }
-        let from = (speaking.isEmpty ? older : speaking).sorted { $0.id < $1.id }
-        return from.isEmpty ? nil : from[Int(Date.now.timeIntervalSinceReferenceDate / 86400) % from.count]
+    /// The passage on the right: the one you picked, or until then the first in the list.
+    private var shown: Commonplace.Passage? {
+        if let p = volume.held.flatMap({ volume.passage($0, in: book) }) { return p }
+        return switch volume.section {
+        case .book(let id): book.books.first { $0.item.id == id }?.passages.first
+        case .thread: nil
+        default: volume.way == .newest ? book.passages.first : nil
+        }
     }
 
     // MARK: Closed, or held upright: one page at a time
@@ -129,7 +118,7 @@ struct CommonplaceView: View {
             }
             Group {
                 if case .passage(let id) = stop, let p = volume.passage(id, in: book) { PassageWords(passage: p, back: volume.back) }
-                else if stop == nil { Act("Library", font: .text, action: shut) } else { Act("Back", font: .text) { volume.back() } }
+                else if stop == nil { Act("Library", font: .word, action: shut) } else { Act("Back", font: .word) { volume.back() } }
             }
             .atFoot(span)
         }
@@ -138,7 +127,7 @@ struct CommonplaceView: View {
 
     @ViewBuilder private var root: some View {
         switch volume.way {
-        case .newest: Wall(span: span)
+        case .newest: Wall(span: span, shown: span.spread ? shown?.id : nil)
         case .books: BookList(span: span)
         case .threads: ThreadList(span: span)
         }
@@ -150,10 +139,10 @@ struct Ways: View {
     @Environment(Desk.self) private var desk
     @Environment(Volume.self) private var volume
     var body: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 22) {
             ForEach(Volume.Way.allCases, id: \.self) { way in
                 let on = volume.way == way
-                Button { if !on { Feel.notch(); volume.turn(to: way) } } label: { Text(way.rawValue).font(.book(27)).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.mix(desk.look.paper, 0.35).color).fixedSize().frame(minHeight: 46).contentShape(.rect.inset(by: -8)) }
+                Button { if !on { Feel.notch(); volume.turn(to: way) } } label: { Text(way.rawValue).font(.book(20)).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color).fixedSize().frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }
                     .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -165,13 +154,8 @@ struct Leaf<What: View>: View {
     let span: Span
     @ViewBuilder let what: What
     var body: some View {
-        ScrollView { what.padding(.top, span.top - 12).padding(.bottom, 92).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
+        ScrollView { what.padding(.top, span.top - 10).padding(.bottom, 84).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
             .scrollIndicators(.hidden)
-            .mask { VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 32)
-                Color.clear.frame(height: 48)
-            } }
+            .fading()
     }
 }

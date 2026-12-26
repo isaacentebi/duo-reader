@@ -106,7 +106,7 @@ private struct Reddening: TextRenderer {
 struct Source: View {
     @Environment(Desk.self) private var desk
     let words: String
-    var body: some View { Text(words).font(.small).lineHeight(.exact(points: 22)).lineLimit(3).foregroundStyle(desk.look.faint.color).multilineTextAlignment(.leading) }
+    var body: some View { Text(words).font(.fine).lineHeight(.exact(points: 20)).lineLimit(3).foregroundStyle(desk.look.faint.color).multilineTextAlignment(.leading) }
 }
 
 /// A thread's essay. What it quotes from your marks is in your red. Touch those words and you go there.
@@ -118,7 +118,7 @@ struct Essay: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(note.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.enumerated()), id: \.offset) { i, p in
                 let words = Self.rich(p)
-                Paragraph(words: words, cut: Cut(size: 18, line: 26), follows: i > 0, marks: Self.quoted(String(words.characters), sources), touch: go)
+                Paragraph(words: words, cut: Cut(size: 17, line: 25), follows: i > 0, marks: Self.quoted(String(words.characters), sources), touch: go)
             }
         }
     }

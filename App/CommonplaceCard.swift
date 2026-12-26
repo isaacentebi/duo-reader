@@ -15,7 +15,7 @@ struct PassageCard: View {
     private static let side = 28.0
 
     /// The largest that fits is the one that's used. Large type is set close, small type is given room.
-    private static let cuts: [Cut] = [64, 60, 56, 52, 48, 45, 42, 39, 36, 33, 30.5, 28, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.17 : s > 21 ? 1.24 : 1.36)).rounded()) }
+    private static let cuts: [Cut] = [48, 45, 42, 39, 36, 33, 30.5, 28, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.17 : s > 21 ? 1.24 : 1.36)).rounded()) }
 
     var body: some View {
         let at = passage.item.along(passage.mark.section, passage.mark.start), end = max(at, passage.item.along(passage.mark.section, passage.mark.end)), long = shape.size.width - Self.side * 2
@@ -65,18 +65,18 @@ struct SharePassage: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 26) {
                     ForEach(PassageCard.Shape.allCases, id: \.self) { s in
-                        Button { if shape != s { Feel.notch(); withAnimation(Motion.settle) { shape = s } } } label: { Text(s.rawValue).font(.text).foregroundStyle(shape == s ? look.ink.color : look.faint.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
+                        Button { if shape != s { Feel.notch(); withAnimation(Motion.settle) { shape = s } } } label: { Text(s.rawValue).font(.word).foregroundStyle(shape == s ? look.ink.color : look.faint.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
                     }
                 }
                 GeometryReader { room in
-                    let fit = min(room.size.width / shape.size.width, room.size.height / shape.size.height)
+                    let fit = min(room.size.width / shape.size.width, room.size.height / shape.size.height, 0.8)
                     PassageCard(passage: passage, shape: shape).scaleEffect(fit, anchor: .topLeading).frame(width: shape.size.width * fit, height: shape.size.height * fit, alignment: .topLeading).id(shape).transition(.opacity)
                 }
                 .padding(.top, Gap.near).padding(.bottom, Gap.step)
                 HStack {
-                    Act("Close", font: .text, action: close)
+                    Act("Close", font: .word, action: close)
                     Spacer()
-                    if let printed { ShareLink(item: printed.file, preview: SharePreview(passage.source, image: Image(uiImage: printed.image))) { Text("Share").font(.text).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }.buttonStyle(Press()) }
+                    if let printed { ShareLink(item: printed.file, preview: SharePreview(passage.source, image: Image(uiImage: printed.image))) { Text("Share").font(.word).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }.buttonStyle(Press()) }
                 }
             }
             .padding(.horizontal, side).padding(.top, inner ? 34 : 46).padding(.bottom, 10)

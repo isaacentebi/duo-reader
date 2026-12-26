@@ -12,18 +12,18 @@ struct ThreadList: View {
         let threads = book.threads, columns = span.spread ? 2 : 1, wide = min(span.measure, 440)
         Leaf(span: span) {
             VStack(alignment: .leading, spacing: 0) {
-                Ways().padding(.bottom, Gap.wide)
-                if book.weaving { Reading().padding(.bottom, Gap.wide) }
+                Ways().padding(.bottom, Gap.step)
+                if book.weaving { Reading().padding(.bottom, Gap.room) }
                 else if let trouble = book.trouble {
-                    Text("Nothing new this time. \(trouble)").font(.text).foregroundStyle(desk.look.faint.color).frame(maxWidth: wide, alignment: .leading)
-                    Act("Try again", font: .text) { Task { await book.weave() } }.padding(.bottom, Gap.room)
+                    Text("Nothing new this time. \(trouble)").font(.word).foregroundStyle(desk.look.faint.color).frame(maxWidth: wide, alignment: .leading)
+                    Act("Try again", font: .word) { Task { await book.weave() } }.padding(.bottom, Gap.room)
                 }
                 if threads.isEmpty { if !book.weaving { empty.frame(maxWidth: wide, alignment: .leading) } }
                 else {
                     ForEach(Array(stride(from: 0, to: threads.count, by: columns)), id: \.self) { i in
-                        HStack(alignment: .top, spacing: span.side * 2) { ForEach(threads[i..<min(i + columns, threads.count)]) { ThreadEntry(thread: $0).frame(width: wide, alignment: .leading) } }.padding(.bottom, Gap.page)
+                        HStack(alignment: .top, spacing: span.side * 2) { ForEach(threads[i..<min(i + columns, threads.count)]) { ThreadEntry(thread: $0).frame(width: wide, alignment: .leading) } }.padding(.bottom, Gap.room)
                     }
-                    if Accounts.shared.brain == nil { Act("Connect ChatGPT or Claude to keep these going", quiet: true, font: .text) { volume.settings = true } }
+                    if Accounts.shared.brain == nil { Act("Connect ChatGPT or Claude to keep these going", quiet: true, font: .word) { volume.settings = true } }
                 }
             }
         }
@@ -34,10 +34,10 @@ struct ThreadList: View {
     @ViewBuilder private var empty: some View {
         VStack(alignment: .leading, spacing: Gap.step) {
             if Accounts.shared.brain == nil {
-                Text("With ChatGPT or Claude connected, Folio reads what you’ve marked and writes here about what your books say to each other.").font(.text).lineHeight(.exact(points: 26))
-                Say("Connect") { volume.settings = true }
+                Text("With ChatGPT or Claude connected, Folio reads what you’ve marked and writes here about what your books say to each other.").font(.word).lineHeight(.exact(points: 25))
+                Act("Connect", font: .word) { volume.settings = true }
             } else {
-                Text(book.unwoven.isEmpty && book.passages.count > 1 ? "Nothing you’ve marked speaks to anything else yet. That changes with reading." : "Mark a few passages in different books. When two of them speak to each other, you’ll read about it here.").font(.text).lineHeight(.exact(points: 26))
+                Text(book.unwoven.isEmpty && book.passages.count > 1 ? "Nothing you’ve marked speaks to anything else yet. That changes with reading." : "Mark a few passages in different books. When two of them speak to each other, you’ll read about it here.").font(.word).lineHeight(.exact(points: 25))
             }
         }
     }
@@ -51,8 +51,8 @@ struct ThreadEntry: View {
     var body: some View {
         Button { volume.turn(to: .thread(thread.id)) } label: {
             VStack(alignment: .leading, spacing: Gap.near) {
-                Even(least: 0.5) { Text(thread.title).font(.book(22)).lineHeight(.exact(points: 28)).multilineTextAlignment(.leading) }
-                Strung(passages: book.passages(of: thread), wide: 230, small: true)
+                Text(thread.title).font(.word).lineHeight(.exact(points: 24)).multilineTextAlignment(.leading)
+                Strung(passages: book.passages(of: thread), wide: 200, small: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }
@@ -65,7 +65,7 @@ private struct Reading: View {
     @Environment(Desk.self) private var desk
     @State private var on = false
     var body: some View {
-        Text("Reading what you’ve marked").font(.text).foregroundStyle(desk.look.faint.color).opacity(on ? 1 : 0.4)
+        Text("Reading what you’ve marked").font(.word).foregroundStyle(desk.look.faint.color).opacity(on ? 1 : 0.4)
             .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever()) { on = true } }
     }
 }
@@ -81,8 +81,8 @@ struct ThreadPage: View {
         Leaf(span: span) {
             VStack(alignment: .leading, spacing: 0) {
                 Name(thread.title).frame(maxWidth: wide, alignment: .leading).padding(.top, Gap.hair)
-                Strung(passages: book.passages(of: thread), wide: wide, held: volume.held) { volume.take($0) }.padding(.top, Gap.page)
-                if whole { Essay(note: thread.note, passages: book.passages(of: thread)) { volume.take($0) }.environment(\.measure, wide).padding(.top, 52) }
+                Strung(passages: book.passages(of: thread), wide: wide, held: volume.held) { volume.take($0) }.padding(.top, Gap.room)
+                if whole { Essay(note: thread.note, passages: book.passages(of: thread)) { volume.take($0) }.environment(\.measure, wide).padding(.top, Gap.room) }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -95,7 +95,7 @@ struct ThreadEssay: View {
     @Environment(Volume.self) private var volume
     let thread: Commonplace.Thread, span: Span
     var body: some View {
-        Leaf(span: span) { Essay(note: thread.note, passages: book.passages(of: thread)) { volume.take($0) }.padding(.top, Gap.step) }.scrollBounceBehavior(.basedOnSize)
+        Leaf(span: span) { Essay(note: thread.note, passages: book.passages(of: thread)) { volume.take($0) }.padding(.top, Gap.hair) }.scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -114,7 +114,7 @@ struct Strung: View {
     var body: some View {
         let rows = ThreadString.order(passages.map(\.item.id)), books = rows.map { id in passages.first { $0.item.id == id }!.item }
         // Names keep to a column of their own, where the string never goes.
-        let names = small ? 0 : 138.0, gap = small ? 0 : 20.0, room = wide - names - gap - (small ? 3 : 6), pitch = small ? 24.0 : min(84, max(58, 380 / Double(rows.count))), apart = small ? 10.0 : 18.0
+        let names = small ? 0 : 138.0, gap = small ? 0 : 20.0, room = wide - names - gap - (small ? 3 : 6), pitch = small ? 20.0 : min(66, max(52, 340 / Double(rows.count))), apart = small ? 10.0 : 18.0
         // A short book that holds several of them is drawn long enough to tell them apart.
         let most = books.map { sqrt($0.size) }.max() ?? 1, lines = books.map { item in max(apart * (1 + 1.6 * Double(passages.count { $0.item.id == item.id })), room * sqrt(item.size) / most) }
         let string = ThreadString(passages.map { p in
@@ -122,11 +122,11 @@ struct Strung: View {
             return (p.id, row, lines[row] * (item.along(p.mark.section, p.mark.start) + item.along(p.mark.section, p.mark.end)) / 2)
         }, lines: lines, pitch: pitch, apart: apart)
         // Room for the string to go over the first line and under the last.
-        let air = small ? 13.0 : 28.0, tall = Double(rows.count - 1) * pitch + air * 2
+        let air = small ? 12.0 : 26.0, tall = Double(rows.count - 1) * pitch + air * 2
         ZStack(alignment: .topLeading) {
             if !small {
                 ForEach(Array(books.enumerated()), id: \.element.id) { i, item in
-                    Text(item.title).font(.small).lineHeight(.exact(points: 21)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(desk.look.faint.color)
+                    Text(item.title).font(.fine).lineHeight(.exact(points: 19)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(desk.look.faint.color)
                         .frame(width: names, height: 44, alignment: .leading).offset(y: air + Double(i) * pitch - 22)
                 }
             }
@@ -153,7 +153,7 @@ struct Strung: View {
         var animatableData: Double { get { far } set { far = newValue } }
         var body: some View {
             Canvas { c, _ in
-                let thick = small ? 2.5 : 4.0, knot = small ? 3.0 : 5.0
+                let thick = small ? 2.0 : 4.0, knot = small ? 2.5 : 5.0
                 c.translateBy(x: 20, y: air)
                 for (i, long) in lines.enumerated() { c.fill(Path(CGRect(x: 0, y: Double(i) * pitch - thick / 2, width: long, height: thick)), with: .color(line)) }
                 c.stroke(Path(string.path).trimmedPath(from: 0, to: far), with: .color(red), style: .init(lineWidth: small ? 1.5 : 2, lineCap: .round))
