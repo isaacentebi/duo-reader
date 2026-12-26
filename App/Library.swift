@@ -40,6 +40,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var added = Date.now
     var begun: Date?
     var opened: Date?
+    var turned: Date?               // when you last turned a page
     var finished: Date?
     var place = Place()
     var progress = 0.0

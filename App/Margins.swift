@@ -6,11 +6,13 @@ struct Foot: View {
     let reader: Reader, sheet: Sheet
     var body: some View {
         HStack(spacing: 0) { number(0); if sheet.pages == 2 { number(1) } }
-            // After a jump, the way back, until you turn the page. Or an answer that finished while you were reading on.
+            // After a jump, the way back, until you turn the page. Or an answer that finished while you were reading on. Or, after
+            // some days away, where you were.
             .overlay(alignment: .trailing) {
                 Group {
                     if reader.unread { word(reader.companion.busy ? "Answering" : "Read the answer", "bubble.left") { reader.reopen() } }
                     else if let back = reader.back { word("Back to \(back.name)", "arrow.uturn.backward") { reader.goBack() } }
+                    else if let lines = reader.whisper.offer { word("Where were we?", "clock") { reader.whisper.forget(); reader.note = .init(text: lines.text, href: "", ours: true) } }
                 }
                 .padding(.trailing, 14).transition(.opacity)
             }

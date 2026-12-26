@@ -61,7 +61,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case explain, ask, copy, look, show, mark(Hue) }
+    enum Ask { case explain, ask, copy, look, show, who(String), mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -69,6 +69,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var text: [SectionText] = []
     private(set) var pages: (any Pages)!
     private(set) var companion: Companion!
+    private(set) var whisper: Whisper!
 
     private(set) var end = 0
     private(set) var length = 1
@@ -81,10 +82,16 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// wrong place and then see it move.
     private(set) var laid = CGSize.zero
     var chrome = false { didSet { pages.hold(chrome || held != nil) } }
-    var held: Held? { didSet { pages.hold(chrome || held != nil); if held == nil { Self.lowerKeyboard() } } }
+    var held: Held? {
+        didSet {
+            pages.hold(chrome || held != nil); if held == nil { Self.lowerKeyboard() }
+            if held?.name != oldValue?.name { pages.paint(item.marks + (held?.name == nil ? [] : [held!.mark])) }
+        }
+    }
     /// You've turned past the last page.
     var done = false
     var chosen: CGRect?             // where the words you're choosing are
+    private(set) var name: String?  // the name in them
     var term: Term?
     struct Term: Identifiable { let id: String }
     /// Where you were before you jumped somewhere else, until you turn a page there.
@@ -101,10 +108,13 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var sharing: Commonplace.Passage?
     var note: Note?
     var picture: Picture?
-    struct Note: Identifiable { let text, href: String; var at: CGPoint?; var id: String { text } }
+    /// `ours` when it's Folio speaking, and not the book.
+    struct Note: Identifiable { let text, href: String; var at: CGPoint?, ours = false; var id: String { text } }
     struct Picture: Identifiable { let id: URL; var from: CGRect? }
     /// A highlight you've touched, and where it is on the screen.
-    struct Held: Equatable { var mark: Item.Mark, at: CGRect }
+    struct Held: Equatable { var mark: Item.Mark, at: CGRect
+        var name: String?       // you're only asking who it is, and nothing of it stays on the page
+    }
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
     private(set) var about: CGRect?
     private var words: Passage?
@@ -127,6 +137,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         self.item.begun = item.begun ?? .now
         pages = item.kind == .pdf ? PDFPages(self) : WebPages(self)
         companion = Companion(self)
+        whisper = Whisper(self)
+        whisper.welcome(since: item.turned)
         library.save(record)
         Task { await loaded() }
     }
@@ -135,7 +147,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private var record: Item {
         guard let visit, item.place.section == visit.at.section, abs(item.place.offset - visit.at.offset) < 4000 else { return item }
         var kept = item
-        (kept.place, kept.progress, kept.opened, kept.begun) = (visit.was.place, visit.was.progress, visit.was.opened, visit.was.begun)
+        (kept.place, kept.progress, kept.opened, kept.begun, kept.turned) = (visit.was.place, visit.was.progress, visit.was.opened, visit.was.begun, visit.was.turned)
         return kept
     }
 
@@ -164,6 +176,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false, reflow: Bool = false) {
         if byHand, back != nil { withAnimation(Motion.touch) { back = nil } }
+        if !reflow { if (section, offset) != (item.place.section, item.place.offset) { whisper.forget() }; item.turned = .now }
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
             // Learn your pace from real page turns, ignoring skims and coffee breaks.
@@ -188,7 +201,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         let topic: CGRect? = if talking, let words { await pages.box(words) } else { nil }
         guard setting == mine else { return }
         if let picked, held?.mark.id == picked.id {
-            held = at.map { Held(mark: picked, at: $0) }
+            if let at { held!.at = at } else { held = nil }
         }
         if talking { about = topic }
         laid = screen
@@ -213,7 +226,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
 
     /// The book goes back on the shelf, with its place marked.
-    func close() { companion.voice.stop(); library.save(record); closed?() }
+    func close() { companion.voice.stop(); library.save(record); whisper.farewell(); closed?() }
     @ObservationIgnored var closed: (() -> Void)?
 
     // MARK: Page numbers
@@ -328,6 +341,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     // MARK: Marks
 
+    func choose(_ words: String, at spot: CGRect) {
+        name = whisper.name(in: words)
+        withAnimation(Motion.touch) { held = nil; chrome = false; chosen = spot }
+    }
     func act(_ ask: Ask) {
         let spot = chosen
         withAnimation(Motion.touch) { chosen = nil }
@@ -341,6 +358,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         switch ask {
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
+        case .who(let name):
+            guard let spot else { return }
+            whisper.who(name, at: passage)
+            withAnimation(Motion.settle) { held = .init(mark: .init(section: passage.section, start: passage.start, end: passage.end, text: passage.text, talk: true), at: spot, name: name) }
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
         case .show: open(about: spot ?? held?.at, passage); companion.ask(Companion.show, about: passage)
         case .ask: open(about: spot ?? held?.at, passage); companion.attached = passage

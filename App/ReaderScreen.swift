@@ -51,7 +51,7 @@ struct ReaderScreen: View {
                     Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
                 if fits, let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
-                if fits, let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
+                if fits, let held = reader.held { Group { if let name = held.name { WhoBar(reader: reader, held: held, name: name) } else { MarkBar(reader: reader, held: held) } }.id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
                 if reader.done {
                     EndPlate(reader: reader, sheet: sheet).frame(width: page.width, height: page.height).background { Ground() }.contentShape(.rect)
                         .onTapGesture { withAnimation(Motion.settle) { reader.done = false } }
@@ -81,7 +81,11 @@ struct ReaderScreen: View {
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
-        .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
+        .onChange(of: phase) { was, now in
+            now == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off()
+            // The book can lie open for days, with the phone in your pocket.
+            if now == .background { reader.whisper.farewell() } else if now == .active { reader.whisper.welcome(since: reader.item.turned) }
+        }
         .over(Binding { reader.talking && !laptop && (fits || !spread) } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut).modifier(Asides(reader: reader, on: !spread)) }
         .modifier(Panels(reader: reader, panel: $panel))
         .modifier(Asides(reader: reader, on: !reader.talking || laptop || spread))

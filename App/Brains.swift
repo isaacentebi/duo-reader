@@ -57,9 +57,8 @@ struct Claude: Brain {
                 // of Folio changes them, those thoughts are let go and the conversation carries on.
                 "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]], "output_config": ["effort": "low"],
                 "context_management": ["edits": [["type": "compact_20260112"]]],
-                "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema] },
                 "messages": messages,
-            ])
+            ].merging(tools.isEmpty ? [:] : ["tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema] }]) { $1 })
             var blocks: [Int: JSON] = [:], inputs: [Int: String] = [:], stop = "", finished = false
             for try await e in try await events(request) {
                 let i = e["index"] as? Int ?? 0
@@ -118,9 +117,9 @@ struct ChatGPT: Brain {
                 "model": model, "instructions": system, "input": messages, "store": false, "stream": true,
                 "include": ["reasoning.encrypted_content"], "reasoning": ["effort": "low"], "prompt_cache_key": book,
                 "context_management": [["type": "compaction", "compact_threshold": 200_000]],
-                "tools": [["type": "namespace", "name": "book", "description": "Look things up in the book being read.",
-                           "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema] }]],
             ]
+            if !tools.isEmpty { body["tools"] = [["type": "namespace", "name": "book", "description": "Look things up in the book being read.",
+                                                  "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema] }] as JSON] }
             // The fast lane: the same answer in about half the time.
             if !Self.unhurried.contains(model) { body["service_tier"] = "priority" }
             let request = try post("\(Self.api)/responses", ["Authorization": "Bearer \(try await Accounts.shared.chatGPTToken())"], body), stream: AsyncThrowingStream<JSON, Error>

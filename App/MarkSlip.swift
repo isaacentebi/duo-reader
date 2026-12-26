@@ -34,9 +34,28 @@ struct ChoiceBar: View {
             BarWord("Explain") { reader.act(.explain) }
             BarWord("Ask") { reader.act(.ask) }
             BarWord("Copy") { reader.act(.copy) }
-            BarWord("Look up") { reader.act(.look) }
+            // A dictionary knows nothing of the people in a book.
+            if let name = reader.name { BarWord("Who?") { reader.act(.who(name)) } } else { BarWord("Look up") { reader.act(.look) } }
         }
         .padding(.horizontal, 8).modifier(Bar())
+    }
+}
+
+/// Who someone is, beside their name. The room for it is there from the start, so nothing moves as the words come.
+struct WhoBar: View {
+    @Environment(Desk.self) private var desk
+    let reader: Reader, held: Reader.Held, name: String
+    var body: some View {
+        let said = reader.whisper.said
+        Button { reader.act(.ask, on: held.mark.passage) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.ui(15, .semibold))
+                Text(said).font(.small).lineHeight(.exact(points: 21)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                    .overlay(alignment: .topLeading) { if said.isEmpty { Dots(ink: desk.look.paper).frame(height: 21).transition(.opacity) } }
+            }
+            .padding(.horizontal, 19).padding(.vertical, 14).frame(width: 390).contentShape(.rect)
+        }
+        .buttonStyle(Press()).modifier(Bar()).accessibilityHint("Ask more in the conversation")
     }
 }
 

@@ -215,7 +215,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "selecting":
             choosing = m["on"] as? Bool == true
             if reader.chosen != nil { withAnimation(Motion.touch) { reader.chosen = nil } }
-        case "chosen": withAnimation(Motion.touch) { reader.held = nil; reader.chrome = false; reader.chosen = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")) }
+        case "chosen": reader.choose(s("text"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         case "copy": UIPasteboard.general.string = s("text")
         case "mark": reader.pick(s("id"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         default: break

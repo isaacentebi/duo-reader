@@ -305,12 +305,13 @@ private struct Answer: View {
 }
 
 /// Three dots, taking turns.
-private struct Dots: View {
+struct Dots: View {
     @Environment(Desk.self) private var desk
+    var ink: Look.RGB?
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { time in
             let t = time.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 5) { ForEach(0..<3, id: \.self) { i in Circle().fill(desk.look.faint.color).frame(width: 7, height: 7).opacity(0.3 + 0.7 * pow(max(0, sin(t * 4.2 - Double(i) * 0.75)), 2)) } }
+            HStack(spacing: 5) { ForEach(0..<3, id: \.self) { i in Circle().fill((ink ?? desk.look.faint).color).frame(width: 7, height: 7).opacity(0.3 + 0.7 * pow(max(0, sin(t * 4.2 - Double(i) * 0.75)), 2)) } }
         }
     }
 }

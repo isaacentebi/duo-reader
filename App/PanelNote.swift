@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A footnote: a slip at the foot of the page it belongs to. Touch anywhere and it's gone.
+/// A footnote, or a word from Folio: a slip at the foot of the page. Touch anywhere and it's gone.
 struct NoteView: View {
     @Environment(Desk.self) private var desk
     @Environment(\.dismiss) private var dismiss
@@ -24,7 +24,11 @@ struct NoteView: View {
                 Color.clear.contentShape(.rect)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(note.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(.book(16)).lineHeight(.exact(points: 23)).padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
+                        Group {
+                            if note.ours { VStack(alignment: .leading, spacing: Gap.near) { ForEach(note.text.split(separator: "\n"), id: \.self) { Text($0).font(.text).lineSpacing(3) } } }
+                            else { Text(note.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(.book(16)).lineHeight(.exact(points: 23)) }
+                        }
+                        .padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
                         if !note.href.isEmpty {
                             Rule().padding(.horizontal, 22)
                             HStack(spacing: Gap.wide) { Act("Copy") { UIPasteboard.general.string = note.text; Feel.keep(); shut() }; Spacer(); Act("All the notes", action: go) }.padding(.horizontal, 22).frame(height: 48)

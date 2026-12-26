@@ -1088,7 +1088,7 @@ document.addEventListener('selectionchange', () => {
     if (!at) return
     const now = sel.getRangeAt(0), seen = r => r.right > 0 && r.left < innerWidth
     if ([...now.getClientRects()].some(b => b.width && !seen(b))) { const r = range(s, m.start, m.end); sel.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset) }
-    post('chosen', at)
+    post('chosen', { ...at, text: m.text })
   }, 120)
 })
 
