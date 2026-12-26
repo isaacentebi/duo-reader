@@ -65,7 +65,7 @@ struct SharePassage: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 26) {
                     ForEach(PassageCard.Shape.allCases, id: \.self) { s in
-                        Button { if shape != s { Feel.notch(); withAnimation(Motion.settle) { shape = s } } } label: { Text(s.rawValue).font(.word).foregroundStyle(shape == s ? look.ink.color : look.faint.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
+                        Button { if shape != s { Feel.notch(); withAnimation(Motion.settle) { shape = s } } } label: { Text(s.rawValue).font(.word).fixedSize().foregroundStyle(shape == s ? look.ink.color : look.faint.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
                     }
                 }
                 GeometryReader { room in

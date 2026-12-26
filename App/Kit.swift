@@ -311,6 +311,11 @@ struct Span: Equatable {
     /// A page: half the open phone, or all of the closed one. And how long a line of words on it is.
     var page: Double { spread ? size.width / 2 : size.width }
     var measure: Double { page - side * 2 }
+    /// A list runs in two columns with the fold between them, or in one. And how wide each is, and what's between.
+    var columns: Int { size.width - side * 2 > 500 ? 2 : 1 }
+    var gap: Double { spread ? side * 2 : 44 }
+    var column: Double { (size.width - side * 2 - gap * Double(columns - 1)) / Double(columns) }
+    var grid: [GridItem] { Array(repeating: GridItem(.fixed(column), spacing: gap, alignment: .topLeading), count: columns) }
 }
 
 /// Uncovered from the fold outwards, to both sides of it at once.

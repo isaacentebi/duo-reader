@@ -68,8 +68,8 @@ struct CommonplaceView: View {
     // MARK: Open: two facing pages
 
     private var spread: some View {
-        // The list of threads has both pages.
-        let alone = volume.section == nil && volume.way == .threads, page = span.page
+        // Lists of books and threads have both pages.
+        let alone = volume.section == nil && volume.way != .newest, page = span.page
         return ZStack(alignment: .topLeading) {
             Ground()
             ZStack { left.transition(.over) }.frame(width: alone ? span.size.width : page, height: span.size.height).clipped()
@@ -154,7 +154,7 @@ struct Leaf<What: View>: View {
     let span: Span
     @ViewBuilder let what: What
     var body: some View {
-        ScrollView { what.padding(.top, span.top - 10).padding(.bottom, 84).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
+        ScrollView { VStack(alignment: .leading, spacing: 0) { what }.padding(.top, span.top - 10).padding(.bottom, 84).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
             .scrollIndicators(.hidden)
             .fading()
     }

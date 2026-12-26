@@ -18,18 +18,16 @@ struct LibraryView: View {
 
     var body: some View {
         let shelf = library.shelf, now = library.now, longest = shelf.items.map(\.size).max() ?? 1, empty = now == nil && shelf.arriving.isEmpty && !dropping
-        // Two columns with the fold between them, or one.
-        let wide = span.size.width - span.side * 2, columns = wide > 500 ? 2 : 1, gap = span.spread ? span.side * 2 : 44, one = (wide - gap * Double(columns - 1)) / Double(columns)
         let books = (now.map { [Row.Book.here($0, library.place($0))] } ?? []) + (dropping ? [.coming(Arrival(name: "Drop it here", link: nil, note: nil))] : []) + shelf.arriving.map(Row.Book.coming) + shelf.items.filter { $0.id != now?.id }.map { .here($0, library.place($0)) }
         ZStack(alignment: .topLeading) {
             ScrollView {
                 if empty {
-                    VStack(alignment: .leading, spacing: Gap.step) { Name("Nothing to read yet"); AddForm(choose: { choosing = true }, done: {}) }.frame(width: one, alignment: .leading).padding(.top, 16)
+                    VStack(alignment: .leading, spacing: Gap.step) { Name("Nothing to read yet"); AddForm(choose: { choosing = true }, done: {}) }.frame(width: span.column, alignment: .leading).padding(.top, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(one), spacing: gap, alignment: .topLeading), count: columns), alignment: .leading, spacing: 0) {
+                LazyVGrid(columns: span.grid, alignment: .leading, spacing: 0) {
                     ForEach(books) { book in
-                        Row(book: book, now: book.item?.id == now?.id, room: one, longest: longest) { item in if held == nil { table.open(item) } } hold: { hold($0) }
+                        Row(book: book, now: book.item?.id == now?.id, room: span.column, longest: longest) { item in if held == nil { table.open(item) } } hold: { hold($0) }
                             .anchorPreference(key: Spot.self, value: .bounds) { held != nil && held?.id == book.item?.id ? $0 : nil }
                     }
                 }

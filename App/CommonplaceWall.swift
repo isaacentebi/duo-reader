@@ -21,16 +21,16 @@ struct BookList: View {
     @Environment(Desk.self) private var desk
     let span: Span
     var body: some View {
-        let books = book.books, wide = min(span.measure, 440), longest = books.map(\.item.size).max() ?? 1
+        let books = book.books, longest = books.map(\.item.size).max() ?? 1
         Leaf(span: span) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Ways().padding(.bottom, Gap.near)
+            Ways().padding(.bottom, Gap.near)
+            LazyVGrid(columns: span.grid, alignment: .leading, spacing: 0) {
                 ForEach(books, id: \.item.id) { item, passages in
                     Button { volume.turn(to: .book(item.id)) } label: {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(item.title).font(.word).lineLimit(2).multilineTextAlignment(.leading)
                             if !item.writers.isEmpty { Text(item.writers).font(.fine).foregroundStyle(desk.look.faint.color).lineLimit(1).padding(.top, -5) }
-                            BookLine(progress: 0, marks: item.red, length: item.drawn(in: wide, longest: longest), now: 0)
+                            BookLine(progress: 0, marks: item.red, length: item.drawn(in: span.column, longest: longest), now: 0)
                         }
                         .padding(.top, 14).padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                     }
@@ -67,16 +67,15 @@ private struct Slips<Title: View>: View {
     let name: String, passages: [Commonplace.Passage], span: Span, shown: String?
     var placed = false
     @ViewBuilder let title: Title
-    private static var gutter: Double { 44 }
 
     var body: some View {
         // Held upright there's room for two side by side.
-        let columns = span.measure > 500 ? 2 : 1, one = (span.measure - Self.gutter * Double(columns - 1)) / Double(columns)
+        let columns = span.spread ? 1 : span.columns, one = span.column
         ScrollViewReader { scroll in
             Leaf(span: span) {
                 VStack(alignment: .leading, spacing: 0) {
                     title.padding(.bottom, Gap.near)
-                    HStack(alignment: .top, spacing: Self.gutter) {
+                    HStack(alignment: .top, spacing: span.gap) {
                         ForEach(Array(dealt(columns, one).enumerated()), id: \.offset) { _, column in
                             LazyVStack(alignment: .leading, spacing: 0) {
                                 ForEach(column) { p in PassageSlip(passage: p, placed: placed, shown: p.id == shown) { volume.take(p.id) }.padding(.vertical, 14).id(p.id) }

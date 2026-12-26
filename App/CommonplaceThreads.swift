@@ -8,8 +8,7 @@ struct ThreadList: View {
     let span: Span
 
     var body: some View {
-        // Open, they take both sides of the fold.
-        let threads = book.threads, columns = span.spread ? 2 : 1, wide = min(span.measure, 440)
+        let threads = book.threads, wide = min(span.measure, 440)
         Leaf(span: span) {
             VStack(alignment: .leading, spacing: 0) {
                 Ways().padding(.bottom, Gap.step)
@@ -20,9 +19,7 @@ struct ThreadList: View {
                 }
                 if threads.isEmpty { if !book.weaving { empty.frame(maxWidth: wide, alignment: .leading) } }
                 else {
-                    ForEach(Array(stride(from: 0, to: threads.count, by: columns)), id: \.self) { i in
-                        HStack(alignment: .top, spacing: span.side * 2) { ForEach(threads[i..<min(i + columns, threads.count)]) { ThreadEntry(thread: $0).frame(width: wide, alignment: .leading) } }.padding(.bottom, Gap.room)
-                    }
+                    LazyVGrid(columns: span.grid, alignment: .leading, spacing: Gap.room) { ForEach(threads) { ThreadEntry(thread: $0) } }.padding(.bottom, Gap.room)
                     if Accounts.shared.brain == nil { Act("Connect ChatGPT or Claude to keep these going", quiet: true, font: .word) { volume.settings = true } }
                 }
             }
