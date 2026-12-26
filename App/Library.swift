@@ -274,7 +274,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     }
 
     @concurrent nonisolated static func pdf(_ file: URL, title: String? = nil, author: String = "", link: URL? = nil) async throws -> Item {
-        guard let doc = PDFDocument(url: file) else { throw Zip.Problem() }
+        guard let doc = PDFDocument(url: file), doc.pageCount > 0 else { throw Zip.Problem() }
         let info = doc.documentAttributes ?? [:]
         func said(_ key: PDFDocumentAttribute) -> String { (info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         // A paper from arXiv says so down the side of its first page, which is enough to know exactly what it is.
@@ -301,7 +301,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         func visit(_ node: PDFOutline, _ depth: Int) {
             for i in 0..<node.numberOfChildren {
                 guard let child = node.child(at: i) else { continue }
-                if let page = child.destination?.page, let label = child.label { item.contents.append(.init(title: label, section: doc.index(for: page), anchor: nil, depth: depth)) }
+                if let page = child.destination?.page, doc.index(for: page) < doc.pageCount, let label = child.label { item.contents.append(.init(title: label, section: doc.index(for: page), anchor: nil, depth: depth)) }
                 visit(child, depth + 1)
             }
         }

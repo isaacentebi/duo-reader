@@ -38,13 +38,14 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     private var turned = false          // the page changed because you turned it
     private var placed = false, sheet = Sheet(), flashing = false
     /// How many pages the file has, and the empty one that keeps an odd last page on its own side of the fold.
-    private var count = 0, blank: PDFPage?
+    private let count: Int
 
     init(_ reader: Reader) {
         self.reader = reader
+        let document = PDFDocument(url: reader.item.files.appending(path: "document.pdf"))
+        count = document?.pageCount ?? 0
         super.init()
-        pdf.document = PDFDocument(url: reader.item.files.appending(path: "document.pdf"))
-        count = pdf.document?.pageCount ?? 0
+        pdf.document = document
         pdf.displayDirection = .horizontal
         pdf.pageShadowsEnabled = false
         pdf.backgroundColor = .white
@@ -54,7 +55,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.delegate = self
         pdf.addGestureRecognizer(tap)
-        pdf.usePageViewController(true)
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: .PDFViewPageChanged, object: pdf)
     }
@@ -70,10 +70,12 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
     }
     @objc private func moved() {
+        guard placed else { return }
         // Links still work; they just lose the coloured boxes LaTeX draws around them.
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
-        guard let reader, placed, let page = pdf.currentPage, let doc = pdf.document else { return }
+        guard let reader, let page = pdf.currentPage, let doc = pdf.document else { return }
         let i = doc.index(for: page), n = page.numberOfCharacters
+        guard (0..<count).contains(i) else { return }
         reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: count, up: sheet.pages, turned: turned)
         turned = false
     }
@@ -92,8 +94,10 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func take() async -> Passage? {
         guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return nil }
         let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page)
+        let i = doc.index(for: page)
+        guard (0..<count).contains(i), r.location != NSNotFound, last.location != NSNotFound else { return nil }
         pdf.clearSelection()
-        return Passage(section: doc.index(for: page), start: r.location, end: last.upperBound, text: text)
+        return Passage(section: i, start: r.location, end: last.upperBound, text: text)
     }
 
     func arrange(_ look: Look, _ sheet: Sheet) {
@@ -102,35 +106,46 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         negative.isHidden = !look.night; lift.isHidden = !look.night
         pdf.overrideUserInterfaceStyle = .light
         if self.look.rubric != look.rubric || !placed { self.look = look; reader.map { paint($0.item.marks) } }
-        if self.sheet != sheet || !placed {
-            self.sheet = sheet
-            let page = placed ? pdf.currentPage : reader.flatMap { pdf.document?.page(at: $0.item.place.section) }
-            if sheet.pages == 2, count % 2 == 1, blank == nil, let doc = pdf.document, let last = doc.page(at: count - 1) {
-                let empty = PDFPage()
-                empty.setBounds(last.bounds(for: .cropBox), for: .mediaBox); empty.rotation = last.rotation
-                // It has to be there before the pages are dealt out into pairs.
-                pdf.document = nil; doc.insert(empty, at: count); blank = empty; pdf.document = doc
-            } else if sheet.pages == 1, blank != nil { pdf.document?.removePage(at: count); blank = nil }
-            pdf.displayMode = sheet.pages == 2 ? .twoUp : .singlePage
-            pdf.autoScales = true
-            page.map(pdf.go(to:))
-            placed = true
-            moved()
+        guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return }
+        let current = pdf.currentPage.map { doc.index(for: $0) }
+        let index = placed ? current : reader?.item.place.section
+        self.sheet = sheet
+        // The page controller keeps its neighbours during a swipe. Retire it before changing the last pair.
+        if placed {
+            placed = false
+            pdf.clearSelection()
+            pdf.usePageViewController(false)
         }
+        if sheet.pages == 2, count % 2 == 1, let last = doc.page(at: count - 1) {
+            let empty = PDFPage()
+            empty.setBounds(last.bounds(for: .cropBox), for: .mediaBox); empty.rotation = last.rotation
+            doc.insert(empty, at: count)
+        } else if doc.pageCount > count { doc.removePage(at: count) }
+        pdf.displayMode = sheet.pages == 2 ? .twoUp : .singlePage
+        pdf.usePageViewController(true)
+        pdf.autoScales = true
+        doc.page(at: min(count - 1, max(0, index ?? 0))).map(pdf.go(to:))
+        placed = true
+        moved()
+    }
+    private func selection(_ section: Int, _ start: Int, _ end: Int) -> PDFSelection? {
+        guard (0..<count).contains(section), let page = pdf.document?.page(at: section),
+              start >= 0, start < end, end <= page.numberOfCharacters else { return nil }
+        return page.selection(for: NSRange(location: start, length: end - start))
     }
     func turn(_ forward: Bool) async { turned = true; forward ? pdf.goToNextPage(nil) : pdf.goToPreviousPage(nil) }
-    func go(_ section: Int, _: Int) async { pdf.document?.page(at: section).map(pdf.go(to:)) }
+    func go(_ section: Int, _: Int) async { if (0..<count).contains(section) { pdf.document?.page(at: section).map(pdf.go(to:)) } }
     func go(_ heading: Item.Heading) async { await go(heading.section, 0) }
     func flash(_ p: Passage) async {
         await go(p.section, p.start)
-        guard let s = pdf.document?.page(at: p.section)?.selection(for: NSRange(location: p.start, length: p.end - p.start)) else { return }
+        guard let s = selection(p.section, p.start, p.end) else { return }
         flashing = true
         pdf.setCurrentSelection(s, animate: true)
         try? await Task.sleep(for: .seconds(1))
         pdf.clearSelection(); flashing = false
     }
     private func draw(_ section: Int, _ start: Int, _ end: Int, talk: Bool, id: String) -> [PDFAnnotation] {
-        guard let page = pdf.document?.page(at: section), let s = page.selection(for: NSRange(location: start, length: end - start)) else { return [] }
+        guard let s = selection(section, start, end), let page = s.pages.first else { return [] }
         return s.selectionsByLine().map { line in
             let a = RedInk(bounds: line.bounds(for: page), forType: .stamp, withProperties: nil)
             a.line = talk; a.userName = id; a.red = red
@@ -157,6 +172,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         flashing = s != nil
         guard let s else { return pdf.clearSelection() }
         if pdf.visiblePages.allSatisfy({ pdf.document?.index(for: $0) != section }) { await go(section, 0) }
-        pdf.setCurrentSelection(pdf.document?.page(at: section)?.selection(for: NSRange(location: s.start, length: s.end - s.start)), animate: false)
+        pdf.setCurrentSelection(selection(section, s.start, s.end), animate: false)
     }
 }
