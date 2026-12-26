@@ -404,7 +404,9 @@ async function typeset(s) {
   }
   ruler.measure()
   for (const j of jobs) { for (const t of j.items) t.width ??= ruler.width(t.node, t.from, t.to); j.lines = build(j, ruler); await breathe() }
-  for (const j of jobs) if (j.lines) { pour(j); await breathe() }
+  // WebKit updates every live range on every cut. One per line makes a long chapter take quadratic time.
+  const cut = document.createRange()
+  for (const j of jobs) if (j.lines) { pour(j, cut); await breathe() }
 }
 
 // Measures words to a fraction of a pixel. (Asking for the box of a stretch of text is simpler, but WebKit rounds it.)
@@ -521,13 +523,12 @@ function build({ measure, indent, em, drop, items }, ruler) {
 }
 
 // Give each line its own box, set to exactly the measure.
-function pour({ p, lines, indent, em, drop, items }) {
+function pour({ p, lines, indent, em, drop, items }, r) {
   p.classList.add('set')
   const boxes = []
   for (let k = lines.length - 1; k >= 0; k--) {
     const start = lines[k - 1], line = lines[k], box = document.createElement('span')
     box.className = 'l' + (line.hyphen ? ' hy' : '') + (k === lines.length - 1 ? ' end' : '') + (k === 0 ? ' top' : '')
-    const r = document.createRange()
     if (!start) r.setStart(p, 0)
     else if (start.cut) r.setStart(items[start.next].node, start.cut)
     else { const t = items[start.next]; t.node.nodeType === 3 ? r.setStart(t.node, t.from) : r.setStartBefore(t.node) }
