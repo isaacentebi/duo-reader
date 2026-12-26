@@ -129,7 +129,7 @@ async function section(i, calm = false) {
     stage.append(el)
     const s = { i, el, flow, under, clean, lang }
     await compose(s)
-    ready.set(i, s)
+    if (live.get(i) === made) ready.set(i, s)
     return s
   })()
   live.set(i, made)
@@ -675,15 +675,16 @@ F.at = k => {
     if (i === here.section && col === here.col) return
     here = { section: i, col }
     turned = true
+    neighbours()
     settle(s)
     return
   }
 }
-let flips = 0, busy = 0, turned = false
-// Everything else about a new page waits until you've seen it.
+let busy = 0, turned = false
+// Publish the place with the turn. A jump or a fold can start before the next frame.
 function settle(s) {
-  const mine = ++flips
-  requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(s); neighbours(); tidy(s.i) } }))
+  report(s)
+  tidy(s.i)
 }
 
 async function show(i, place) {
@@ -734,7 +735,6 @@ function tidy(i) {
 async function layout() {
   if (!book) return
   // The chapter you're looking at first; its neighbours are set again when they're next needed.
-  ++flips
   placed.clear()
   for (const [k, p] of live) if (k !== here.section) { live.delete(k); ready.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
@@ -936,7 +936,7 @@ function linesOf(s, start, end) {
     r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
     for (const b of r.getClientRects()) {
       if (b.width < 1) continue
-      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / wide - .3)}:${Math.round(y / 4)}`, had = lines.get(k)
+      const y = b.top + b.height / 2 - f.top, k = `${Math.floor((b.left - f.left + 2) / wide)}:${Math.round(y / 4)}`, had = lines.get(k)
       if (had) { had.l = Math.min(had.l, b.left - f.left); had.r = Math.max(had.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
     }
   }
@@ -1067,7 +1067,7 @@ document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return
   const m = marks.find(m => m.id === pressed), s = m && ready.get(m.section)
   if (s) {
-    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end).sort((a, b) => Math.round((a.l - b.l) / stride()) || a.y - b.y)
+    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end)
     const near = (x, y) => Math.hypot(t.clientX - f.left - x, t.clientY - f.top - y) < 34
     const end = near(l.at(-1).r, l.at(-1).y), start = !end && near(l[0].l, l[0].y)
     // The end you didn't take stays where it is.

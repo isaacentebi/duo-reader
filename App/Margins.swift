@@ -28,7 +28,7 @@ struct PageMenu: View {
     @State private var spot: Double?            // where on the line you're looking
 
     var body: some View {
-        let low = size.height < 500, there = spot.map(reader.spot) ?? (reader.chapter, reader.number)
+        let low = size.height < 500, there = spot.map(reader.spot(at:)) ?? (reader.chapter, reader.number)
         ZStack(alignment: .bottomLeading) {
             desk.look.paper.color.opacity(0.965).contentShape(.rect).onTapGesture { withAnimation(Motion.touch) { reader.chrome = false } }
             HStack(alignment: .bottom, spacing: 0) {
