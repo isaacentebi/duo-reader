@@ -1,4 +1,3 @@
-import Compression
 import Foundation
 
 /// Just enough zip to open a book.
@@ -19,6 +18,7 @@ nonisolated struct Zip {
             guard at + 46 <= data.count, u32(at) == 0x0201_4b50 else { throw Problem() }
             let method = u16(at + 10), packed = u32(at + 20), size = u32(at + 24)
             let nameLength = u16(at + 28), local = u32(at + 42)
+            guard at + 46 + nameLength <= data.count else { throw Problem() }
             let name = String(decoding: data[(at + 46)..<(at + 46 + nameLength)], as: UTF8.self)
             at += 46 + nameLength + u16(at + 30) + u16(at + 32)
             let target = folder.appending(path: name).standardizedFileURL
@@ -29,16 +29,14 @@ nonisolated struct Zip {
             guard start + packed <= data.count else { throw Problem() }
             let body = data.subdata(in: start..<(start + packed))
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if method == 0 { try body.write(to: target) }
-            else if size == 0 { try Data().write(to: target) }
-            else {
-                var out = Data(count: size)
-                let written = out.withUnsafeMutableBytes { o in body.withUnsafeBytes { i in
-                    compression_decode_buffer(o.bindMemory(to: UInt8.self).baseAddress!, size, i.bindMemory(to: UInt8.self).baseAddress!, packed, nil, COMPRESSION_ZLIB)
-                } }
-                guard written == size else { throw Problem() }
-                try out.write(to: target)
+            let unpacked: Data
+            switch method {
+            case 0: unpacked = body
+            case 8: unpacked = try (body as NSData).decompressed(using: .zlib) as Data
+            default: throw Problem()
             }
+            guard unpacked.count == size else { throw Problem() }
+            try unpacked.write(to: target)
         }
     }
 }
