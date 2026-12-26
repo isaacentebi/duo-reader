@@ -133,7 +133,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
         self.opens = opens && col == 0
         ready = true
-        held = nil
+        if held != nil { held = nil }
         item.place = .init(section: section, offset: offset)
         measure()
         library.keep(record)

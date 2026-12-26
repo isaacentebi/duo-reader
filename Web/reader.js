@@ -129,7 +129,7 @@ async function section(i, calm = false) {
     stage.append(el)
     const s = { i, el, flow, under, clean, lang }
     await compose(s)
-    ready.set(i, s)
+    if (live.get(i) === made) ready.set(i, s)
     return s
   })()
   live.set(i, made)
@@ -673,15 +673,16 @@ F.at = k => {
     if (i === here.section && col === here.col) return
     here = { section: i, col }
     turned = true
+    neighbours()
     settle(s)
     return
   }
 }
-let flips = 0, busy = 0, turned = false
-// Everything else about a new page waits until you've seen it.
+let busy = 0, turned = false
+// Publish the place with the turn. A jump or a fold can start before the next frame.
 function settle(s) {
-  const mine = ++flips
-  requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(s); neighbours(); tidy(s.i) } }))
+  report(s)
+  tidy(s.i)
 }
 
 async function show(i, place) {
@@ -732,7 +733,6 @@ function tidy(i) {
 async function layout() {
   if (!book) return
   // The chapter you're looking at first; its neighbours are set again when they're next needed.
-  ++flips
   placed.clear()
   for (const [k, p] of live) if (k !== here.section) { live.delete(k); ready.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
