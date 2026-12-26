@@ -101,7 +101,11 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
             // The whole screen, whatever the keyboard has taken of it. Held upright, what's left above a keyboard is wider than
             // it's tall, and the sheet you're typing in would be swapped for a card.
             .background { Color.clear.onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { wide = $0 }.ignoresSafeArea() }
-            .onChange(of: width == .regular && wide, initial: true) { spread = $1 }
+            // One goes and the other comes without crossing the screen, or for a moment there are two of them.
+            .onChange(of: width == .regular && wide, initial: true) { _, now in
+                var still = Transaction(); still.disablesAnimations = true
+                withTransaction(still) { spread = now }
+            }
             .sheet(item: Binding { spread ? nil : item } set: { if !spread, $0 == nil, item != nil { item = nil; gone() } }) { item in
                 Soon { what(item, false, close) }
                     .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)

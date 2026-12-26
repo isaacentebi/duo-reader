@@ -794,13 +794,31 @@ let shape = ''
 // Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
 const mould = ({ vars, even }) => [4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async look => {
-  style(look)
-  const now = mould(look)
-  if (now === shape) { placed.clear(); return show(here.section, { offset: here.offset }) }
-  shape = now
-  await type(look.vars['--font'])
-  await layout()
+  const now = mould(look), was = ready.get(here.section), kept = was && picked(was)
+  if (now === shape) { style(look); placed.clear(); await show(here.section, { offset: here.offset }) }
+  else {
+    // The page in front of you stays just as it is until the new one is ready to take its place.
+    for (const s of reach()) for (const k of PAGE) s.flow.style.setProperty(k, root.style.getPropertyValue(k))
+    style(look)
+    shape = now
+    await type(look.vars['--font'])
+    await layout()
+  }
+  if (kept) await choose(kept)
   return true
+}
+const PAGE = ['--up', '--w', '--l', '--gap', '--top', '--h', '--size', '--line', '--font', '--weight', '--stroke', '--align', '--wrap', '--optical']
+// The words you'd chosen are chosen still.
+async function choose({ start, end }) {
+  let s = ready.get(here.section)
+  if (Math.floor(columnAt(s, start) / up) * up !== here.col) { await show(s.i, { offset: start }); s = ready.get(here.section) }
+  const r = range(s, start, end), sel = getSelection()
+  sel.removeAllRanges(); sel.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset)
+}
+// Where some words are on the screen, if they're on it.
+F.box = (i, start, end) => {
+  const s = ready.get(i)
+  return s && i === here.section && end > firstIn(s, here.col) && start < firstIn(s, here.col + up) ? box(s, { start, end }) : null
 }
 
 // What follows is asked of a page of its own that nobody looks at, so it can take as long as it likes.

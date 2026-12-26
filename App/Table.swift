@@ -71,6 +71,7 @@ struct Folio: View {
                 }
                 if let lift = table.lift { Opening(item: lift.item, from: lift.from, size: span.size, landed: table.landed).ignoresSafeArea().zIndex(3).transition(.opacity) }
             }
+            .task(id: Camera.word(geo)) { await Camera.shared.hear(Camera.word(geo)) }
         }
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)

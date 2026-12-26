@@ -204,6 +204,35 @@ extension Cut {
     }
 }
 
+/// Where the camera is, on this screen and this way up. iOS says so a moment after the screen has changed, and until then goes
+/// on about the last one. Whatever stood around it would be drawn in the wrong place and then moved, so what iOS says is
+/// remembered, and only believed once it has stopped changing its mind.
+@Observable final class Camera {
+    static let shared = Camera()
+    /// What iOS is saying now.
+    struct Word: Hashable { let pose: String, at: [Double] }
+    private var known = UserDefaults.standard.dictionary(forKey: "cameras") as? [String: [Double]] ?? [:]
+
+    static func word(_ geo: GeometryProxy) -> Word {
+        let edge = geo.safeAreaInsets, at = geo.reservedRegions(kind: .occlusion).first?.frame.offsetBy(dx: edge.leading, dy: edge.top)
+        return Word(pose: "\(Int(geo.size.width + edge.leading + edge.trailing)) \(Int(geo.size.height + edge.top + edge.bottom)) \(Int(edge.leading)) \(Int(edge.trailing))", at: at.map { [$0.minX, $0.minY, $0.width, $0.height] } ?? [])
+    }
+    func hear(_ word: Word) async {
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled, known[word.pose] != word.at else { return }
+        known[word.pose] = word.at
+        UserDefaults.standard.set(known, forKey: "cameras")
+    }
+    /// `lens` is the camera when it's at the top, among the titles and controls. `clear` is how much it takes from the page, the
+    /// same whichever way round a sideways phone is held. `sure` is false until this screen has been seen once.
+    func at(_ geo: GeometryProxy) -> (lens: CGRect?, clear: Double?, sure: Bool) {
+        let word = Self.word(geo), at = known[word.pose] ?? word.at, tall = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+        guard at.count == 4 else { return (nil, nil, known[word.pose] != nil) }
+        let r = CGRect(x: at[0], y: at[1], width: at[2], height: at[3]), clear = min(r.maxY, tall - r.minY)
+        return (r.minY < 60 ? r : nil, clear < 100 ? clear : nil, known[word.pose] != nil)
+    }
+}
+
 /// The screen in your hand: how big it is, where the fold runs, and the margins. They're the reader's own.
 struct Span: Equatable {
     let size: CGSize, spread: Bool, side: Double, top: Double
@@ -226,7 +255,7 @@ struct Span: Equatable {
         size = CGSize(width: geo.size.width + edge.leading + edge.trailing, height: geo.size.height + edge.top + edge.bottom)
         spread = inner && size.width > size.height
         side = spread ? 40 : inner ? 50 : 35.25
-        lens = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.first { $0.minY < 60 }
+        lens = Camera.shared.at(geo).lens
         top = inner ? 44 : lens.map { $0.maxY + 6 } ?? edge.top + 24
     }
     /// A page: half the open phone, or all of the closed one. And how long a line of words on it is.

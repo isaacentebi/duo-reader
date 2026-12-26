@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Whatever is drawing the pages: the text engine, or a PDF.
 protocol Pages: AnyObject {
-    var view: UIView { get }
+    var view: Stand { get }
     func arrange(_ look: Look, _ sheet: Sheet)
     func turn(_ forward: Bool) async
     func go(_ section: Int, _ offset: Int) async
@@ -13,10 +13,39 @@ protocol Pages: AnyObject {
     func take(as hue: Hue?) async -> Passage?       // the words you've chosen, letting go of them, and highlighted if you say in what
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func say(_ section: Int, _ sentence: Sentence?) async
+    func box(_ passage: Passage) async -> CGRect?   // where these words are on the screen, if they're on it
+}
+
+/// What the page stands on. A page is only ever seen set for the screen it's on. The moment the screen changes it's gone, not a
+/// frame of it in the wrong place, and it comes back once it has been set again.
+final class Stand: UIView {
+    let page = UIView()
+    private var laid = CGSize.zero
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        page.frame = bounds; page.alpha = 0; page.clipsToBounds = true
+        addSubview(page)
+    }
+    required init?(coder _: NSCoder) { nil }
+    private func fits(_ size: CGSize) -> Bool { abs(size.width - bounds.width) < 1 && abs(size.height - bounds.height) < 1 }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Its new size at once too, or the page beside it shows at the edge while the phone is turning.
+        if page.frame != bounds { UIView.performWithoutAnimation { page.frame = bounds; page.layoutIfNeeded() } }
+        if !fits(laid) { hide() }
+    }
+    /// At once, whatever else is being animated: turning the phone would have it fade.
+    func hide() { laid = .zero; page.layer.removeAllAnimations(); UIView.performWithoutAnimation { page.alpha = 0 } }
+    func show(on size: CGSize) {
+        guard fits(size) else { return }
+        laid = size
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) { self.page.alpha = 1 }
+    }
 }
 
 /// The size and shape of the page on the current screen.
 nonisolated struct Sheet: Equatable {
+    var screen = CGSize.zero
     var pages = 1
     var left = 30.0, width = 400.0, gap = 60.0        // outer margin, line length, and the space between two pages' text
     var top = 40.0, height = 600.0
@@ -48,7 +77,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var up = 1
     private(set) var opens = false      // the page you're on begins a chapter
     private(set) var numbers: Numbers?
-    var ready = false
+    /// The screen the page has been set for. Until that's the one in your hand the page isn't shown, or you'd see it in the
+    /// wrong place and then see it move.
+    private(set) var laid = CGSize.zero
     var chrome = false { didSet { pages.hold(chrome || held != nil) } }
     var held: Held? { didSet { pages.hold(chrome || held != nil); if held == nil { Self.lowerKeyboard() } } }
     /// You've turned past the last page.
@@ -76,6 +107,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     struct Held: Equatable { var mark: Item.Mark, at: CGRect }
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
     private(set) var about: CGRect?
+    private var words: Passage?
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
 
@@ -139,12 +171,20 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         turned = (.now, end)
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
         self.opens = opens && col == 0
-        ready = true
         if held != nil { held = nil }
         item.place = .init(section: section, offset: offset)
         measure()
         library.keep(record)
     }
+
+    /// The page is set for this screen, and what stands beside its words goes where they are now.
+    func settled(on screen: CGSize, holding mark: Item.Mark? = nil) async {
+        if let mark, let at = await pages.box(mark.passage) { held = .init(mark: mark, at: at) }
+        if talking, let words, let at = await pages.box(words) { about = at }
+        laid = screen
+        pages.view.show(on: screen)
+    }
+    func unsettled() { laid = .zero; chosen = nil; pages.view.hide() }
 
     private func measure() {
         let total = text.reduce(0) { $0 + $1.text.utf16.count }
@@ -230,7 +270,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func pick(_ id: String, at spot: CGRect) {
         guard let mark = item.marks.first(where: { $0.id == id }) else { return }
         // Words you asked about open what was said. Touch them again beside it, and there's everything else you can do.
-        if mark.talk, let said = companion.said(about: mark.passage), !talking || companion.showing != said.id { companion.show(said); return open(about: spot) }
+        if mark.talk, let said = companion.said(about: mark.passage), !talking || companion.showing != said.id { companion.show(said); return open(about: spot, mark.passage) }
         withAnimation(Motion.settle) { held = .init(mark: mark, at: spot) }
     }
     /// You've reached the end.
@@ -294,17 +334,25 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
-        case .ask: open(about: spot ?? held?.at); companion.attached = passage
+        case .ask: open(about: spot ?? held?.at, passage); companion.attached = passage
         case .explain:
-            open(about: spot ?? held?.at)
+            open(about: spot ?? held?.at, passage)
             // Once is enough. What it said is still there.
             if let said = companion.said(about: passage, explained: true) { companion.show(said) } else { companion.ask(Companion.explain, about: passage) }
         }
     }
 
-    func open(about spot: CGRect? = nil) {
-        about = spot
+    func open(about spot: CGRect? = nil, _ words: Passage? = nil) {
+        about = spot; self.words = words
         withAnimation(Motion.carry) { talking = true; unread = false; chrome = false; held = nil; chosen = nil }
+    }
+    /// Back to an answer, beside the words it's about if they're still in front of you.
+    func reopen() {
+        Task {
+            var at: CGRect?
+            if let words { at = await pages.box(words) }
+            open(about: at, words)
+        }
     }
     /// Puts the conversation away. An answer still being written goes on, and says so at the foot of the page.
     func shut() { companion.voice.stop(); companion.attached = nil; companion.showing = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }

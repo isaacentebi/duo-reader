@@ -9,7 +9,7 @@ struct Foot: View {
             // After a jump, the way back, until you turn the page. Or an answer that finished while you were reading on.
             .overlay(alignment: .trailing) {
                 Group {
-                    if reader.unread { word(reader.companion.busy ? "Answering" : "Read the answer", "bubble.left") { reader.open(about: reader.about) } }
+                    if reader.unread { word(reader.companion.busy ? "Answering" : "Read the answer", "bubble.left") { reader.reopen() } }
                     else if let back = reader.back { word("Back to \(back.name)", "arrow.uturn.backward") { reader.goBack() } }
                 }
                 .padding(.trailing, 14).transition(.opacity)

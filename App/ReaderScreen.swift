@@ -9,6 +9,7 @@ struct ReaderScreen: View {
     @State private var keyboard = 0.0
     @State private var laptop = false
     @State private var spread = false
+    @State private var fits = false
     @State private var side = HorizontalEdge.trailing
     @Environment(\.scenePhase) private var phase
     enum Panel: Identifiable { case look, contents; var id: Self { self } }
@@ -25,17 +26,19 @@ struct ReaderScreen: View {
             let seam = fold.map { $0.midY + edge.top } ?? size.height * 0.56
             let page = CGSize(width: size.width, height: laptop ? seam : size.height), half = size.width / 2
             // The outer camera sits in a corner. The first line of the page starts below it.
-            let lens = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.first { $0.minY < 60 }
-            let sheet = sheet(page: page, edge: edge, camera: lens?.maxY, inner: inner, wide: wide, stacked: laptop), above = reader.ready && !reader.done
+            let (lens, clear, sure) = Camera.shared.at(geo)
+            let sheet = sheet(page: page, edge: edge, camera: clear, inner: inner, wide: wide, stacked: laptop)
+            // Nothing is shown until it's where it belongs.
+            let fits = sure && reader.laid == page, above = fits && !reader.done
 
             // Where the controls begin: under the camera, or in the same corner without one.
             let tools = Span.rail(lens, across: page.width), title = lens.map { $0.midX < size.width / 2 ? $0.maxX + 12 : 0 } ?? 0
 
             ZStack(alignment: .topLeading) {
                 Ground()
-                PageHost(pages: reader.pages, look: desk.look, sheet: sheet)
+                PageHost(pages: reader.pages, look: desk.look, sheet: sure ? sheet : nil)
                     .frame(width: page.width, height: page.height)
-                    .opacity(above ? 1 : 0).animation(Motion.settle, value: reader.ready)
+                    .opacity(reader.done ? 0 : 1)
                 Foot(reader: reader, sheet: sheet).frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
                 if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width, height: 48).offset(x: wide ? half : 0, y: page.height - 58).transition(.opacity) }
                 if reader.chrome {
@@ -48,8 +51,8 @@ struct ReaderScreen: View {
                     if !reader.narrator.on { FootMenu(reader: reader).padding(.horizontal, inner ? 30 : 14).frame(width: page.width).offset(y: page.height - 58).transition(.opacity) }
                     Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
-                if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
-                if let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
+                if fits, let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
+                if fits, let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
                 if reader.done {
                     EndPlate(reader: reader, sheet: sheet).frame(width: page.width, height: page.height).background { Ground() }.contentShape(.rect)
                         .onTapGesture { withAnimation(Motion.settle) { reader.done = false } }
@@ -67,7 +70,8 @@ struct ReaderScreen: View {
             .onChange(of: laptop, initial: true) { self.laptop = laptop }
             .onChange(of: wide, initial: true) { spread = wide }
             // The answer takes the other side of the fold from the words it's about.
-            .onChange(of: reader.about?.midX, initial: true) { side = (reader.about?.midX ?? 0) > half ? .leading : .trailing }
+            .onChange(of: (reader.about?.midX ?? 0) > half, initial: true) { side = $1 ? .leading : .trailing }
+            .onChange(of: fits, initial: true) { self.fits = fits }
             .ignoresSafeArea()
         }
         // The page holds still while you type; only the conversation makes room.
@@ -79,7 +83,7 @@ struct ReaderScreen: View {
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
-        .over(Binding { reader.talking && !laptop } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut).modifier(Asides(reader: reader, on: !spread)) }
+        .over(Binding { reader.talking && !laptop && (fits || !spread) } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut).modifier(Asides(reader: reader, on: !spread)) }
         .modifier(Panels(reader: reader, panel: $panel))
         .modifier(Asides(reader: reader, on: !reader.talking || laptop || spread))
         .statusBarHidden().persistentSystemOverlays(.hidden)
@@ -92,12 +96,12 @@ struct ReaderScreen: View {
 
     /// The page: a comfortable line, in the middle of its half of the phone. Both screens set the same line, 395.5 points,
     /// so folding the phone doesn't move a single word.
-    private func sheet(page: CGSize, edge: EdgeInsets, camera: CGFloat?, inner: Bool, wide: Bool, stacked: Bool) -> Sheet {
+    private func sheet(page: CGSize, edge: EdgeInsets, camera: Double?, inner: Bool, wide: Bool, stacked: Bool) -> Sheet {
         let across = wide ? page.width / 2 : page.width
         // A line much past 34 ems is hard to follow back, so extra width becomes margin.
         let side = max((wide ? 40 : inner ? 50 : 35.25) * desk.look.margin, (across - desk.look.size * 34) / 2, 24)
-        let top = inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 48, bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
-        return Sheet(pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66)
+        let top = (inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 48).rounded(.up), bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
+        return Sheet(screen: page, pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66)
     }
 }
 
@@ -140,7 +144,7 @@ private struct Shade: View {
 }
 
 private struct PageHost: UIViewRepresentable {
-    let pages: any Pages, look: Look, sheet: Sheet
+    let pages: any Pages, look: Look, sheet: Sheet?         // no sheet until the screen is known
     func makeUIView(context _: Context) -> UIView { pages.view }
-    func updateUIView(_: UIView, context _: Context) { Task { pages.arrange(look, sheet) } }
+    func updateUIView(_: UIView, context _: Context) { if let sheet { Task { pages.arrange(look, sheet) } } }
 }

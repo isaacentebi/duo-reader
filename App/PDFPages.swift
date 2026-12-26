@@ -29,7 +29,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     /// third lifts the black to the colour of the paper. By day one is enough, and gives the paper its colour.
     private let negative = UIView(), tint = UIView(), lift = UIView()
     private var look = Look()
-    let view = UIView()
+    let view = Stand()
     private var drawn: [PDFAnnotation] = []
     private var spoken: PDFAnnotation?
     private var turned = false          // the page changed because you turned it
@@ -46,7 +46,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.displayDirection = .horizontal
         pdf.pageShadowsEnabled = false
         pdf.backgroundColor = .white
-        for v in [pdf, negative, tint, lift] { v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(v) }
+        for v in [pdf, negative, tint, lift] { v.frame = view.page.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.page.addSubview(v) }
         for (v, how) in [(negative, "differenceBlendMode"), (tint, "multiplyBlendMode"), (lift, "screenBlendMode")] { v.isUserInteractionEnabled = false; v.layer.compositingFilter = how }
         negative.backgroundColor = .white
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -103,7 +103,10 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         negative.isHidden = !look.night; lift.isHidden = !look.night
         pdf.overrideUserInterfaceStyle = .light
         if (self.look.stock, self.look.warmth) != (look.stock, look.warmth) || !placed { self.look = look; reader.map { paint($0.item.marks) } }
-        guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return }
+        let held = reader?.held?.mark
+        if self.sheet.screen != sheet.screen { pdf.clearSelection() }
+        defer { Task { pdf.layoutIfNeeded(); await reader?.settled(on: sheet.screen, holding: held) } }
+        guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return self.sheet = sheet }
         let current = pdf.currentPage.map { doc.index(for: $0) }
         let index = placed ? current : reader?.item.place.section
         self.sheet = sheet
@@ -164,6 +167,10 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func visible() async -> (section: Int, offset: Int, text: String) {
         let pages = pdf.visiblePages
         return (pages.first.flatMap { pdf.document?.index(for: $0) } ?? 0, 0, pages.compactMap(\.string).joined(separator: "\n"))
+    }
+    func box(_ p: Passage) async -> CGRect? {
+        guard let s = selection(p.section, p.start, p.end), let page = s.pages.first, pdf.visiblePages.contains(page) else { return nil }
+        return pdf.convert(s.bounds(for: page), from: page)
     }
     func say(_ section: Int, _ s: Sentence?) async {
         flashing = s != nil

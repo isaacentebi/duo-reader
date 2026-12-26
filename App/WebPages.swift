@@ -14,7 +14,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private weak var reader: Reader?
     private let web: WKWebView
     private let ear: Ear
-    let view = UIView()
+    let view = Stand()
     private var look = Look(), sheet = Sheet()
     private var opened = false
 
@@ -62,9 +62,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         (web, ear) = Self.one
         super.init()
         ear.pages = self
-        web.frame = view.bounds
+        web.frame = view.page.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(web)
+        view.page.addSubview(web)
         web.scrollView.delegate = self
         #if DEBUG
         // Try things on the live page: write JavaScript to tmp/try.js in the app's container, read tmp/try.out.
@@ -183,7 +183,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         func clean(_ web: WKWebView) {
             pages?.stopTurn()
             web.scrollView.isScrollEnabled = true
-            pages?.reader?.chosen = nil
+            pages?.reader?.unsettled()
             loaded = false; pages?.opened = false
             web.load(URLRequest(url: URL(string: "folio://app/reader.html")!))
         }
@@ -234,9 +234,18 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         guard ear.pages === self else { return }
         guard look != self.look || sheet != self.sheet || !opened else { return }
         stopTurn()
+        let held = reader?.held?.mark
+        if sheet.screen != self.sheet.screen { reader?.chosen = nil }
         (self.look, self.sheet) = (look, sheet)
         web.tintColor = UIColor(look.pick.color); web.backgroundColor = UIColor(look.paper.color)
-        Task { if opened { await js("await F.look(look)", ["look": style]); await number() } else { await openIfReady() } }
+        Task {
+            guard opened else { return await openIfReady() }
+            await js("await F.look(look)", ["look": style])
+            // Only the last word counts. A fold can bring several.
+            guard (look, sheet) == (self.look, self.sheet) else { return }
+            await reader?.settled(on: sheet.screen, holding: held)
+            await number()
+        }
     }
 
     private var study: Study?
@@ -246,7 +255,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         study?.end(); study = nil
         let new = reader.text.isEmpty
         if reader.numbered(for: shape), !new { return }
-        let mine = Study(in: view)
+        let mine = Study(in: view.page)
         study = mine
         defer { mine.end(); if study === mine { study = nil } }
         await mine.js("await F.study(book, look)", ["book": volume, "look": style])
@@ -274,11 +283,12 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private func openIfReady() async {
         guard let reader, ear.loaded, ear.pages === self, !opened, view.bounds.width > 0 else { return }
         opened = true
-        let item = reader.item
+        let item = reader.item, (look, sheet) = (look, sheet)
         await js("await F.open(book, place, look, marks)", [
             "book": volume,
             "place": ["section": item.place.section, "offset": item.place.offset], "look": style, "marks": encode(item.marks),
         ])
+        if (look, sheet) == (self.look, self.sheet) { await reader.settled(on: sheet.screen) }
         await reader.loaded()
         await number()
     }
@@ -318,6 +328,11 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func visible() async -> (section: Int, offset: Int, text: String) {
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]
         return ((r["section"] as? NSNumber)?.intValue ?? 0, (r["offset"] as? NSNumber)?.intValue ?? 0, r["text"] as? String ?? "")
+    }
+    func box(_ p: Passage) async -> CGRect? {
+        guard let r = await js("return F.box(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) as? [String: Any] else { return nil }
+        func d(_ k: String) -> Double { (r[k] as? NSNumber)?.doubleValue ?? 0 }
+        return CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))
     }
     func say(_ section: Int, _ s: Sentence?) async {
         await js("await F.say(s, a, b)", ["s": section, "a": s.map { $0.start as Any } ?? NSNull(), "b": s?.end ?? 0])
