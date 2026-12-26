@@ -72,7 +72,9 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard let reader, let page = pdf.currentPage, let doc = pdf.document else { return }
         let i = doc.index(for: page), n = page.numberOfCharacters
         guard (0..<count).contains(i) else { return }
-        reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: count, up: sheet.pages, turned: turned)
+        // PDFKit can land on the right page. Keep that bookmark, but number the spread from the left.
+        let first = i - i % sheet.pages
+        reader.arrived(section: i, offset: 0, end: n, length: n, col: first, cols: count, up: sheet.pages, turned: turned)
         turned = false
     }
 
