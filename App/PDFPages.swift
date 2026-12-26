@@ -145,7 +145,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         return CGColor(red: ink(r.r, over.r, under.r), green: ink(r.g, over.g, under.g), blue: ink(r.b, over.b, under.b), alpha: 1)
     }
     func hold(_: Bool) {}
-    func press(_: String?) {}
     func paint(_ marks: [Item.Mark]) {
         drawn.forEach { $0.page?.removeAnnotation($0) }
         drawn = marks.flatMap { draw($0.section, $0.start, $0.end, talk: $0.talk, id: $0.id) }

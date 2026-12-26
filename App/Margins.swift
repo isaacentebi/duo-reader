@@ -6,11 +6,13 @@ struct Foot: View {
     let reader: Reader, sheet: Sheet
     var body: some View {
         HStack(spacing: 0) { number(0); if sheet.pages == 2 { number(1) } }
-            // After a jump, the way back, until you turn the page.
+            // After a jump, the way back, until you turn the page. Or an answer that finished while you were reading on.
             .overlay(alignment: .trailing) {
-                if let back = reader.back {
-                    Button { reader.goBack() } label: { Text("Back to \(back.name)").font(.small).foregroundStyle(desk.look.ink.color).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press()).padding(.trailing, sheet.left).transition(.opacity)
+                Group {
+                    if reader.unread { Act(reader.companion.busy ? "Answering" : "Read the answer") { reader.open(about: reader.about) } }
+                    else if let back = reader.back { Act("Back to \(back.name)") { reader.goBack() } }
                 }
+                .padding(.trailing, sheet.left).transition(.opacity)
             }
     }
     private func number(_ side: Int) -> some View {
@@ -18,73 +20,64 @@ struct Foot: View {
     }
 }
 
-/// Touch the top of the page and it steps back. What you can do is said in its place, in words, with the whole book along
-/// the foot as one line.
-struct PageMenu: View {
+/// The menu, in the empty line above the page.
+struct TopMenu: View {
     @Environment(Desk.self) private var desk
-    let reader: Reader, sheet: Sheet, size: CGSize, spread: Bool
+    let reader: Reader, sheet: Sheet
     @Binding var panel: ReaderScreen.Panel?
     let close: () -> Void
-    @State private var spot: Double?            // where on the line you're looking
-
     var body: some View {
-        let low = size.height < 500, there = spot.map(reader.spot(at:)) ?? (reader.chapter, reader.number)
-        ZStack(alignment: .bottomLeading) {
-            desk.look.paper.color.opacity(0.965).contentShape(.rect).onTapGesture { withAnimation(Motion.touch) { reader.chrome = false } }
-            HStack(alignment: .bottom, spacing: 0) {
-                let words = low ? AnyLayout(HStackLayout(spacing: Gap.wide)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                words {
-                    Say("Library", action: close)
-                    Say("Contents") { panel = .contents }
-                    Say("Text") { panel = .look }
-                    Say("Listen") { withAnimation(Motion.touch) { reader.chrome = false }; reader.narrator.toggle() }
-                    Say(reader.companion.turns.isEmpty ? "Ask" : "Talk") { reader.open() }
-                }
-                .opacity(spot == nil ? 1 : 0.25).padding(.leading, sheet.left).frame(maxWidth: .infinity, alignment: .leading)
-                if spread { place(there).padding(.leading, sheet.left).padding(.trailing, sheet.left).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading) }
-            }
-            .padding(.bottom, 92)
-            if !spread { place(there).padding(.horizontal, sheet.left).padding(.trailing, sheet.clear).padding(.top, sheet.top - 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
-            Along(reader: reader, spot: $spot, now: spread ? size.width / 2 : 0, long: spread ? size.width / 2 - sheet.left : size.width - sheet.left).frame(height: 84)
+        HStack(spacing: sheet.pages == 2 ? 26 : 19) {
+            Act("Library", font: .text, action: close)
+            Act("Contents", font: .text) { panel = .contents }
+            Act("Text", font: .text) { panel = .look }
+            Act("Listen", font: .text) { withAnimation(Motion.touch) { reader.chrome = false }; reader.narrator.toggle() }
+            Act(reader.companion.turns.isEmpty ? "Ask" : "Chat", font: .text) { reader.open() }
+            Spacer(minLength: 0)
         }
-        .foregroundStyle(desk.look.ink.color)
-    }
-    private func place(_ there: (chapter: String, page: Int?)) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(there.chapter.replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1)  " }).font(.book(27)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            let page = there.page.map { p in reader.last.map { "\(p) of \($0)" } ?? "\(p)" } ?? "\(Int((spot ?? reader.item.progress) * 100))%"
-            Text(spot == nil && reader.item.kind != .pdf ? "\(page), \(reader.minutesLeft) min left\(reader.item.kind == .book ? " in this chapter" : "")" : page).font(.small).foregroundStyle(desk.look.faint.color).monospacedDigit().contentTransition(.identity)
-        }
+        .padding(.leading, sheet.left).padding(.trailing, sheet.left).frame(maxHeight: .infinity, alignment: sheet.pages == 2 ? .center : .bottom)
     }
 }
 
-/// The book as a line you can pull. You stay where you are, at the fold, and the book moves past you.
-private struct Along: View {
-    let reader: Reader
-    @Binding var spot: Double?
-    let now: Double, long: Double
-    @State private var from: Double?
+/// Below the page: how long is left, the book as a line you can run along, and the page you're on.
+struct FootMenu: View {
+    @Environment(Desk.self) private var desk
+    let reader: Reader, sheet: Sheet
+    @State private var spot: Double?
     @State private var joint = 0
     var body: some View {
-        let joints = reader.joints.filter { $0 > 0.004 && $0 < 0.996 }, at = spot ?? reader.item.progress
-        BookLine(progress: at, marks: reader.item.marks.map { let a = reader.along($0.section, $0.start); return a...max(a, reader.along($0.section, $0.end)) }, length: long, now: now, joints: joints.count < 60 ? joints : [], thick: spot == nil ? 4 : 8)
-            .animation(Motion.touch, value: spot == nil)
-            .frame(maxHeight: .infinity).contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                // Touch a place on the line and it comes to you; pull and the line follows your finger.
-                if from == nil { from = at; joint = joints.filter { $0 <= at }.count }
-                let to = min(1, max(0, from! - d.translation.width / long)), passed = joints.filter { $0 <= to }.count
-                if abs(d.translation.width) > 3 || spot != nil { spot = to }
-                if passed != joint { joint = passed; Feel.notch() }
-            }.onEnded { d in
-                let start = from ?? at
-                from = nil
-                let to = spot ?? min(1, max(0, start + (d.location.x - now) / long))
-                withAnimation(Motion.settle) { spot = to }
-                reader.leap { await reader.scrub(to: to); withAnimation(Motion.settle) { spot = nil } }
-            })
+        let at = spot ?? reader.item.progress, joints = reader.joints.filter { $0 > 0.004 && $0 < 0.996 }
+        HStack(spacing: Gap.room) {
+            if reader.item.kind != .pdf { Text("\(reader.minutesLeft) min left").fixedSize() }
+            GeometryReader { g in
+                let long = g.size.width
+                BookLine(progress: at, marks: reader.item.marks.map { let a = reader.along($0.section, $0.start); return a...max(a, reader.along($0.section, $0.end)) }, length: long, now: at * long, joints: joints.count < 60 ? joints : [], thick: 3)
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .leading) { Circle().fill(desk.look.ink.color).frame(width: spot == nil ? 13 : 19, height: spot == nil ? 13 : 19).position(x: at * long, y: g.size.height / 2).animation(Motion.touch, value: spot == nil) }
+                    .overlay(alignment: .topLeading) {
+                        if let spot {
+                            let there = reader.spot(at: spot)
+                            VStack(spacing: 0) { Text(there.chapter).font(.small).lineLimit(1); Text(there.page.map { "\($0)" } ?? "\(Int(spot * 100))%").font(.fine).opacity(0.7) }
+                                .foregroundStyle(desk.look.paper.color).padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: 280).fixedSize().background(desk.look.ink.color, in: .rect(cornerRadius: 16))
+                                .position(x: min(max(at * long, 70), long - 70), y: -30)
+                        }
+                    }
+                    .contentShape(.rect.inset(by: -10))
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                        let to = min(1, max(0, d.location.x / long)), passed = joints.filter { $0 <= to }.count
+                        if spot != nil, passed != joint { Feel.notch() }
+                        joint = passed; spot = to
+                    }.onEnded { _ in
+                        guard let to = spot else { return }
+                        reader.leap { await reader.scrub(to: to); spot = nil }
+                    })
+            }
+            .frame(height: 44)
             .accessibilityElement().accessibilityLabel("Place in book").accessibilityValue("\(Int(at * 100)) percent")
             .accessibilityAdjustableAction { d in reader.leap { await reader.scrub(to: min(1, max(0, reader.item.progress + (d == .increment ? 0.02 : -0.02)))) } }
+            Text(verbatim: reader.number.flatMap { n in reader.last.map { "\(n) of \($0)" } } ?? "\(Int(at * 100))%").fixedSize()
+        }
+        .font(.fine).monospacedDigit().foregroundStyle(desk.look.faint.color).padding(.horizontal, sheet.left)
     }
 }
 

@@ -12,7 +12,6 @@ protocol Pages: AnyObject {
     func visible() async -> (section: Int, offset: Int, text: String)
     func take() async -> Passage?       // the words you've chosen, letting go of them
     func hold(_ on: Bool)               // taps go to the controls, not the page
-    func press(_ id: String?)           // a highlight answering your finger
     func say(_ section: Int, _ sentence: Sentence?) async
 }
 
@@ -48,7 +47,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var numbers: Numbers?
     var ready = false
     var chrome = false { didSet { pages.hold(chrome || held != nil) } }
-    var held: Held? { didSet { pages.hold(chrome || held != nil); pages.press(held?.mark.id); if held == nil { Self.lowerKeyboard() } } }
+    var held: Held? { didSet { pages.hold(chrome || held != nil); if held == nil { Self.lowerKeyboard() } } }
     var plate: Plate?
     var chosen: CGRect?             // where the words you're choosing are
     var term: Term?
@@ -56,8 +55,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// Where you were before you jumped somewhere else, until you turn a page there.
     private(set) var back: (place: Item.Place, name: String)?
     var talking = false { didSet { if !talking { Self.lowerKeyboard() } } }     // the conversation is open
-    /// The conversation has been folded away. It waits in the fold until you've turned the page and it's said its piece.
-    var folded = false
+    /// You closed the conversation while an answer was being written, or haven't read it yet.
+    var unread = false
     /// A field that slides away while you're typing in it would leave its keyboard standing on the page.
     static func lowerKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     /// A passage being made into a picture to give away.
@@ -66,8 +65,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var picture: Picture?
     struct Note: Identifiable { let text, href: String; var at: CGPoint?; var id: String { text } }
     struct Picture: Identifiable { let id: URL; var from: CGRect? }
-    /// A highlight you've touched, or have just drawn, and where it is on the screen.
-    struct Held: Equatable { var mark: Item.Mark, at: CGRect, new = false }
+    /// A highlight you've touched, and where it is on the screen.
+    struct Held: Equatable { var mark: Item.Mark, at: CGRect }
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
     private(set) var about: CGRect?
     /// Pages that aren't in the file: the title page the first time, the last page at the end.
@@ -123,7 +122,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     // MARK: Where you are
 
     func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false) {
-        if byHand, back != nil || folded && !companion.busy { withAnimation(Motion.touch) { back = nil; if !companion.busy { folded = false } } }
+        if byHand, back != nil { withAnimation(Motion.touch) { back = nil } }
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
             // Learn your pace from real page turns, ignoring skims and coffee breaks.
@@ -222,13 +221,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         guard let mark = item.marks.first(where: { $0.id == id }) else { return }
         withAnimation(Motion.settle) { held = .init(mark: mark, at: spot) }
     }
-    /// You've drawn along some words, or moved an end of a highlight that was standing.
-    func drew(_ p: Passage, at spot: CGRect, moving id: String?) {
-        if let id, let i = item.marks.firstIndex(where: { $0.id == id }) { (item.marks[i].start, item.marks[i].end, item.marks[i].text) = (p.start, p.end, p.text); pages.paint(item.marks); library.save(record) }
-        else { mark(p, talk: false) }
-        guard let mark = item.marks.first(where: { $0.section == p.section && $0.start == p.start && $0.end == p.end }) else { return }
-        withAnimation(Motion.settle) { chrome = false; held = .init(mark: mark, at: spot, new: id == nil) }
-    }
     /// You've reached the end.
     func finished() {
         if item.finished == nil { item.finished = .now; library.keep(record) }
@@ -294,10 +286,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     func open(about spot: CGRect? = nil) {
         about = spot
-        withAnimation(Motion.carry) { talking = true; folded = false; chrome = false; held = nil }
+        withAnimation(Motion.carry) { talking = true; unread = false; chrome = false; held = nil }
     }
-    /// Puts the conversation away in the fold.
-    func fold() { companion.voice.stop(); withAnimation(Motion.carry) { talking = false; folded = true } }
+    /// Puts the conversation away. An answer still being written goes on, and says so at the foot of the page.
+    func shut() { companion.voice.stop(); withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
 
     /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
     func mark(_ p: Passage, talk: Bool) {

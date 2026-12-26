@@ -32,31 +32,29 @@ struct ReaderScreen: View {
                 PageHost(pages: reader.pages, look: desk.look, sheet: sheet)
                     .frame(width: page.width, height: page.height)
                     .opacity(reader.ready && reader.plate == nil ? 1 : 0).animation(Motion.settle, value: reader.ready)
-                Group {
-                    if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width).offset(x: wide ? half : 0) } else { Foot(reader: reader, sheet: sheet) }
+                ZStack {
+                    if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width).frame(maxWidth: .infinity, alignment: .trailing) }
+                    else if reader.chrome { FootMenu(reader: reader, sheet: sheet).transition(.opacity) } else { Foot(reader: reader, sheet: sheet).transition(.opacity) }
                 }
                 .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(reader.ready && reader.plate == nil ? 1 : 0)
-                if let held = reader.held {
-                    MarkWords(reader: reader, held: held, size: page, sheet: sheet, spread: wide, keyboard: keyboard).id(held.mark.id).transition(.opacity.animation(Motion.settle))
-                }
-                if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen, page: page, above: true)).transition(.opacity) }
-                if reader.chrome { PageMenu(reader: reader, sheet: sheet, size: page, spread: wide, panel: $panel, close: close).frame(width: page.width, height: page.height).transition(.opacity.animation(Motion.settle)) }
+                if reader.chrome { TopMenu(reader: reader, sheet: sheet, panel: $panel, close: close).frame(width: page.width, height: sheet.top).transition(.opacity) }
+                if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen, page: page, above: true, halves: wide)).transition(.opacity) }
+                if let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: page.height - keyboard), above: true, halves: wide)).transition(.opacity) }
                 if let plate = reader.plate {
                     Group { if plate == .title { TitlePlate(item: reader.item, sheet: sheet) } else { EndPlate(reader: reader, sheet: sheet) } }
                         .frame(width: page.width, height: page.height).contentShape(.rect)
                         .onTapGesture { withAnimation(Motion.settle) { reader.plate = nil } }
                         .gesture(Pull { _ in withAnimation(Motion.settle) { reader.plate = nil } })
-                        .overlay(alignment: .bottomLeading) { Say("Library", action: close).padding(.leading, sheet.left).padding(.bottom, 24) }
+                        .overlay(alignment: .bottomLeading) { Act("Library", font: .text, action: close).padding(.leading, sheet.left).padding(.bottom, 20) }
                         .transition(.opacity)
                 }
                 if laptop {
                     TalkView(reader: reader, sheet: sheet, beside: false, laid: true).padding(.bottom, keyboard).frame(width: size.width, height: size.height - seam).background { Ground() }.offset(y: seam)
                 } else if reader.talking {
                     let part = CGSize(width: wide ? half : size.width, height: size.height)
-                    Uncover(from: left ? .trailing : .leading, size: part, close: reader.fold) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.frame(width: size.width, alignment: wide && !left ? .trailing : .leading)
+                    Uncover(from: left ? .trailing : .leading, size: part, close: reader.shut) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.frame(width: size.width, alignment: wide && !left ? .trailing : .leading)
                         .zIndex(1)
                 }
-                if !laptop, reader.talking || reader.folded { InTheFold(reader: reader).position(x: wide ? half : 2, y: size.height / 2).transition(.opacity).zIndex(2) }
             }
             .ignoresSafeArea()
         }
@@ -97,12 +95,14 @@ struct ReaderScreen: View {
 struct Beside: ViewModifier {
     let spot: CGRect, page: CGSize
     var above = false               // prefer to sit over it
+    var halves = false              // keep to its own side of the fold
     @State private var size = CGSize(width: 332, height: 130)
     func body(content: Content) -> some View {
         let over = spot.minY - 14 - size.height > 8, under = spot.maxY + 16 + size.height < page.height - 12
         let below = above ? !over && under : under
+        let from = halves && spot.midX > page.width / 2 ? page.width / 2 : 0, to = halves && from == 0 ? page.width / 2 : page.width
         content.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .position(x: min(max(spot.midX, size.width / 2 + 14), page.width - size.width / 2 - 14),
+            .position(x: min(max(spot.midX, from + size.width / 2 + 14), to - size.width / 2 - 14),
                       y: below ? spot.maxY + 16 + size.height / 2 : over ? spot.minY - 14 - size.height / 2 : page.height - size.height / 2 - 14)
     }
 }
@@ -111,23 +111,4 @@ private struct PageHost: UIViewRepresentable {
     let pages: any Pages, look: Look, sheet: Sheet
     func makeUIView(context _: Context) -> UIView { pages.view }
     func updateUIView(_: UIView, context _: Context) { Task { pages.arrange(look, sheet) } }
-}
-
-/// The conversation, folded away: a line in the fold, where the phone itself folds. Touch it and it opens; touch it again
-/// and it's gone. It breathes while an answer is being written, and is red once there's one you haven't seen.
-struct InTheFold: View {
-    @Environment(Desk.self) private var desk
-    let reader: Reader
-    @State private var breath = false
-    @State private var waiting = false
-    var body: some View {
-        let busy = reader.companion.busy && !reader.talking
-        Button { reader.talking ? reader.fold() : reader.open(about: reader.about) } label: {
-            Rectangle().fill(waiting && !reader.talking ? desk.look.rubric.color : desk.look.ink.color).frame(width: 4, height: busy && breath ? 104 : 64)
-                .animation(busy ? .easeInOut(duration: 0.8).repeatForever() : Motion.settle, value: breath && busy).frame(width: 44, height: 120).contentShape(.rect)
-        }
-        .buttonStyle(Press()).accessibilityLabel(reader.talking ? "Fold the conversation away" : "Open the conversation")
-        .onChange(of: busy, initial: true) { was, now in if now { breath = true; waiting = true } else { breath = false } }
-        .onChange(of: reader.talking) { if reader.talking { waiting = false } }
-    }
 }

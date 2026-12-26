@@ -218,14 +218,6 @@ struct Slip: ViewModifier {
     func body(content: Content) -> some View { content.background(desk.look.paper.color) }
 }
 
-/// Something you can do, said large. The page has stepped back to make room for it.
-struct Say: View {
-    @Environment(Desk.self) private var desk
-    let words: String, action: () -> Void
-    init(_ words: String, action: @escaping () -> Void) { self.words = words; self.action = action }
-    var body: some View { Button(action: action) { Text(words).font(.book(27)).foregroundStyle(desk.look.ink.color).lineLimit(1).fixedSize().frame(minHeight: 46).contentShape(.rect.inset(by: -6)) }.buttonStyle(Press()) }
-}
-
 /// A book, drawn as what it is: one long line of words. Black is what you've read, red is what you marked, and `now` is
 /// where the fold is. What's behind you lies to the left of it and what's ahead to the right.
 struct BookLine: View {

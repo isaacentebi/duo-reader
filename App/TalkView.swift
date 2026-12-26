@@ -56,7 +56,7 @@ struct TalkView: View {
     }
 
     private func jump(_ passage: Passage) {
-        if !beside, !laid { reader.fold() }
+        if !beside, !laid { reader.shut() }
         reader.leap { await reader.pages.flash(passage) }
     }
 
@@ -71,7 +71,7 @@ struct TalkView: View {
             } else {
                 if !companion.turns.isEmpty { Act("Start over", quiet: true) { withAnimation(Motion.settle) { leaving = true } } }
                 Spacer()
-                if !laid { Act("Hide", quiet: true) { reader.fold() } }
+                if !laid { Act("Close", quiet: true) { reader.shut() } }
             }
         }
         .clearOfCamera().padding(.leading, margins.0).padding(.trailing, margins.1).frame(height: 44).padding(.top, laid ? 10 : 2)
@@ -136,7 +136,7 @@ struct TalkView: View {
                     ZStack(alignment: .top) {
                         // Room under the newest question, so it can sit at the top while its answer is written below it.
                         if last { Color.clear.containerRelativeFrame(.vertical) }
-                        ExchangeView(exchange: e, last: last, reader: reader, finder: finder, line: line, bare: beside && last, settings: { withAnimation(Motion.settle) { settings = true } }, jump: jump, ask: ask)
+                        ExchangeView(exchange: e, last: last, reader: reader, finder: finder, line: line, settings: { withAnimation(Motion.settle) { settings = true } }, jump: jump, ask: ask)
                             .padding(.bottom, last ? line : line * 2)
                     }
                 }
@@ -263,7 +263,7 @@ struct Wrapped: Layout {
 /// A question and its answer. The book speaks in red.
 private struct ExchangeView: View {
     @Environment(Desk.self) private var desk
-    let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?, line: Double, bare: Bool
+    let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?, line: Double
     let settings: () -> Void, jump: (Passage) -> Void, ask: (String) -> Void
 
     private var companion: Companion { reader.companion }
@@ -271,12 +271,11 @@ private struct ExchangeView: View {
     var body: some View {
         let q = exchange.question, a = exchange.answer, live = last && companion.busy
         VStack(alignment: .leading, spacing: 0) {
-            // The words themselves, unless they're right there across the fold.
-            if let p = q.passage, !bare {
+            if let p = q.passage {
                 Button { jump(p) } label: { Quoted(p.text, lines: 4).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
                     .buttonStyle(Press()).accessibilityHint("Goes to this place in the book").padding(.bottom, line)
             }
-            if q.text != Companion.explain { Text(q.text).font(.book(26)).lineHeight(.exact(points: 32)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, line) }
+            if q.text != Companion.explain { Text(q.text).font(Font(desk.look.type(bold: true))).lineHeight(.exact(points: line)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, line) }
             if live || a?.text.isEmpty == false { Answer(text: a?.text ?? "", live: live, companion: companion, finder: finder, line: line, jump: jump) }
             if !live {
                 if a == nil, Accounts.shared.brain == nil {

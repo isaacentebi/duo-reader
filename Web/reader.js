@@ -825,23 +825,22 @@ F.link = async href => {
 
 // Marking turns the words to red ink. It soaks in from the first letter to the last, a few letters still damp at its edge,
 // and drains away again when you take the mark off.
-let pressed = null, saying = null, found = null
+let saying = null, found = null
 const soaking = new Map()     // mark -> how far the red has got
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), SOFT = 9
 
 F.marks = m => {
   const old = new Set(marks.map(k => k.id)), now = new Set(m.map(k => k.id))
-  const fresh = old.size || m.length === 1 ? m.filter(k => !old.has(k.id) && k.section === here.section && !marks.some(p => p.id === 'pen' && p.start === k.start && p.end === k.end)) : []
-  const gone = marks.filter(k => k.id !== 'pen' && !now.has(k.id) && k.section === here.section)
+  const fresh = old.size || m.length === 1 ? m.filter(k => !old.has(k.id) && !k.talk && k.section === here.section) : []
+  const gone = marks.filter(k => !now.has(k.id) && !k.talk && k.section === here.section)
   marks = m
   for (const k of fresh) if (!calm.matches) soak(k)
   paint()
   if (gone.length && !calm.matches) drain(gone)
 }
-F.press = id => { pressed = id; step() }
 
 function soak(m) {
-  const began = performance.now(), far = m.end - m.start + SOFT * 2, speed = Math.max(170, far / .85)
+  const began = performance.now(), far = m.end - m.start + SOFT * 2, speed = Math.max(170, far / .4)
   soaking.set(m.id, m.start)
   const step = () => {
     const t = (performance.now() - began) / 1000 * speed
@@ -860,11 +859,11 @@ function drain(gone) {
   setTimeout(() => CSS.highlights.delete('faint'), 170)
 }
 
-// Touch a mark, or arrive at a passage, and the rest of the page steps back to leave those words standing. While the book is
+// Arrive at a passage and the rest of the page steps back for a moment to leave those words standing. While the book is
 // read aloud it steps back half as far around each sentence, so you can still read ahead.
 const BACK = 5
 let back = 0, stood = null, stepping = false
-const standing = () => marks.find(m => m.id === pressed) ?? found ?? saying
+const standing = () => found ?? saying
 
 function step() {
   stood = standing() ?? stood
@@ -890,7 +889,7 @@ function rest() {
   // Everything on the page but the words left standing.
   const away = (to, a, b) => { for (const [x, y] of [[a, Math.min(b, stood.start)], [Math.max(a, stood.end), b]]) if (y > x) to.push(range(s, x, y)) }
   let at = from
-  for (const m of marks.filter(m => m.section === s.i && m.end > from && m.start < to).sort((a, b) => a.start - b.start)) {
+  for (const m of marks.filter(m => m.section === s.i && !m.talk && m.end > from && m.start < to).sort((a, b) => a.start - b.start)) {
     away(ink, at, m.start); away(red, Math.max(at, m.start), Math.min(to, m.end))
     at = Math.max(at, m.end)
   }
@@ -914,7 +913,7 @@ function rub() {
   for (const s of reach()) {
     for (const l of s.flow.querySelectorAll('.l.red')) l.classList.remove('red')
     for (const m of marks) {
-      if (m.section !== s.i) continue
+      if (m.section !== s.i || m.talk) continue
       const at = soaking.get(m.id) ?? m.end + SOFT * 2, a = Math.max(m.start, Math.min(m.end, at - SOFT * 2)), b = Math.max(m.start, Math.min(m.end, at - SOFT)), c = Math.min(m.end, at)
       if (a > m.start) dry.push(range(s, m.start, a))
       if (b > a) damp.push(range(s, a, b))
@@ -986,6 +985,15 @@ F.flash = async (i, start, end) => {
   return show(i, { offset: start })
 }
 
+F.selection = async () => {
+  const sel = getSelection()
+  if (!sel.rangeCount || sel.isCollapsed) return null
+  const s = await section(here.section), r = sel.getRangeAt(0), start = offsetOf(s, r.startContainer, r.startOffset), end = s.flow.contains(r.endContainer) ? offsetOf(s, r.endContainer, r.endOffset) : s.length
+  const out = { section: here.section, start, end, text: words(s).slice(start, end).trim() }
+  sel.removeAllRanges()
+  return out
+}
+
 F.visible = async () => {
   const s = await section(here.section), start = firstIn(s, here.col), end = firstIn(s, here.col + up)
   return { section: here.section, offset: start, text: words(s).slice(start, end).trim() }
@@ -1030,75 +1038,39 @@ function said(el) {
   return el ? read(el).replace(/\s+/g, ' ').trim() : ''
 }
 
-// Rest a finger on a word and it turns red; draw it along and the red follows, word by word. Lift it and that's a highlight.
-// While one is standing, take hold of either end to move it.
-let pen = null, resting = 0, lifted = 0, down = null
-const letter = /[\p{L}\p{N}\p{M}’'\-]/u
-
-function wordAt(x, y) {
-  const at = document.caretRangeFromPoint(x, y), s = ready.get(+at?.startContainer.parentElement?.closest('.section')?.dataset.section)
-  if (!s || at.startContainer.nodeType !== 3 || !s.starts.has(at.startContainer)) return null
-  const t = s.text ??= words(s), o = Math.min(offsetOf(s, at.startContainer, at.startOffset), t.length - 1)
-  let a = o, b = o
-  if (!letter.test(t[a] ?? '') && letter.test(t[a - 1] ?? '')) a = b = a - 1
-  while (a > 0 && letter.test(t[a - 1])) a--
-  while (b < t.length && letter.test(t[b])) b++
-  return b > a ? { s, a, b } : null
-}
-function draw(x, y) {
-  const w = wordAt(x, y)
-  if (!w || w.s !== pen.s) return
-  const start = Math.min(pen.a, w.a), end = Math.max(pen.b, w.b)
-  if (pen.mark && start === pen.mark.start && end === pen.mark.end) return
-  pen.mark = { id: 'pen', section: pen.s.i, start, end, talk: false, tie: false }
-  marks = [...marks.filter(m => m.id !== 'pen' && m.id !== pen.was), pen.mark]
-  if (pen.was) stood = pen.mark
-  rub(); if (back) rest()
-}
 const box = (s, m) => {
   const f = s.flow.getBoundingClientRect(), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth + 1)
   const top = Math.min(...on.map(b => b.y - b.h / 2)), bottom = Math.max(...on.map(b => b.y + b.h / 2)), left = Math.min(...on.map(b => b.l)), right = Math.max(...on.map(b => b.r))
   return { x: f.left + left, y: f.top + top, w: right - left, h: bottom - top }
 }
 
-document.addEventListener('touchstart', e => {
-  clearTimeout(resting)
-  const t = e.touches[0]
-  down = { x: t.clientX, y: t.clientY }
-  if (e.touches.length > 1) return
-  const m = marks.find(m => m.id === pressed), s = m && ready.get(m.section)
-  if (s) {
-    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end)
-    const near = (x, y) => Math.hypot(t.clientX - f.left - x, t.clientY - f.top - y) < 34
-    const end = near(l.at(-1).r, l.at(-1).y), start = !end && near(l[0].l, l[0].y)
-    // The end you didn't take stays where it is.
-    if (start || end) { const w = start ? { a: m.end - 1, b: m.end } : { a: m.start, b: m.start + 1 }; pen = { s, ...w, was: m.id, mark: null }; return }
-  }
-  if (held) return
-  resting = setTimeout(() => {
-    const w = wordAt(down.x, down.y)
-    // It has to be on the words, not in the space beside them.
-    if (!w || ![...range(w.s, w.a, w.b).getClientRects()].some(b => down.x > b.left - 14 && down.x < b.right + 14 && down.y > b.top - 8 && down.y < b.bottom + 8)) return
-    pen = w
-    post('pen')
-    draw(down.x, down.y)
-  }, 190)
-}, { passive: true })
-document.addEventListener('touchmove', e => {
-  const t = e.touches[0]
-  if (pen) { e.preventDefault(); return draw(t.clientX, t.clientY) }
-  if (Math.hypot(t.clientX - down.x, t.clientY - down.y) > 9) clearTimeout(resting)
-}, { passive: false })
-for (const over of ['touchend', 'touchcancel']) document.addEventListener(over, () => {
-  clearTimeout(resting)
-  if (!pen) return
-  const { s, mark, was } = pen
-  pen = null; lifted = performance.now()
-  if (mark) post('drawn', { section: s.i, start: mark.start, end: mark.end, text: (s.text ??= words(s)).slice(mark.start, mark.end), was: was ?? '', ...box(s, mark) })
+// Words are being chosen. As soon as they stop changing, say where they are, so what you can do with them can appear beside them.
+let choosing = 0
+document.addEventListener('selectionchange', () => {
+  const sel = getSelection(), on = !sel.isCollapsed && !!sel.toString().trim()
+  clearTimeout(choosing)
+  post('selecting', { on })
+  if (!on) return
+  choosing = setTimeout(() => {
+    if (getSelection().isCollapsed) return
+    const boxes = [...getSelection().getRangeAt(0).getClientRects()].filter(b => b.width > 1 && b.right > 0 && b.left < innerWidth)
+    if (!boxes.length) return
+    const x = Math.min(...boxes.map(b => b.left)), y = Math.min(...boxes.map(b => b.top)), r = Math.max(...boxes.map(b => b.right)), b = Math.max(...boxes.map(b => b.bottom))
+    post('chosen', { x, y, w: r - x, h: b - y })
+  }, 120)
 })
 
+document.addEventListener('copy', async e => {
+  const s = await section(here.section), r = getSelection().getRangeAt(0)
+  post('copy', { text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
+})
+
+// Touching away from chosen words only lets go of them. (By the time a click arrives they're already let go.)
+let chosen = false
+document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
+
 document.addEventListener('click', async e => {
-  if (performance.now() - lifted < 400) return
+  if (chosen || !getSelection().isCollapsed) { chosen = false; return }
   const s = ready.get(here.section)
   if (!s) return
   const note = e.target.closest('.ltx_note_mark')

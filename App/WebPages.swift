@@ -2,6 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+/// The page. Choosing words brings up our own bar, not the system's bubble, which hides the lines you're reading.
+final class PageView: WKWebView {
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if builder.system == .context { builder.replaceChildren(ofMenu: .root) { _ in [] } }
+    }
+}
+
 final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDelegate {
     private weak var reader: Reader?
     private let web: WKWebView
@@ -22,10 +30,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private static func make() -> (WKWebView, Ear) {
         let setup = WKWebViewConfiguration(), ear = Ear()
         setup.setURLSchemeHandler(Shelf(), forURLScheme: "folio")
-        setup.preferences.isTextInteractionEnabled = false      // you draw on this page with your finger; no blue handles
         setup.userContentController.add(ear, name: "folio")
         setup.userContentController.addScriptMessageHandler(Hyphenator(), contentWorld: .page, name: "hyphens")
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
+        let web = PageView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
         // The iPhone's own scrolling: the real page under the finger, at the full speed of the glass. Only the landing is ours.
         web.scrollView.delaysContentTouches = false       // a finger on a word is felt at once (and UIKit crashes on the outer screen without it)
         web.scrollView.showsHorizontalScrollIndicator = false; web.scrollView.showsVerticalScrollIndicator = false
@@ -162,14 +169,21 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "jump": let to = s("href"); reader.leap { await self.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
-        case "pen": Feel.mark(); withAnimation(Motion.touch) { reader.chrome = false; reader.folded = false }
-        case "drawn": reader.drew(.init(section: n("section"), start: n("start"), end: n("end"), text: s("text")), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")), moving: s("was").isEmpty ? nil : s("was"))
+        case "selecting":
+            web.scrollView.isScrollEnabled = m["on"] as? Bool != true        // the page keeps still while you choose
+            if reader.chosen != nil { withAnimation(Motion.touch) { reader.chosen = nil } }
+        case "chosen": withAnimation(Motion.touch) { reader.held = nil; reader.chrome = false; reader.chosen = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")) }
+        case "copy": UIPasteboard.general.string = s("text")
         case "mark": reader.pick(s("id"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         default: break
         }
     }
 
-    func take() async -> Passage? { nil }       // words are drawn on this page, not chosen
+    func take() async -> Passage? {
+        guard let r = await js("return await F.selection()") as? [String: Any], let text = r["text"] as? String, !text.isEmpty else { return nil }
+        func n(_ k: String) -> Int { (r[k] as? NSNumber)?.intValue ?? 0 }
+        return Passage(section: n("section"), start: n("start"), end: n("end"), text: text)
+    }
 
     // MARK: Pages
 
@@ -235,7 +249,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
 
     func turn(_ forward: Bool) async { await js(forward ? "flip(true)" : "flip(false)") }
     func hold(_ on: Bool) { Task { await js("F.hold(on)", ["on": on]) } }
-    func press(_ id: String?) { Task { await js("F.press(id)", ["id": id ?? NSNull()]) } }
     func go(_ section: Int, _ offset: Int) async { await js("await F.go(s, o)", ["s": section, "o": offset]) }
     func go(_ h: Item.Heading) async {
         guard let anchor = h.anchor else { return await go(h.section, h.offset) }
@@ -245,7 +258,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
     func flash(_ p: Passage) async { await js("await F.flash(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) }
     func paint(_ marks: [Item.Mark]) { Task { await js("F.marks(m)", ["m": encode(marks)]) } }
-    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk || $0.asked == true, "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
+    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "talk": $0.talk, "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
 
     func visible() async -> (section: Int, offset: Int, text: String) {
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]
