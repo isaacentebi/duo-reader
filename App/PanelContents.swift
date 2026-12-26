@@ -100,7 +100,8 @@ private struct Printed: View {
             }
             .contentMargins(.top, Gap.step, for: .scrollContent).soft(top: Gap.step).scrollIndicators(.hidden)
             // A fold changes how many numbers fit on each line. Find the chapter, not the middle of its grid.
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            // Only its width: drawn up taller, it stays wherever you've scrolled to.
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { _ in
                 guard let k = rows.firstIndex(where: { $0.has(here) }) else { return }
                 let row = rows[k]
                 if k > 6 { scroll.scrollTo(row.id, anchor: .center) }

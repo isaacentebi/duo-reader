@@ -82,7 +82,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard i >= 0, let n = doc.page(at: i)?.numberOfCharacters else { return }
         // PDFKit can land on the right page. Keep that bookmark, but number the spread from the left.
         let first = i - i % sheet.pages
-        guard reader.item.place.section != i || reader.up != sheet.pages || reader.cols != count else { return }
+        guard reflow || reader.item.place.section != i || reader.up != sheet.pages || reader.cols != count else { return }
         reader.arrived(section: i, offset: 0, end: n, length: n, col: first, cols: count, up: sheet.pages, turned: turned, reflow: reflow)
         turned = false
     }
@@ -156,7 +156,12 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         return page.selection(for: NSRange(location: start, length: end - start))
     }
     func turn(_ forward: Bool) async { turned = true; forward ? pdf.goToNextPage(nil) : pdf.goToPreviousPage(nil) }
-    func go(_ section: Int, _: Int) async { if (0..<count).contains(section) { pdf.document?.page(at: section).map(pdf.go(to:)) } }
+    func go(_ section: Int, _: Int) async {
+        guard (0..<count).contains(section), let page = pdf.document?.page(at: section) else { return }
+        pdf.go(to: page)
+        // You've arrived once the place says so, or the way back is never offered.
+        await Task { moved() }.value
+    }
     func go(_ heading: Item.Heading) async { await go(heading.section, 0) }
     func flash(_ p: Passage) async {
         await go(p.section, p.start)
