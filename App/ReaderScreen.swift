@@ -53,7 +53,7 @@ struct ReaderScreen: View {
                     TalkView(reader: reader, sheet: sheet, beside: false, laid: true).padding(.bottom, keyboard).frame(width: size.width, height: size.height - seam).background { Ground() }.offset(y: seam)
                 } else if reader.talking {
                     let part = CGSize(width: wide ? half : size.width, height: size.height)
-                    Uncover(from: left ? .trailing : .leading, size: part, close: reader.fold) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.offset(x: wide && !left ? half : 0)
+                    Uncover(from: left ? .trailing : .leading, size: part, close: reader.fold) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.frame(width: size.width, alignment: wide && !left ? .trailing : .leading)
                 }
                 if !laptop, reader.talking || reader.folded { InTheFold(reader: reader).position(x: wide ? half : 2, y: size.height / 2).transition(.opacity) }
             }
