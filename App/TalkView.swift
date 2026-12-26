@@ -3,7 +3,6 @@ import SwiftUI
 /// The conversation: what you asked, and a short answer, across the fold from the words it's about.
 struct TalkView: View {
     @Environment(Desk.self) private var desk
-    @Environment(\.scenePhase) private var phase
     let reader: Reader, sheet: Sheet
     /// The words it's about can be seen beside it.
     let beside: Bool
@@ -12,7 +11,16 @@ struct TalkView: View {
     @State private var settings = false
     @State private var leaving = false              // asked to start over, and not yet sure
     @State private var finder: Finder?
-    @State private var position = ScrollPosition(idType: String.self)
+    @State private var position: ScrollPosition
+
+    init(reader: Reader, sheet: Sheet, beside: Bool, laid: Bool = false) {
+        self.reader = reader
+        self.sheet = sheet
+        self.beside = beside
+        self.laid = laid
+        let id = reader.companion.turns.last(where: \.you)?.id
+        _position = State(initialValue: id.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: String.self))
+    }
     @FocusState private var typing: Bool
 
     private var companion: Companion { reader.companion }
@@ -47,7 +55,7 @@ struct TalkView: View {
         .contentShape(.rect)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
-        .onAppear { voice.said = { [weak companion] in companion?.ask($0, aloud: true) } }
+        .onAppear { voice.said = { [weak reader] in reader?.companion.ask($0, aloud: true) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
         .onChange(of: Accounts.shared.brain == nil) { _, alone in
             // Whatever you asked before there was anyone to ask is answered now.
@@ -149,31 +157,13 @@ struct TalkView: View {
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         .soft(top: Self.fade, bottom: Self.fade)
         .padding(.top, head - Self.fade)
-        .task { if companion.showing == nil, let id = all.last?.id { await go(to: id) } }
-        // While you're away the system photographs the app at other sizes, which loses the place.
-        .onChange(of: phase) { if phase == .active, let id = all.last?.id { Task { await go(to: id) } } }
-        // The page moves when you ask something, and never otherwise. The newest question has a whole page to itself, so its
-        // top is where the conversation ends.
+        // The question stays put while its answer grows. Never aim at the moving bottom of the answer.
         .onChange(of: companion.asked) {
-            Task {
-                // Aim, and aim again once everything has been measured. It's one movement: a spring only bends towards a new end.
-                for wait in [20, 100, 200] { try? await Task.sleep(for: .milliseconds(wait)); withAnimation(Motion.carry) { position.scrollTo(edge: .bottom) } }
-                // Then hold on to the question, not to the end, or the page would run after the answer as it grows.
-                try? await Task.sleep(for: .milliseconds(400))
-                if !position.isPositionedByUser, let id = companion.exchanges.last?.id { position.scrollTo(id: id, anchor: .top) }
-            }
+            if let id = all.last?.id { withAnimation(Motion.carry) { position.scrollTo(id: id, anchor: .top) } }
         }
         .onChange(of: companion.showing, initial: true) {
-            guard let turn = companion.showing, let id = companion.exchanges.first(where: { $0.id == turn || $0.answer?.id == turn })?.id else { return }
+            guard let turn = companion.showing, let id = all.first(where: { $0.id == turn || $0.answer?.id == turn })?.id else { return }
             companion.showing = nil
-            Task { await go(to: id) }
-        }
-    }
-    /// Places far away are only guessed at until they're drawn, and a sheet is still rising, so look again until it's still.
-    private func go(to id: String) async {
-        for wait in [0, 30, 100, 300] {
-            try? await Task.sleep(for: .milliseconds(wait))
-            if Task.isCancelled || position.isPositionedByUser { return }
             position.scrollTo(id: id, anchor: .top)
         }
     }
