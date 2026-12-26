@@ -140,6 +140,7 @@ async function section(i, calm = false) {
 async function compose(was) {
   const flow = was.flow.cloneNode(false), s = { ...was, flow }
   flow.style.cssText = ''
+  flow.classList.remove('whole')
   flow.classList.add('draft')
   flow.append(s.clean.cloneNode(true))
   s.el.append(flow)
@@ -161,6 +162,8 @@ async function compose(was) {
   s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
   s.hyphens = [...flow.querySelectorAll('.l.hy')].map(line => { const n = walk(line).nodes.at(-1)?.node; return { line, at: (s.starts.get(n) ?? 0) + (n?.length ?? 0) } })
   s.cols = Math.max(1, Math.min(printed(s), Math.round((flow.scrollWidth + gap()) / stride())))
+  flow.style.setProperty('--n', screens(s) * up)
+  flow.classList.add('whole')
   was.flow.remove()
   flow.classList.remove('draft')
   Object.assign(was, s)
@@ -591,7 +594,7 @@ function columnOf(s, node, at) {
   r.setStart(node, at); r.setEnd(node, Math.min(at + 1, node.length))
   const box = r.getClientRects()[0]
   if (!box || (!box.width && !box.height)) return null
-  const col = Math.floor((box.left - s.flow.getBoundingClientRect().left + 2) / stride())
+  const col = Math.floor((box.left - corner(s).left + 2) / stride())
   return col < 0 ? null : col       // some headings are hidden far off the page
 }
 
@@ -631,6 +634,11 @@ function offsetOf(s, node, o) {
 // Where each chapter lies along the strip. The one you're in, and those either side of it, once they're ready. Nothing on
 // the strip ever moves while you're on it; after a jump it starts again from the middle.
 const placed = new Map(), MIDDLE = 300, LONG = 900
+// Where the first line of a chapter's first page begins. (Its box takes in the margins.)
+function corner(s) {
+  const b = s.flow.getBoundingClientRect(), of = getComputedStyle(s.flow)
+  return { left: b.left + parseFloat(of.paddingLeft), top: b.top + parseFloat(of.paddingTop) }
+}
 const screen_ = () => up * stride(), screens = s => Math.ceil(s.cols / up)
 
 function lay(s, at) {
@@ -928,7 +936,7 @@ function rub() {
 
 // The lines a passage covers, measured from the corner of the first page of the chapter.
 function linesOf(s, start, end) {
-  const L = parseFloat(root.style.getPropertyValue('--line')), f = s.flow.getBoundingClientRect(), wide = stride(), lines = new Map(), r = document.createRange()
+  const L = parseFloat(root.style.getPropertyValue('--line')), f = corner(s), wide = stride(), lines = new Map(), r = document.createRange()
   for (let i = nodeIndex(s, start); i < s.nodes.length; i++) {
     const { node, at } = s.nodes[i]
     if (at >= end) break
@@ -985,17 +993,23 @@ F.flash = async (i, start, end) => {
   return show(i, { offset: start })
 }
 
-F.selection = highlighting => {
+// The words you've chosen, as places in the chapter.
+function picked(s) {
   const sel = getSelection()
-  if (!sel.rangeCount || sel.isCollapsed) return null
-  const s = ready.get(here.section)
-  if (!s) return null
-  const r = sel.getRangeAt(0), start = offsetOf(s, r.startContainer, r.startOffset), end = s.flow.contains(r.endContainer) ? offsetOf(s, r.endContainer, r.endOffset) : s.length
-  const out = { section: here.section, start, end, text: words(s).slice(start, end).trim() }
+  if (sel.isCollapsed) return null
+  const r = sel.getRangeAt(0), from = firstIn(s, here.col), to = firstIn(s, here.col + up)
+  const start = Math.max(from, s.flow.contains(r.startContainer) ? offsetOf(s, r.startContainer, r.startOffset) : 0), end = Math.min(to, s.flow.contains(r.endContainer) ? offsetOf(s, r.endContainer, r.endOffset) : s.length)
+  // Only words, and only those you can see: under the last line of a page WebKit reaches for the first of the next.
+  const text = words(s).slice(start, end), lead = text.length - text.trimStart().length
+  return text.trim() ? { start: start + lead, end: start + text.trimEnd().length, text: text.trim() } : null
+}
+F.selection = highlighting => {
+  const s = ready.get(here.section), out = s && picked(s)
+  if (!out) return null
   // Put the first tint down in the same frame as lifting the selection.
-  if (highlighting && out.text) CSS.highlights.set('faint', new Highlight(range(s, start, end)))
-  sel.removeAllRanges()
-  return out
+  if (highlighting) CSS.highlights.set('faint', new Highlight(range(s, out.start, out.end)))
+  getSelection().removeAllRanges()
+  return { section: here.section, ...out }
 }
 
 F.visible = async () => {
@@ -1043,7 +1057,7 @@ function said(el) {
 }
 
 const box = (s, m) => {
-  const f = s.flow.getBoundingClientRect(), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth + 1)
+  const f = corner(s), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth + 1)
   if (!on.length) return null
   const top = Math.min(...on.map(b => b.y - b.h / 2)), bottom = Math.max(...on.map(b => b.y + b.h / 2)), left = Math.min(...on.map(b => b.l)), right = Math.max(...on.map(b => b.r))
   return { x: f.left + left, y: f.top + top, w: right - left, h: bottom - top }
@@ -1055,13 +1069,12 @@ document.addEventListener('selectionchange', () => {
   const sel = getSelection(), on = !sel.isCollapsed && !!sel.toString().trim()
   clearTimeout(choosing)
   post('selecting', { on })
-  if (!on) return
-  choosing = setTimeout(() => {
-    if (getSelection().isCollapsed) return
-    const boxes = [...getSelection().getRangeAt(0).getClientRects()].filter(b => b.width > 1 && b.right > 0 && b.left < innerWidth)
-    if (!boxes.length) return
-    const x = Math.min(...boxes.map(b => b.left)), y = Math.min(...boxes.map(b => b.top)), r = Math.max(...boxes.map(b => b.right)), b = Math.max(...boxes.map(b => b.bottom))
-    post('chosen', { x, y, w: r - x, h: b - y })
+  if (on) choosing = setTimeout(() => {
+    const s = ready.get(here.section), m = s && picked(s), at = m && box(s, m)
+    if (!at) return
+    const now = sel.getRangeAt(0), seen = r => r.right > 0 && r.left < innerWidth
+    if ([...now.getClientRects()].some(b => b.width && !seen(b))) { const r = range(s, m.start, m.end); sel.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset) }
+    post('chosen', at)
   }, 120)
 })
 
@@ -1099,14 +1112,10 @@ document.addEventListener('click', async e => {
     return post('jump', { href: a.href })
   }
   if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
-  const at = document.caretRangeFromPoint(e.clientX, e.clientY)
-  if (at && s.flow.contains(at.startContainer) && at.startContainer.nodeType === 3) {
-    const o = offsetOf(s, at.startContainer, at.startOffset)
-    const m = marks.find(m => m.section === s.i && m.start <= o && o <= m.end)
-    if (m && !held) {
-      const rect = box(s, m)
-      if (rect) return post('mark', { id: m.id, ...rect })
-    }
+  if (!held) {
+    const from = firstIn(s, here.col), to = firstIn(s, here.col + up), f = corner(s), x = e.clientX - f.left, y = e.clientY - f.top
+    const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
+    if (m) return post('mark', { id: m.id, ...box(s, m) })
   }
   // Kindle's map: the top opens the controls, the left edge goes back, everywhere else goes on.
   if (held || e.clientY / innerHeight < .15) return post('tap')

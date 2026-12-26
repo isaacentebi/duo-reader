@@ -88,7 +88,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         wait = Task {
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled, let s = pdf.currentSelection, let page = s.pages.first else { return }
-            withAnimation(Motion.settle) { reader?.chosen = pdf.convert(s.bounds(for: page), from: page) }
+            withAnimation(Motion.touch) { reader?.held = nil; reader?.chrome = false; reader?.chosen = pdf.convert(s.bounds(for: page), from: page) }
         }
     }
     func take(highlighting: Bool) async -> Passage? {

@@ -132,7 +132,7 @@ struct PieceView: View {
     @State private var shift = 0.0
     @State private var paused = false               // nothing new for a moment, so what's there is drying
     @State private var dry: Bool
-    @State private var place: (passage: Passage, words: String)?
+    @State private var place: Passage?
 
     init(piece: Prose.Piece, before: Prose.Piece.Kind?, wet: Bool, live: Bool, finder: Finder?, jump: @escaping (Passage) -> Void) {
         self.piece = piece; self.before = before; self.wet = wet; self.finder = finder; self.jump = jump
@@ -185,15 +185,8 @@ struct PieceView: View {
             }.padding(.leading, Double(piece.depth) * size * 1.4)
         case .quote:
             // The book's own words, in red. Touch them to go there.
-            Button { if let place { jump(place.passage) } } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    ink(piece.words, quote: true)
-                    if let place { Whence(place.words).lineHeight(.exact(points: line)).transition(.opacity) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-            }
+            Button { if let place { jump(place) } } label: { ink(piece.words, quote: true).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
             .buttonStyle(Press()).disabled(place == nil).accessibilityHint(place == nil ? "" : "Goes to this place in the book")
-            .animation(Motion.settle, value: place?.words)
             .task(id: wet || finder == nil ? nil : piece.words) {
                 guard !wet, place == nil else { return }
                 let found = await finder?.place(of: String(piece.words.characters))
@@ -244,8 +237,6 @@ struct Whence: View {
     let words: String
     init(_ words: String) { self.words = words }
     var body: some View {
-        // Figures stay figures: among small capitals an old 1 is hard to tell from an I.
-        let cut = words.firstMatch(of: /,? [\d.]+$/).map { $0.range.lowerBound } ?? words.endIndex
-        Text("\(Text(words[..<cut]).font(.book(14).smallCaps()).tracking(1.1))\(Text(words[cut...]).font(.book(15)))").foregroundStyle(desk.look.faint.color).lineLimit(1)
+        Text(words).font(.small).foregroundStyle(desk.look.faint.color).lineLimit(1)
     }
 }

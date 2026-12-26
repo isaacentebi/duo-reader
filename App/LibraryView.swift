@@ -74,7 +74,7 @@ struct LibraryView: View {
         ZStack(alignment: .topLeading) {
             Group {
                 if !commonplace.passages.isEmpty {
-                    Button { withAnimation(Motion.carry) { table.red = Volume() } } label: { Text("Red").font(.word).foregroundStyle(desk.look.rubric.color).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }
+                    Button { withAnimation(Motion.carry) { table.red = Volume() } } label: { Text("Highlights").font(.word).foregroundStyle(desk.look.rubric.color).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }
                         .buttonStyle(Press()).accessibilityHint("Everything you’ve marked")
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).atFoot(span)

@@ -58,7 +58,7 @@ actor Finder {
     }
 
     /// Where a quotation comes from. Forgives dropped words at the ends, and anything the quoter left out with dots.
-    func place(of quote: String) -> (passage: Passage, words: String)? {
+    func place(of quote: String) -> Passage? {
         let parts = quote.replacing("...", with: "…").split(separator: "…").map(String.init).filter { $0.count > 8 }.sorted { $0.count > $1.count }
         for words in (parts.isEmpty ? [quote] : parts) {
             let bits = words.split(whereSeparator: \.isWhitespace)
@@ -66,7 +66,7 @@ actor Finder {
                 guard let pattern = Self.pattern(some.joined(separator: " ")) else { continue }
                 for (i, s) in sections.enumerated() {
                     guard let r = pattern.firstMatch(in: s as String, range: NSRange(location: 0, length: s.length))?.range else { continue }
-                    return (.init(section: i, start: r.location, end: r.upperBound, text: s.substring(with: r)), item.cited(.init(section: i, offset: r.location)))
+                    return .init(section: i, start: r.location, end: r.upperBound, text: s.substring(with: r))
                 }
             }
         }

@@ -58,7 +58,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// You closed the conversation while an answer was being written, or haven't read it yet.
     var unread = false
     /// A field that slides away while you're typing in it would leave its keyboard standing on the page.
-    static func lowerKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+    /// (Only a field: the page lets go of the words you've chosen when it's told to resign.)
+    static func lowerKeyboard() { UIApplication.shared.sendAction(#selector(UITextField.lower), to: nil, from: nil, for: nil) }
     /// A passage being made into a picture to give away.
     var sharing: Commonplace.Passage?
     var note: Note?
@@ -353,3 +354,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         return s.substring(with: s.rangeOfComposedCharacterSequences(for: NSRange(location: from, length: to - from))).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
+
+private extension UITextField { @objc func lower() { resignFirstResponder() } }
+private extension UITextView { @objc func lower() { resignFirstResponder() } }

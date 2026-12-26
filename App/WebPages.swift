@@ -85,6 +85,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     /// The first and last screens on the strip you can get to.
     private var strip = 0.0...0.0
     private var screen = 0
+    private var choosing = false
     private var dragWidth = 0.0, goal = 0.0, speed = 0.0, start = 0.0
     private var gliding: CADisplayLink?, released = 0.0, origin = 0.0
 
@@ -103,10 +104,17 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         goal = start * dragWidth
         speed = 0
         guard let reader, reader.held != nil || reader.chosen != nil else { return }
+        if reader.chosen != nil { Task { await js("getSelection().removeAllRanges()") } }
         withAnimation(Motion.touch) { reader.held = nil; reader.chosen = nil }
     }
     func scrollViewDidScroll(_ scroll: UIScrollView) {
         let wide = scroll.bounds.width
+        // A finger choosing words near the edge sets WebKit scrolling, towards the ones it thinks you're reaching for. The
+        // page keeps still, here and in WebKit's own idea of where it is.
+        if choosing, dragWidth == 0, wide > 0 {
+            let still = CGPoint(x: (scroll.contentOffset.x / wide).rounded() * wide, y: 0)
+            if scroll.contentOffset != still { scroll.contentOffset = still; Task { await js("scrollTo(x, 0)", ["x": still.x]) } }
+        }
         // WebKit also scrolls when it places a chapter or changes screen size. Only a finger can turn a page here.
         guard dragWidth > 0, wide == dragWidth, opened else { return }
         // The book has a beginning and an end, and the page won't go past either.
@@ -199,7 +207,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
         case "selecting":
-            web.scrollView.isScrollEnabled = m["on"] as? Bool != true        // the page keeps still while you choose
+            choosing = m["on"] as? Bool == true
             if reader.chosen != nil { withAnimation(Motion.touch) { reader.chosen = nil } }
         case "chosen": withAnimation(Motion.touch) { reader.held = nil; reader.chrome = false; reader.chosen = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")) }
         case "copy": UIPasteboard.general.string = s("text")

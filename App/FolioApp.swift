@@ -7,8 +7,6 @@ import SwiftUI
     @State private var commonplace: Commonplace
     @State private var table: Table
     init() {
-        // Give WebKit the time it takes to bring the shelf on screen.
-        if UserDefaults.standard.string(forKey: "reading") != nil { WebPages.warm() }
         let l = Library(), c = Commonplace(l)
         _library = State(initialValue: l)
         _commonplace = State(initialValue: c)

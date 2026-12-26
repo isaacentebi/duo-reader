@@ -215,7 +215,7 @@ private struct Marked: View {
     @Environment(Desk.self) private var desk
     let reader: Reader, side: Double, go: (@escaping () async -> Void) -> Void
     var body: some View {
-        let marks = reader.item.marks.sorted { ($0.section, $0.start) < ($1.section, $1.start) }
+        let marks = reader.item.marks.filter { !$0.talk }.sorted { ($0.section, $0.start) < ($1.section, $1.start) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if marks.isEmpty {
@@ -237,7 +237,7 @@ private struct Marked: View {
     }
 
     private func entry(_ m: Item.Mark) -> some View {
-        let asked = m.talk || m.asked == true ? reader.companion.turns.first { $0.passage?.section == m.section && $0.passage?.start == m.start }?.text : nil
+        let asked = m.asked == true ? reader.companion.turns.first { $0.passage?.section == m.section && $0.passage?.start == m.start && $0.text != Companion.explain }?.text : nil
         return VStack(alignment: .leading, spacing: Gap.hair) {
             Whence(reader.item.cited(.init(section: m.section, offset: m.start))).padding(.bottom, Gap.hair)
             Quoted(m.text, lines: 14)

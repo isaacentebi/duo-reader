@@ -85,6 +85,7 @@ nonisolated struct Look: Codable, Equatable {
 
 @Observable final class Desk {
     var look = Look.saved { didSet { Look.saved = look } }
+    /// Once the app is running, and not a moment before: a web view made any earlier has touches that don't work, and crashes.
     init() { Task { WebPages.warm() } }
 }
 

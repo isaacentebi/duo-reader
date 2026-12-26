@@ -42,6 +42,10 @@ body { position: relative; overflow-y: clip; -webkit-touch-callout: none; -webki
   overflow-wrap: break-word;
 }
 
+/* A finished chapter's box is as big as its pages, margins and all, so a finger that slides off the text goes on choosing
+   the words nearest to it. */
+.flow.whole { top: 0; left: 0; padding: var(--top) var(--l) 100vh; columns: var(--n) auto; width: calc(var(--n) * var(--w) + (var(--n) - 1) * var(--gap)); }
+
 /* One plain column, as wide as a page, while lines are being worked out. */
 .measuring { columns: auto; width: var(--w); height: auto !important; transform: none !important; }
 

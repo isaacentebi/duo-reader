@@ -38,7 +38,7 @@ struct ReaderScreen: View {
                 }
                 .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(reader.ready && reader.plate == nil ? 1 : 0)
                 if reader.chrome { TopMenu(reader: reader, sheet: sheet, panel: $panel, close: close).frame(width: page.width, height: sheet.top).transition(.opacity) }
-                if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen, page: page, above: true, halves: wide)).transition(.opacity) }
+                if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
                 if let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: page.height - keyboard), above: true, halves: wide)).transition(.opacity) }
                 if let plate = reader.plate {
                     Group { if plate == .title { TitlePlate(item: reader.item, sheet: sheet) } else { EndPlate(reader: reader, sheet: sheet) } }
