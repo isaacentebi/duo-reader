@@ -75,7 +75,7 @@ async function parse(i) {
     if (el.localName === 'a' && el.hasAttribute('href')) {
       el.setAttribute('href', address(el.getAttribute('href'), url))
       if (!el.getAttribute('href')) el.removeAttribute('href')
-      if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent) && !(el.matches('.ltx_ref') && !el.closest('.ltx_cite')))) el.setAttribute('data-note', '')
+      if (el.closest('.ltx_cite') || /noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent) && !(el.matches('.ltx_ref') && !el.closest('.ltx_cite')))) el.setAttribute('data-note', '')
     }
     if (el.style?.length) for (const p of ['color', 'background', 'background-color', 'font-family', 'line-height', 'width', 'height', 'position']) el.style.removeProperty(p)
   }
@@ -1117,7 +1117,10 @@ document.addEventListener('click', async e => {
       const t = await section(i), el = t.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
       const text = said(el?.closest('li, aside, p, dd, div') ?? el).replace(/↩.*$/s, '').trim()
       tidy(here.section)
-      if (text) return post('note', { text, href: a.href, x: e.clientX, y: e.clientY })
+      const ref = el?.closest('.ltx_bibitem')
+      const title = said(ref?.querySelectorAll('.ltx_bibblock')[1]).replace(/,?\s+\d{4}[a-z]?\.$/, '').replace(/\.$/, '')
+      const link = ref?.querySelector('a[href^="http"]')?.href
+      if (text) return post('note', { text, title, link, href: a.href, x: e.clientX, y: e.clientY })
     }
     // "Figure 2" shows you the figure, and leaves you where you were.
     const shown = url.hash && (await section(i)).flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`), pic = shown?.closest('figure')?.querySelectorAll('img')

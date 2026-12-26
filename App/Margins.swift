@@ -3,6 +3,7 @@ import SwiftUI
 /// The page number, under the page it belongs to.
 struct Foot: View {
     @Environment(Desk.self) private var desk
+    @Environment(Table.self) private var table
     let reader: Reader, sheet: Sheet
     var body: some View {
         HStack(spacing: 0) { number(0); if sheet.pages == 2 { number(1) } }
@@ -12,9 +13,11 @@ struct Foot: View {
                 Group {
                     if reader.unread { word(reader.companion.busy ? "Answering" : "Read the answer", "bubble.left") { reader.reopen() } }
                     else if let back = reader.back { word("Back to \(back.name)", "arrow.uturn.backward") { reader.goBack() } }
+                    else if let last = table.trail.last { word("Back to \(last.title)", "arrow.uturn.backward", table.returnToPaper).frame(maxWidth: sheet.screen.width / (sheet.pages == 2 ? 4 : 2) - 35, alignment: .trailing) }
                     else if let lines = reader.whisper.offer { word("Where were we?", "clock") { reader.whisper.forget(); reader.note = .init(text: lines.text, href: "", ours: true) } }
                 }
-                .padding(.trailing, 14).transition(.opacity)
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 14).padding(.trailing, 14).transition(.opacity)
             }
     }
     private func number(_ side: Int) -> some View {

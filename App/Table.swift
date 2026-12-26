@@ -10,7 +10,29 @@ import SwiftUI
     /// The cover you touched, and where it was, while it's growing into the page.
     private(set) var lift: (item: Item, from: CGRect)?
     func landed() { withAnimation(.easeOut(duration: 0.16)) { lift = nil } }
-    @ObservationIgnored private var next: Item?          // waiting for the open book to be put down
+    fileprivate var next: (Item, Item.Place?)?
+    private(set) var trail: [(id: String, title: String, place: Item.Place)] = []
+    var finding: Citation?
+    var missed: Citation?
+
+    func follow(_ paper: Citation) {
+        guard let book = reader else { return }
+        let from = book.item
+        finding = paper; missed = nil
+        Task {
+            let item = await paper.fetch(in: library)
+            guard reader === book, finding == paper else { return }
+            finding = nil
+            guard let item, item.id != from.id else { missed = paper; return }
+            trail.append((from.id, from.title, from.place))
+            next = (item, nil); put()
+        }
+    }
+
+    func returnToPaper() {
+        guard let last = trail.popLast(), let item = library.item(last.id) else { return }
+        next = (item, last.place); put()
+    }
 
     init(_ library: Library, _ commonplace: Commonplace) { self.library = library; self.commonplace = commonplace }
 
@@ -18,7 +40,7 @@ import SwiftUI
     func open(_ item: Item, at spot: Item.Place? = nil, from cover: CGRect? = nil, still: Bool = false, then act: (Reader) -> Void = { _ in }) {
         if let reader {
             // One book at a time: this one is put down before the other is picked up.
-            if reader.id != item.id { next = item; put() }
+            if reader.id != item.id { trail.removeAll(); next = (item, spot); put() }
             return
         }
         guard let item = library.item(item.id) else { return }
@@ -33,13 +55,15 @@ import SwiftUI
     /// The book goes back in the library, which finds its new order while the page still covers it.
     func put() {
         guard let book = reader else { return }
+        if next == nil { trail.removeAll() }
+        finding = nil; missed = nil
         book.closed = nil; book.close()
         UserDefaults.standard.removeObject(forKey: "reading")
         library.reading = false
         withAnimation(Motion.settle) { reader = nil } completion: { [weak self] in
             guard let self, reader == nil else { return }
             WebPages.rest(); commonplace.weaveIfNeeded()
-            if let item = next { next = nil; open(item) }
+            if let (item, place) = next { open(item, at: place); next = nil }
         }
     }
 }
@@ -53,13 +77,13 @@ struct Folio: View {
 
     var body: some View {
         GeometryReader { geo in
-            let span = Span(geo, inner: width == .regular), under = table.reader != nil && table.lift == nil
+            let span = Span(geo, inner: width == .regular), under = table.next != nil || (table.reader != nil && table.lift == nil)
             // Each has its height said, or SwiftUI puts what's leaving behind what stays.
             ZStack(alignment: .topLeading) {
                 Ground()
                 LibraryView(span: span)
                     .opacity(under ? 0 : 1).animation(under ? .linear(duration: 0.01).delay(0.2) : .linear(duration: 0.01), value: under)
-                    .allowsHitTesting(table.reader == nil && table.volume == nil).accessibilityHidden(under || table.volume != nil)
+                    .allowsHitTesting(!under && table.reader == nil && table.volume == nil).accessibilityHidden(under || table.volume != nil)
                 if let volume = table.volume { CommonplaceView(volume: volume, span: span).allowsHitTesting(!under).accessibilityHidden(under).zIndex(1) }
                 if let reader = table.reader {
                     // It comes and goes as one picture, so what's under a menu doesn't show through.

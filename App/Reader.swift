@@ -108,8 +108,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var sharing: Commonplace.Passage?
     var note: Note?
     var picture: Picture?
-    /// `ours` when it's Folio speaking, and not the book.
-    struct Note: Identifiable { let text, href: String; var at: CGPoint?, ours = false; var id: String { text } }
+    /// `ours` when it's Folio speaking, and not the book. `paper` when it's a reference to one.
+    struct Note: Identifiable { let text, href: String; var at: CGPoint?, paper: Citation?, ours = false; var id: String { text } }
     struct Picture: Identifiable { let id: URL; var from: CGRect? }
     /// A highlight you've touched, and where it is on the screen.
     struct Held: Equatable { var mark: Item.Mark, at: CGRect

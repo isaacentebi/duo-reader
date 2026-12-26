@@ -208,7 +208,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "page": reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false, reflow: m["reflow"] as? Bool ?? false)
         case "tap": reader.touched()
         case "end": reader.finished()
-        case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")))
+        case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")), paper: Citation(s("title"), s("text"), s("link")))
         case "jump": let to = s("href"); reader.leap { await self.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }

@@ -4,6 +4,8 @@ import SwiftUI
 struct NoteView: View {
     @Environment(Desk.self) private var desk
     @Environment(\.dismiss) private var dismiss
+    @Environment(Table.self) private var table
+    @Environment(\.openURL) private var openURL
     let note: Reader.Note
     /// Where you touched, so the slip never covers the line you were reading.
     var at: CGPoint?
@@ -31,7 +33,16 @@ struct NoteView: View {
                         .padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
                         if !note.href.isEmpty {
                             Rule().padding(.horizontal, 22)
-                            HStack(spacing: Gap.wide) { Act("Copy") { UIPasteboard.general.string = note.text; Feel.keep(); shut() }; Spacer(); Act("All the notes", action: go) }.padding(.horizontal, 22).frame(height: 48)
+                            HStack(spacing: Gap.wide) {
+                                Act("Copy") { UIPasteboard.general.string = note.text; Feel.keep(); shut() }
+                                if let paper = note.paper {
+                                    if table.finding == paper { Text("Finding…").font(.ui(14)) }
+                                    else if table.missed == paper { Act("Not found · Web") { openURL(paper.web) } }
+                                    else { Act("Open") { table.follow(paper) } }
+                                }
+                                Spacer()
+                                Act("All the notes", action: go)
+                            }.padding(.horizontal, 22).frame(height: 48)
                         }
                     }
                     .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }

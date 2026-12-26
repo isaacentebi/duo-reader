@@ -44,7 +44,7 @@ enum Fetcher {
         }
     }
 
-    private static func request(_ url: URL) -> URLRequest {
+    static func request(_ url: URL) -> URLRequest {
         var r = URLRequest(url: url)
         r.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         return r
@@ -74,7 +74,7 @@ enum Fetcher {
 
     /// What arXiv has on file about a paper.
     static func card(_ id: String) async -> (title: String, author: String)? {
-        var ask = URLRequest(url: URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!)
+        var ask = request(URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!)
         ask.timeoutInterval = 8
         guard let xml = try? await URLSession.shared.download(for: ask).0, let entry = Node.read(xml)?.first("entry"), let title = entry.first("title")?.words, !title.isEmpty else { return nil }
         return (title, entry.all("author").map(\.words).joined(separator: ", "))
@@ -90,6 +90,7 @@ enum Fetcher {
         window?.rootViewController?.view.addSubview(web)
         window?.isHidden = false
         defer { web.stopLoading(); web.removeFromSuperview(); window?.isHidden = true }
+        web.customUserAgent = request(url).value(forHTTPHeaderField: "User-Agent")
         web.load(request(url))
         return try await withCheckedThrowingContinuation { answer in
             var open = true
