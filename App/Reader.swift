@@ -108,6 +108,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
     private(set) var about: CGRect?
     private var words: Passage?
+    /// Keep the passage in view on a fold, unless you've already read on past it.
+    var focus: Passage? { held?.mark.passage ?? (talking ? words : nil) }
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
 

@@ -240,7 +240,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         web.tintColor = UIColor(look.pick.color); web.backgroundColor = UIColor(look.paper.color)
         Task {
             guard opened else { return await openIfReady() }
-            await js("await F.look(look)", ["look": style])
+            let focus = reader?.focus.map { ["section": $0.section, "start": $0.start, "end": $0.end] }
+            await js("await F.look(look, focus)", ["look": style, "focus": focus ?? NSNull()])
             // Only the last word counts. A fold can bring several.
             guard (look, sheet) == (self.look, self.sheet) else { return }
             await reader?.settled(on: sheet.screen, holding: held)

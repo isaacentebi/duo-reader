@@ -764,7 +764,6 @@ async function layout() {
   placed.clear()
   for (const [k, p] of live) if (k !== here.section) { live.delete(k); ready.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
-  await show(here.section, { offset: here.offset })
 }
 
 
@@ -793,9 +792,12 @@ function style({ vars, night, pages, even, complete }) {
 let shape = ''
 // Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
 const mould = ({ vars, even }) => [4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
-F.look = async look => {
+F.look = async (look, focus) => {
   const now = mould(look), was = ready.get(here.section), kept = was && picked(was)
-  if (now === shape) { style(look); placed.clear(); await show(here.section, { offset: here.offset }) }
+  // Go straight to the words under the bar, without first showing the old page's opening line.
+  const on = was && focus?.section === here.section && focus.end > firstIn(was, here.col) && focus.start < firstIn(was, here.col + up)
+  const offset = kept?.start ?? (on ? Math.max(focus.start, firstIn(was, here.col)) : here.offset)
+  if (now === shape) { style(look); placed.clear() }
   else {
     // The page in front of you stays just as it is until the new one is ready to take its place.
     for (const s of reach()) for (const k of PAGE) s.flow.style.setProperty(k, root.style.getPropertyValue(k))
@@ -804,14 +806,14 @@ F.look = async look => {
     await type(look.vars['--font'])
     await layout()
   }
-  if (kept) await choose(kept)
+  await show(here.section, { offset })
+  if (kept) choose(kept)
   return true
 }
 const PAGE = ['--up', '--w', '--l', '--gap', '--top', '--h', '--size', '--line', '--font', '--weight', '--stroke', '--align', '--wrap', '--optical']
 // The words you'd chosen are chosen still.
-async function choose({ start, end }) {
-  let s = ready.get(here.section)
-  if (Math.floor(columnAt(s, start) / up) * up !== here.col) { await show(s.i, { offset: start }); s = ready.get(here.section) }
+function choose({ start, end }) {
+  const s = ready.get(here.section)
   const r = range(s, start, end), sel = getSelection()
   sel.removeAllRanges(); sel.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset)
 }
