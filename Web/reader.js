@@ -745,10 +745,10 @@ async function layout() {
 // ---------- called from the app ----------
 
 // Nothing is measured until the type is really here. (fonts.ready isn't enough: it says yes before anyone has asked.)
-const type = Promise.all(["400 18px 'EB Garamond'", "italic 400 18px 'EB Garamond'", '400 18px Literata', 'italic 400 18px Literata'].map(f => document.fonts.load(f)))
+const type = font => Promise.all([`400 18px ${font}`, `italic 400 18px ${font}`].map(f => document.fonts.load(f)))
 
 F.open = async (b, place, look, m) => {
-  await type
+  await type(look.vars['--font'])
   book = b; marks = m
   stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear(); placed.clear()
   style(look)
@@ -772,6 +772,7 @@ F.look = async look => {
   const now = mould(look)
   if (now === shape) { placed.clear(); return show(here.section, { offset: here.offset }) }
   shape = now
+  await type(look.vars['--font'])
   await layout()
   return true
 }

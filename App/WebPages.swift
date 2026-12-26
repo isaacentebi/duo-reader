@@ -26,8 +26,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         setup.userContentController.add(ear, name: "folio")
         setup.userContentController.addScriptMessageHandler(Hyphenator(), contentWorld: .page, name: "hyphens")
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
-        // The iPhone's own scrolling, a screen at a time: the real page under the finger, at the full speed of the glass.
-        web.scrollView.isPagingEnabled = true
+        // The iPhone's own scrolling: the real page under the finger, at the full speed of the glass. Only the landing is ours.
         web.scrollView.delaysContentTouches = false       // a finger on a word is felt at once (and UIKit crashes on the outer screen without it)
         web.scrollView.showsHorizontalScrollIndicator = false; web.scrollView.showsVerticalScrollIndicator = false
         web.scrollView.bounces = false; web.scrollView.scrollsToTop = false
@@ -76,7 +75,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private var strip = 0.0...0.0
     private var screen = 0
 
-    func scrollViewWillBeginDragging(_: UIScrollView) {
+    func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
+        gliding?.invalidate(); gliding = nil
+        start = (scroll.contentOffset.x / max(1, scroll.bounds.width)).rounded()
         guard let reader, reader.held != nil || reader.chosen != nil else { return }
         withAnimation(Motion.touch) { reader.held = nil; reader.chosen = nil }
     }
@@ -89,11 +90,34 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         let now = Int((x / wide).rounded())
         guard now != screen else { return }
         screen = now
-        if scroll.isTracking || scroll.isDecelerating { Feel.land() }
+        if scroll.isTracking || gliding != nil { Feel.land() }
         Task { await js("F.at(k)", ["k": now]) }
     }
-    func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity _: CGPoint, targetContentOffset _: UnsafeMutablePointer<CGPoint>) { pulled(scroll) }
-    func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate _: Bool) { pulled(scroll) }
+    /// Let go and the page goes where it was heading, at the speed it was going, and is there in a fifth of a second. (The
+    /// system's own paging takes half of one.)
+    func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity v: CGPoint, targetContentOffset end: UnsafeMutablePointer<CGPoint>) {
+        let wide = scroll.bounds.width, x = scroll.contentOffset.x / wide
+        let to = v.x > 0.15 ? x.rounded(.down) + 1 : v.x < -0.15 ? x.rounded(.up) - 1 : x.rounded()
+        goal = min(strip.upperBound, max(strip.lowerBound, min(start + 1, max(start - 1, to)))) * wide
+        speed = v.x * 1000
+        end.pointee = scroll.contentOffset
+    }
+    func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate _: Bool) {
+        scroll.setContentOffset(scroll.contentOffset, animated: false)
+        gliding?.invalidate()
+        gliding = CADisplayLink(target: self, selector: #selector(glide))
+        gliding?.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        gliding?.add(to: .main, forMode: .common)
+        pulled(scroll)
+    }
+    private var gliding: CADisplayLink?, goal = 0.0, speed = 0.0, start = 0.0
+    @objc private func glide(_ link: CADisplayLink) {
+        // A spring with no bounce in it, solved exactly, so a late frame changes nothing.
+        let t = min(0.05, link.targetTimestamp - link.timestamp), k = 27.0, away = web.scrollView.contentOffset.x - goal, push = speed + k * away, fade = exp(-k * t)
+        let next = (away + push * t) * fade
+        speed = (speed - k * push * t) * fade
+        if abs(next) < 0.4, abs(speed) < 20 { gliding?.invalidate(); gliding = nil; web.scrollView.contentOffset.x = goal } else { web.scrollView.contentOffset.x = goal + next }
+    }
     /// Pulling on at the last page finishes the book.
     private func pulled(_ scroll: UIScrollView) {
         guard scroll.contentOffset.x >= strip.upperBound * scroll.bounds.width - 1, scroll.panGestureRecognizer.translation(in: scroll).x < -60, let reader, reader.item.place.section == reader.item.spine.count - 1 else { return }
@@ -167,13 +191,12 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     }
 
     private var style: [String: Any] {
-        let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), face = look.face, literata = face == .literata
+        let line = (look.size * look.lead).rounded(), rows = (sheet.height / line).rounded(.down), face = look.face
         return ["night": look.night, "pages": sheet.pages, "even": look.justify, "complete": face.complete, "vars": [
             "--paper": look.paper.css, "--ink": look.ink.css, "--faint": look.faint.css, "--hair": look.hair.css, "--rubric": look.rubric.css, "--select": look.select.css,
             "--size": "\(look.size * face.scale)px", "--line": "\(line)px", "--font": look.face.css, "--align": look.justify ? "justify" : "left", "--wrap": look.justify ? "wrap" : "pretty",
-            // Literata can really change weight; other faces get a hair more ink around each letter, as e-ink does.
-            // Light letters on dark look heavier than they are, so they're cut a little finer.
-            "--weight": "\(face == .garamond ? 400 + Int(look.boldness * 200) - (look.night ? 15 : 0) : literata ? 340 + Int(look.boldness * 240) - (look.night ? 20 : 0) : 400)", "--stroke": face.complete ? "0" : "\(look.boldness * 0.03)", "--optical": "\(look.size * 0.6)",
+            // Faces with one weight get a hair more ink around each letter instead, as e-ink does.
+            "--weight": "\(Int(face.weight(look.boldness, night: look.night) ?? 400))", "--stroke": face.light == nil ? "\(look.boldness * 0.03)" : "0", "--optical": "\(look.size * 0.6)",
             "--l": "\(sheet.left)px", "--w": "\(sheet.width)px", "--gap": "\(sheet.gap)px", "--top": "\(sheet.top + ((sheet.height - rows * line) / 2).rounded())px", "--h": "\(rows * line)px",
         ]]
     }

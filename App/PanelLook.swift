@@ -81,7 +81,13 @@ struct LookPanel: View {
     }
 
     private var faces: some View {
-        Wrapped(spacing: Gap.room) { ForEach(Look.Face.allCases, id: \.self) { face in Choice(words: face.rawValue, on: desk.look.face == face, font: face.sample(18)) { desk.look.face = face } } }
+        // One line of names, each in its own letters, that runs on under your finger.
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: Gap.room) { ForEach(Look.Face.allCases, id: \.self) { face in Choice(words: face.rawValue, on: desk.look.face == face, font: face.sample(22)) { desk.look.face = face; withAnimation(Motion.settle) { scroll.scrollTo(face, anchor: .center) } }.id(face) } }.padding(.horizontal, page ? 40 : 35)
+            }
+            .scrollIndicators(.hidden).padding(.horizontal, page ? -40 : -35).onAppear { scroll.scrollTo(desk.look.face, anchor: .center) }
+        }
     }
     @ViewBuilder private var finer: some View {
         @Bindable var desk = desk
@@ -129,7 +135,7 @@ struct LookPanel: View {
 
 extension Look.Face {
     /// The face in its own letters.
-    func sample(_ size: Double) -> Font { self == .newYork ? .system(size: size * scale, design: .serif) : .custom(name, size: size * scale) }
+    func sample(_ size: Double) -> Font { Font(font(size * scale, weight: weight(0.25, night: false))) }
 }
 
 /// A colour to read on, with a letter standing on it. The one you're on can't be told from the ground, because it is the ground.
