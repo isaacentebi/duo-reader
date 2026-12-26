@@ -52,7 +52,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         tap.delegate = self
         pdf.addGestureRecognizer(tap)
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
-        NotificationCenter.default.addObserver(self, selector: #selector(moved), name: .PDFViewPageChanged, object: pdf)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .PDFViewPageChanged, object: pdf)
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
@@ -65,15 +65,18 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
     }
-    @objc private func moved() {
+    // PDFKit announces a turn before its page controller updates currentPage.
+    @objc private func changed() { Task { moved() } }
+    private func moved() {
         guard placed else { return }
         // Links still work; they just lose the coloured boxes LaTeX draws around them.
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
         guard let reader, let page = pdf.currentPage, let doc = pdf.document else { return }
-        let i = doc.index(for: page), n = page.numberOfCharacters
-        guard (0..<count).contains(i) else { return }
+        let i = min(doc.index(for: page), count - 1)
+        guard i >= 0, let n = doc.page(at: i)?.numberOfCharacters else { return }
         // PDFKit can land on the right page. Keep that bookmark, but number the spread from the left.
         let first = i - i % sheet.pages
+        guard reader.item.place.section != i || reader.up != sheet.pages || reader.cols != count else { return }
         reader.arrived(section: i, offset: 0, end: n, length: n, col: first, cols: count, up: sheet.pages, turned: turned)
         turned = false
     }
