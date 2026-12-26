@@ -5,7 +5,13 @@ import SwiftUI
     @State private var desk = Desk()
     @State private var library: Library
     @State private var commonplace: Commonplace
-    init() { let l = Library(); _library = State(initialValue: l); _commonplace = State(initialValue: Commonplace(l)) }
+    init() {
+        // Give WebKit the time it takes to bring the shelf on screen.
+        if UserDefaults.standard.string(forKey: "reading") != nil { WebPages.warm() }
+        let l = Library()
+        _library = State(initialValue: l)
+        _commonplace = State(initialValue: Commonplace(l))
+    }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
