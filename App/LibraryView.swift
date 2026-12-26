@@ -22,21 +22,21 @@ struct LibraryView: View {
         ZStack(alignment: .topLeading) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let now { row(.here(now), long, large: true) }
+                    if let now { row(.here(now, now.id), long, large: true) }
                     // Hold something over the library and a line begins for it.
                     if dropping { Row(book: .coming(Arrival(name: "", link: nil, note: nil)), long: long, span: span).transition(.opacity) }
-                    ForEach(shelf.arriving.map(Row.Book.coming) + shelf.items.filter { $0.id != now?.id }.map(Row.Book.here)) { book in row(book, long) }
+                    ForEach(shelf.arriving.map(Row.Book.coming) + shelf.items.filter { $0.id != now?.id }.map { .here($0, library.place($0)) }) { book in row(book, long) }
                 }
                 .padding(.top, span.top - 28).padding(.bottom, 92)
             }
-            .scrollIndicators(.hidden).scrollPosition($top).scrollDisabled(back)
+            .scrollIndicators(.hidden).scrollPosition($top).scrollDisabled(back).accessibilityHidden(back)
             .mask { VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 32)
                 Color.clear.frame(height: 48)
             } }
-            foot(empty).opacity(back ? Self.away : 1)
+            foot(empty).opacity(adding ? Self.under : back ? Self.away : 1).accessibilityHidden(back)
             if back { Color.clear.contentShape(.rect).onTapGesture(perform: rest).gesture(DragGesture(minimumDistance: 4).onChanged { _ in rest() }).accessibilityHidden(true) }
             if adding || empty {
                 AddLine(span: span, bare: empty, choose: { choosing = true }, done: rest).transition(.opacity)
@@ -55,8 +55,8 @@ struct LibraryView: View {
         .onChange(of: table.covered) { if table.covered { top.scrollTo(edge: .top); held = nil; adding = false } }
     }
 
-    /// How much of the library is left when it steps back.
-    static let away = 0.1
+    /// How much of the library is left when it steps back, and when there's something written over it.
+    private static let away = 0.1, under = 0.03
     private func rest() { withAnimation(Motion.touch) { held = nil; adding = false } }
 
     private func row(_ book: Row.Book, _ long: @escaping (Item) -> Double, large: Bool = false) -> some View {
@@ -65,7 +65,7 @@ struct LibraryView: View {
         } hold: { item in
             Feel.mark(); withAnimation(Motion.settle) { held = item }
         }
-        .opacity(adding || held.map { $0.id != book.item?.id } == true ? Self.away : 1)
+        .opacity(adding ? Self.under : held.map { $0.id != book.item?.id } == true ? Self.away : 1)
     }
 
     private func foot(_ empty: Bool) -> some View {
@@ -86,10 +86,11 @@ private struct Row: View {
     @Environment(Library.self) private var library
     @Environment(Table.self) private var table
     @Environment(Desk.self) private var desk
+    /// Something keeps the place it was given while it was on its way, so its line turns into the book's.
     enum Book: Identifiable {
-        case here(Item), coming(Arrival)
-        var id: String { switch self { case .here(let i): i.id; case .coming(let a): a.id } }
-        var item: Item? { if case .here(let i) = self { i } else { nil } }
+        case here(Item, String), coming(Arrival)
+        var id: String { switch self { case .here(_, let place): place; case .coming(let a): a.id } }
+        var item: Item? { if case .here(let i, _) = self { i } else { nil } }
     }
     let book: Book, long: (Item) -> Double, span: Span
     /// The book you're in.
@@ -98,27 +99,24 @@ private struct Row: View {
     @State private var grown = 0.0          // how much of an arriving line has been drawn
 
     var body: some View {
-        switch book {
-        case .here(let item):
-            Button { open(item) } label: { face(item.title, item).contentShape(.rect) }
-                .buttonStyle(Dim())
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.38).onEnded { _ in hold(item) })
-                .accessibilityLabel([item.title, item.writers].filter { !$0.isEmpty }.joined(separator: ", ")).accessibilityValue(item.standing).accessibilityAction(named: "Share or delete") { hold(item) }
-        case .coming(let arrival):
-            if let trouble = arrival.trouble {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(arrival.name).font(.text)
-                    Text(trouble).font(.text).foregroundStyle(desk.look.faint.color)
-                    HStack(spacing: 26) {
-                        if let link = arrival.link { Act("Try again", font: .text) { Task { await library.add(link: link, note: arrival.note) } } }
-                        Act("Dismiss", font: .text) { library.forget(arrival) }
-                    }
+        if case .coming(let arrival) = book, let trouble = arrival.trouble {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(arrival.name).font(.text)
+                Text(trouble).font(.text).foregroundStyle(desk.look.faint.color)
+                HStack(spacing: 26) {
+                    if let link = arrival.link { Act("Try again", font: .text) { Task { await library.add(link: link, note: arrival.note) } } }
+                    Act("Dismiss", font: .text) { library.forget(arrival) }
                 }
-                .padding(.leading, span.text).padding(.trailing, span.side).padding(.top, 16).padding(.bottom, 12)
-            } else {
-                face(arrival.name, nil).accessibilityElement().accessibilityLabel("Adding \(arrival.name)")
-                    .onAppear { withAnimation(.timingCurve(0.1, 0.6, 0.4, 1, duration: 9)) { grown = 1 } }
             }
+            .padding(.leading, span.text).padding(.trailing, span.side).padding(.top, 16).padding(.bottom, 12).transition(.opacity)
+        } else {
+            let item = book.item, name = switch book { case .here(let i, _): i.title; case .coming(let a): a.name }
+            Button { item.map(open) } label: { face(name, item).contentShape(.rect) }
+                .buttonStyle(Dim()).disabled(item == nil)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.38).onEnded { _ in item.map(hold) })
+                .accessibilityLabel(item.map { [$0.title, $0.writers].filter { !$0.isEmpty }.joined(separator: ", ") } ?? "Adding \(name)").accessibilityValue(item?.standing ?? "")
+                .accessibilityAction(named: "Share or delete") { item.map(hold) }
+                .onAppear { if item == nil { withAnimation(.timingCurve(0.1, 0.6, 0.4, 1, duration: 9)) { grown = 1 } } }
         }
     }
 
@@ -129,7 +127,7 @@ private struct Row: View {
                     // Your last words, on the side of the fold where what you've read is.
                     ZStack { if let item { LastWords(item: item, measure: span.measure) } }.frame(width: span.measure, alignment: .leading).padding(.horizontal, span.side)
                 }
-                Group { if large { Name(title) } else { Text(title).font(.text).lineLimit(2).multilineTextAlignment(.leading) } }
+                Group { if large { Name(title) } else { Text(title).font(.text).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity) } }
                     .padding(.leading, large && span.spread ? span.side : span.text).padding(.trailing, span.side)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
