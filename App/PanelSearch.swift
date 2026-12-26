@@ -113,6 +113,9 @@ nonisolated extension Item.Heading {
 
 /// What you're looking for in this book. It outlives the panel, so you can look at one place and come back for the next.
 @Observable final class Search {
+    enum Tab: String, CaseIterable { case contents = "Chapters", highlights = "Highlights", find = "Search" }
+    // The sheet becomes a new card when the phone opens; keep its place with the search.
+    var tab = Tab.contents
     var words = "" { didSet { if words != oldValue { look() } } }
     private(set) var found = Finder.Found()
     private(set) var answered = ""          // the words `found` belongs to
@@ -134,5 +137,5 @@ nonisolated extension Item.Heading {
     }
     func leave() { left = .now }
     /// Come back soon and your results are still there. Come back later and it's a fresh page.
-    func come() { if let left, Date.now.timeIntervalSince(left) > 300 { words = "" } }
+    func come() { if let left, Date.now.timeIntervalSince(left) > 300 { words = ""; tab = .contents } }
 }

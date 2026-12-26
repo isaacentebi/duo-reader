@@ -5,15 +5,13 @@ struct ContentsPanel: View {
     @Environment(Desk.self) private var desk
     let reader: Reader, close: () -> Void
     @State private var search: Search
-    @State private var tab: Tab
     @FocusState private var typing: Bool
-    private enum Tab: String, CaseIterable { case contents = "Chapters", highlights = "Highlights", find = "Search" }
 
     init(reader: Reader, search: Search? = nil, close: @escaping () -> Void) {
         self.reader = reader; self.close = close
         let search = search ?? Search(reader)
         search.come()
-        _search = State(initialValue: search); _tab = State(initialValue: search.asking ? .find : .contents)
+        _search = State(initialValue: search)
     }
 
     private func shut() { search.leave(); typing = false; close() }
@@ -22,9 +20,9 @@ struct ContentsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             Head("Contents", close: shut)
-            Picker("Show", selection: Binding { tab } set: { tab = $0; typing = $0 == .find }) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+            Picker("Show", selection: Binding { search.tab } set: { search.tab = $0; typing = $0 == .find }) { ForEach(Search.Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 .pickerStyle(.segmented).labelsHidden().padding(.horizontal, side).padding(.bottom, Gap.step)
-            if tab == .find {
+            if search.tab == .find {
                 HStack(spacing: Gap.near) {
                     Image(systemName: "magnifyingglass").foregroundStyle(desk.look.faint.color)
                     TextField("", text: $search.words, prompt: Text("A word or a phrase").foregroundStyle(desk.look.faint.color))
@@ -39,7 +37,7 @@ struct ContentsPanel: View {
                 .padding(.horizontal, side).padding(.bottom, Gap.near).transition(.opacity)
             }
             ZStack {
-                switch tab {
+                switch search.tab {
                 case .contents: Printed(reader: reader, side: side) { h in go { await reader.pages.go(h) } }.transition(.opacity)
                 case .highlights: Marked(reader: reader, side: side, go: go).transition(.opacity)
                 case .find: Places(search: search, side: side) { hit in go { await reader.pages.flash(hit) } }.transition(.opacity)
@@ -47,7 +45,7 @@ struct ContentsPanel: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .animation(Motion.touch, value: tab)
+        .animation(Motion.touch, value: search.tab)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
     }
     private var side: Double { Gap.side }
