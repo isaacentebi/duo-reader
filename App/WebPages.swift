@@ -208,8 +208,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         }
     }
 
-    func take() async -> Passage? {
-        guard let r = await js("return await F.selection()") as? [String: Any], let text = r["text"] as? String, !text.isEmpty else { return nil }
+    func take(highlighting: Bool) async -> Passage? {
+        guard let r = await js("return F.selection(highlighting)", ["highlighting": highlighting]) as? [String: Any], let text = r["text"] as? String, !text.isEmpty else { return nil }
         func n(_ k: String) -> Int { (r[k] as? NSNumber)?.intValue ?? 0 }
         return Passage(section: n("section"), start: n("start"), end: n("end"), text: text)
     }

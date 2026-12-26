@@ -91,7 +91,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
             withAnimation(Motion.settle) { reader?.chosen = pdf.convert(s.bounds(for: page), from: page) }
         }
     }
-    func take() async -> Passage? {
+    func take(highlighting: Bool) async -> Passage? {
         guard let s = pdf.currentSelection, let page = s.pages.first, let doc = pdf.document, let text = s.string, s.numberOfTextRanges(on: page) > 0 else { return nil }
         let r = s.range(at: 0, on: page), last = s.range(at: s.numberOfTextRanges(on: page) - 1, on: page)
         let i = doc.index(for: page)

@@ -914,10 +914,10 @@ function rub() {
     for (const l of s.flow.querySelectorAll('.l.red')) l.classList.remove('red')
     for (const m of marks) {
       if (m.section !== s.i || m.talk) continue
-      const at = soaking.get(m.id) ?? m.end + SOFT * 2, a = Math.max(m.start, Math.min(m.end, at - SOFT * 2)), b = Math.max(m.start, Math.min(m.end, at - SOFT)), c = Math.min(m.end, at)
+      const at = soaking.get(m.id) ?? m.end + SOFT * 2, a = Math.max(m.start, Math.min(m.end, at - SOFT * 2)), b = Math.max(m.start, Math.min(m.end, at - SOFT))
       if (a > m.start) dry.push(range(s, m.start, a))
       if (b > a) damp.push(range(s, a, b))
-      if (c > b) faint.push(range(s, b, c))
+      if (m.end > b) faint.push(range(s, b, m.end))
       for (const h of s.hyphens) if (h.at > m.start && h.at <= a) h.line.classList.add('red')
     }
   }
@@ -985,11 +985,15 @@ F.flash = async (i, start, end) => {
   return show(i, { offset: start })
 }
 
-F.selection = async () => {
+F.selection = highlighting => {
   const sel = getSelection()
   if (!sel.rangeCount || sel.isCollapsed) return null
-  const s = await section(here.section), r = sel.getRangeAt(0), start = offsetOf(s, r.startContainer, r.startOffset), end = s.flow.contains(r.endContainer) ? offsetOf(s, r.endContainer, r.endOffset) : s.length
+  const s = ready.get(here.section)
+  if (!s) return null
+  const r = sel.getRangeAt(0), start = offsetOf(s, r.startContainer, r.startOffset), end = s.flow.contains(r.endContainer) ? offsetOf(s, r.endContainer, r.endOffset) : s.length
   const out = { section: here.section, start, end, text: words(s).slice(start, end).trim() }
+  // Put the first tint down in the same frame as lifting the selection.
+  if (highlighting && out.text) CSS.highlights.set('faint', new Highlight(range(s, start, end)))
   sel.removeAllRanges()
   return out
 }
@@ -1040,6 +1044,7 @@ function said(el) {
 
 const box = (s, m) => {
   const f = s.flow.getBoundingClientRect(), on = linesOf(s, m.start, m.end).filter(b => b.l + f.left >= 0 && b.r + f.left <= innerWidth + 1)
+  if (!on.length) return null
   const top = Math.min(...on.map(b => b.y - b.h / 2)), bottom = Math.max(...on.map(b => b.y + b.h / 2)), left = Math.min(...on.map(b => b.l)), right = Math.max(...on.map(b => b.r))
   return { x: f.left + left, y: f.top + top, w: right - left, h: bottom - top }
 }
@@ -1099,7 +1104,8 @@ document.addEventListener('click', async e => {
     const o = offsetOf(s, at.startContainer, at.startOffset)
     const m = marks.find(m => m.section === s.i && m.start <= o && o <= m.end)
     if (m && !held) {
-      return post('mark', { id: m.id, ...box(s, m) })
+      const rect = box(s, m)
+      if (rect) return post('mark', { id: m.id, ...rect })
     }
   }
   // Kindle's map: the top opens the controls, the left edge goes back, everywhere else goes on.

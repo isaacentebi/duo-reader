@@ -10,7 +10,7 @@ protocol Pages: AnyObject {
     func flash(_ passage: Passage) async
     func paint(_ marks: [Item.Mark])
     func visible() async -> (section: Int, offset: Int, text: String)
-    func take() async -> Passage?       // the words you've chosen, letting go of them
+    func take(highlighting: Bool) async -> Passage?       // the words you've chosen, letting go of them
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func say(_ section: Int, _ sentence: Sentence?) async
 }
@@ -268,19 +268,20 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     // MARK: Marks
 
     func act(_ ask: Ask) {
+        let spot = chosen
         withAnimation(Motion.touch) { chosen = nil }
         Task {
-            guard let words: Passage = await pages.take() else { return }
-            act(ask, on: words)
+            guard let words: Passage = await pages.take(highlighting: ask == .mark) else { return }
+            act(ask, on: words, at: spot)
         }
     }
-    func act(_ ask: Ask, on passage: Passage) {
+    func act(_ ask: Ask, on passage: Passage, at spot: CGRect? = nil) {
         switch ask {
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark: mark(passage, talk: false); Feel.mark()
-        case .ask: open(about: held?.at ?? chosen); companion.attached = passage
-        case .explain: open(about: held?.at ?? chosen); companion.ask(Companion.explain, about: passage)
+        case .ask: open(about: spot ?? held?.at); companion.attached = passage
+        case .explain: open(about: spot ?? held?.at); companion.ask(Companion.explain, about: passage)
         }
     }
 
@@ -294,7 +295,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
     func mark(_ p: Passage, talk: Bool) {
         if let i = item.marks.firstIndex(where: { $0.section == p.section && $0.start == p.start && $0.end == p.end }) {
-            if talk { item.marks[i].asked = true }
+            if talk { item.marks[i].asked = true } else { item.marks[i].talk = false }
         } else {
             var mark = Item.Mark(section: p.section, start: p.start, end: p.end, text: p.text, talk: talk)
             if talk { mark.asked = true }

@@ -96,14 +96,26 @@ struct Beside: ViewModifier {
     let spot: CGRect, page: CGSize
     var above = false               // prefer to sit over it
     var halves = false              // keep to its own side of the fold
-    @State private var size = CGSize(width: 332, height: 130)
     func body(content: Content) -> some View {
-        let over = spot.minY - 14 - size.height > 8, under = spot.maxY + 16 + size.height < page.height - 12
-        let below = above ? !over && under : under
-        let from = halves && spot.midX > page.width / 2 ? page.width / 2 : 0, to = halves && from == 0 ? page.width / 2 : page.width
-        content.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .position(x: min(max(spot.midX, from + size.width / 2 + 14), to - size.width / 2 - 14),
-                      y: below ? spot.maxY + 16 + size.height / 2 : over ? spot.minY - 14 - size.height / 2 : page.height - size.height / 2 - 14)
+        Placement(spot: spot, page: page, above: above, halves: halves) { content }
+    }
+
+    // Measure and place together so the first frame is already beside the words.
+    private struct Placement: Layout {
+        let spot: CGRect, page: CGSize, above: Bool, halves: Bool
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { page }
+        func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+            guard let bar = subviews.first else { return }
+            let width = halves ? page.width / 2 : page.width
+            let proposal = ProposedViewSize(width: width - 28, height: nil)
+            let size = bar.sizeThatFits(proposal)
+            let over = spot.minY - 14 - size.height, under = spot.maxY + 16
+            let below = (!above || over < 8) && under + size.height <= page.height - 12
+            let leading = halves && spot.midX > width ? width : 0
+            let x = min(max(spot.midX - size.width / 2, leading + 14), leading + width - size.width - 14)
+            let y = below ? under : over >= 8 ? over : page.height - size.height - 14
+            bar.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: proposal)
+        }
     }
 }
 
