@@ -11,7 +11,6 @@ struct LibraryView: View {
     let span: Span
     @State private var adding = false
     @State private var settings = false
-    @State private var choosing = false
     @State private var dropping = false
     @State private var top = ScrollPosition(edge: .top)
     @State private var places = Places()
@@ -31,7 +30,7 @@ struct LibraryView: View {
                     if now == nil, !coming {
                         VStack(alignment: .leading, spacing: Gap.step) {
                             Text("Nothing to read yet. Add a book, a paper or anything on the web.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color)
-                            AddForm(choose: { choosing = true }, done: {})
+                            AddForm(done: {})
                         }.frame(maxWidth: 420, alignment: .leading)
                     }
                     if span.spread {
@@ -61,14 +60,9 @@ struct LibraryView: View {
         .foregroundStyle(desk.look.ink.color)
         .environment(\.places, places)
         .ignoresSafeArea()
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.epub, .pdf], allowsMultipleSelection: true) { r in
-            let files = (try? r.get()) ?? []
-            if !files.isEmpty { adding = false }
-            for url in files { Task { await library.add(file: url) } }
-        }
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
         .over($adding, rest: [.height(250)], low: 230) { _, close in
-            VStack(spacing: 0) { Head("Add", close: close); AddForm(choose: { choosing = true }, done: close).padding(.horizontal, Gap.side); Spacer(minLength: 0) }
+            VStack(spacing: 0) { Head("Add", close: close); AddForm(done: close).padding(.horizontal, Gap.side); Spacer(minLength: 0) }
         }
         .over($settings) { SettingsView(close: $1) }
         // What's first has changed: the book you've just put down, or something on its way in.
@@ -223,8 +217,10 @@ private struct AddForm: View {
     @Environment(Library.self) private var library
     @Environment(Desk.self) private var desk
     @Environment(\.scenePhase) private var phase
-    let choose: () -> Void, done: () -> Void
+    let done: () -> Void
     @State private var words = ""
+    @State private var choosing = false
+    @AppStorage("files") private var from: URL?           // the folder the last one came from
     @State private var lost = false             // what you typed isn't a link
     @State private var copied = false
     @FocusState private var writing: Bool
@@ -241,12 +237,20 @@ private struct AddForm: View {
             if lost { Text("That isn’t a link.").font(.small).foregroundStyle(desk.look.faint.color).padding(.top, Gap.near).transition(.opacity) }
             HStack(spacing: 10) {
                 if copied { way("Use copied link", "doc.on.clipboard", paste) }
-                way("Choose a file", "folder", choose)
+                way("Choose a file", "folder") { choosing = true }
             }
             .padding(.top, 10)
         }
         .tint(desk.look.rubric.color)
         .onChange(of: words) { withAnimation(Motion.touch) { lost = false } }
+        // It opens from the card it's on. The library underneath can't show anything while the card covers it.
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.epub, .pdf], allowsMultipleSelection: true) { r in
+            let files = (try? r.get()) ?? []
+            if let one = files.first { from = one.deletingLastPathComponent(); done() }
+            for url in files { Task { await library.add(file: url) } }
+        }
+        // Left to itself, iOS opens Folio's own folder, where there's nothing to choose.
+        .fileDialogDefaultDirectory(from)
         // This only asks whether there is a link. iOS keeps what it says to itself until you tap.
         .task(id: phase) { copied = ((try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []).contains(\.probableWebURL) }
     }

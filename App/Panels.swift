@@ -36,7 +36,6 @@ struct Panels: ViewModifier {
                 case .contents: ContentsPanel(reader: reader, search: search, close: close)
                 }
             }
-            .over($reader.sharing, rest: [.large]) { passage, _, close in SharePassage(passage: passage, close: close) }
             .overlay {
                 GeometryReader { geo in
                     if let note = reader.note {
@@ -51,6 +50,17 @@ struct Panels: ViewModifier {
                 withAnimation(Motion.touch) { reader.chrome = false; reader.held = nil }
                 if search == nil { search = Search(reader) }
             }
+    }
+}
+
+/// What a passage calls up: what a word means, and a picture of the words to share. Whatever is on top shows it. A page with a
+/// sheet over it can't show anything.
+struct Asides: ViewModifier {
+    let reader: Reader, on: Bool
+    func body(content: Content) -> some View {
+        content
+            .over(Binding { on ? reader.sharing : nil } set: { if on { reader.sharing = $0 } }, rest: [.large]) { passage, _, close in SharePassage(passage: passage, close: close) }
+            .sheet(item: Binding { on ? reader.term : nil } set: { if on { reader.term = $0 } }) { Meaning(term: $0.id).ignoresSafeArea().presentationDetents([.medium, .large]) }
     }
 }
 

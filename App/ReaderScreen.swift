@@ -4,10 +4,11 @@ struct ReaderScreen: View {
     @Environment(Desk.self) private var desk
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var width
-    @Bindable var reader: Reader
+    let reader: Reader
     @State private var panel: Panel?
     @State private var keyboard = 0.0
     @State private var laptop = false
+    @State private var spread = false
     @State private var side = HorizontalEdge.trailing
     @Environment(\.scenePhase) private var phase
     enum Panel: Identifiable { case look, contents; var id: Self { self } }
@@ -64,6 +65,7 @@ struct ReaderScreen: View {
                 }
             }
             .onChange(of: laptop, initial: true) { self.laptop = laptop }
+            .onChange(of: wide, initial: true) { spread = wide }
             // The answer takes the other side of the fold from the words it's about.
             .onChange(of: reader.about?.midX, initial: true) { side = (reader.about?.midX ?? 0) > half ? .leading : .trailing }
             .ignoresSafeArea()
@@ -77,10 +79,10 @@ struct ReaderScreen: View {
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
-        .over(Binding { reader.talking && !laptop } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut) }
+        .over(Binding { reader.talking && !laptop } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut).modifier(Asides(reader: reader, on: !spread)) }
         .modifier(Panels(reader: reader, panel: $panel))
+        .modifier(Asides(reader: reader, on: !reader.talking || laptop || spread))
         .statusBarHidden().persistentSystemOverlays(.hidden)
-        .sheet(item: $reader.term) { Meaning(term: $0.id).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .focusable().focusEffectDisabled()
         .onKeyPress(.rightArrow) { [weak reader] in Task { await reader?.pages.turn(true) }; return .handled }
         .onKeyPress(.leftArrow) { [weak reader] in Task { await reader?.pages.turn(false) }; return .handled }
