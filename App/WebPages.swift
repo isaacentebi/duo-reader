@@ -25,7 +25,11 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     static func warm() { _ = one }
     static func rest() {
         guard used else { return }
-        used = false; one.1.pages = nil; one.1.clean(one.0)
+        used = false
+        one.0.scrollView.delegate = nil
+        one.1.pages?.stopTurn()
+        one.1.pages = nil
+        one.1.clean(one.0)
     }
     private static func make() -> (WKWebView, Ear) {
         let setup = WKWebViewConfiguration(), ear = Ear()
@@ -81,49 +85,69 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     /// The first and last screens on the strip you can get to.
     private var strip = 0.0...0.0
     private var screen = 0
+    private var dragWidth = 0.0, goal = 0.0, speed = 0.0, start = 0.0
+    private var gliding: CADisplayLink?, released = 0.0, origin = 0.0
+
+    private func stopTurn() {
+        gliding?.invalidate()
+        gliding = nil
+        dragWidth = 0
+    }
 
     func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
-        gliding?.invalidate(); gliding = nil
-        start = (scroll.contentOffset.x / max(1, scroll.bounds.width)).rounded()
+        stopTurn()
+        guard opened, scroll.bounds.width > 0 else { return }
+        dragWidth = scroll.bounds.width
+        start = (scroll.contentOffset.x / dragWidth).rounded()
+        screen = Int(exactly: start) ?? screen
+        goal = start * dragWidth
+        speed = 0
         guard let reader, reader.held != nil || reader.chosen != nil else { return }
         withAnimation(Motion.touch) { reader.held = nil; reader.chosen = nil }
     }
     func scrollViewDidScroll(_ scroll: UIScrollView) {
         let wide = scroll.bounds.width
-        guard wide > 0, opened else { return }
+        // WebKit also scrolls when it places a chapter or changes screen size. Only a finger can turn a page here.
+        guard dragWidth > 0, wide == dragWidth, opened else { return }
         // The book has a beginning and an end, and the page won't go past either.
         let x = min(strip.upperBound * wide, max(strip.lowerBound * wide, scroll.contentOffset.x))
         if x != scroll.contentOffset.x || scroll.contentOffset.y != 0 { scroll.contentOffset = CGPoint(x: x, y: 0) }
-        let now = Int((x / wide).rounded())
-        guard now != screen else { return }
+        guard let now = Int(exactly: (x / wide).rounded()), now != screen else { return }
         screen = now
-        if scroll.isTracking || gliding != nil { Feel.land() }
-        Task { await js("F.at(k)", ["k": now]) }
+        Feel.land()
+        web.callAsyncJavaScript("F.at(k)", arguments: ["k": now], in: nil, in: .page, completionHandler: nil)
     }
     /// Let go and the page goes where it was heading, at the speed it was going, and is there in a fifth of a second. (The
     /// system's own paging takes half of one.)
     func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity v: CGPoint, targetContentOffset end: UnsafeMutablePointer<CGPoint>) {
-        let wide = scroll.bounds.width, x = scroll.contentOffset.x / wide
+        guard dragWidth > 0, dragWidth == scroll.bounds.width else { return }
+        let wide = dragWidth, x = scroll.contentOffset.x / wide
         let to = v.x > 0.15 ? x.rounded(.down) + 1 : v.x < -0.15 ? x.rounded(.up) - 1 : x.rounded()
         goal = min(strip.upperBound, max(strip.lowerBound, min(start + 1, max(start - 1, to)))) * wide
-        speed = v.x * 1000
+        // A fast flick near the landing mustn't carry the page past its destination and then pull it back.
+        let distance = goal - scroll.contentOffset.x
+        speed = distance * v.x > 0 ? copysign(min(abs(v.x * 1000), 27 * abs(distance)), distance) : 0
         end.pointee = scroll.contentOffset
     }
     func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate _: Bool) {
+        guard dragWidth > 0, dragWidth == scroll.bounds.width else { return stopTurn() }
         scroll.setContentOffset(scroll.contentOffset, animated: false)
-        gliding?.invalidate()
+        origin = scroll.contentOffset.x
+        released = CACurrentMediaTime()
+        pulled(scroll)
+        guard goal != origin else { return stopTurn() }
         gliding = CADisplayLink(target: self, selector: #selector(glide))
         gliding?.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         gliding?.add(to: .main, forMode: .common)
-        pulled(scroll)
     }
-    private var gliding: CADisplayLink?, goal = 0.0, speed = 0.0, start = 0.0
     @objc private func glide(_ link: CADisplayLink) {
-        // A spring with no bounce in it, solved exactly, so a late frame changes nothing.
-        let t = min(0.05, link.targetTimestamp - link.timestamp), k = 27.0, away = web.scrollView.contentOffset.x - goal, push = speed + k * away, fade = exp(-k * t)
-        let next = (away + push * t) * fade
-        speed = (speed - k * push * t) * fade
-        if abs(next) < 0.4, abs(speed) < 20 { gliding?.invalidate(); gliding = nil; web.scrollView.contentOffset.x = goal } else { web.scrollView.contentOffset.x = goal + next }
+        guard link === gliding, ear.pages === self, web.scrollView.bounds.width == dragWidth else { return stopTurn() }
+        // Solve from the release, never from the last pixel-rounded position.
+        let t = max(0, link.targetTimestamp - released), away = origin - goal
+        let next = (away + (speed + 27 * away) * t) * exp(-27 * t)
+        let landed = abs(next) < 0.4
+        web.scrollView.contentOffset.x = landed ? goal : goal + next
+        if landed { stopTurn() }
     }
     /// Pulling on at the last page finishes the book.
     private func pulled(_ scroll: UIScrollView) {
@@ -143,6 +167,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         weak var pages: WebPages?
         var loaded = false
         func clean(_ web: WKWebView) {
+            pages?.stopTurn()
+            web.scrollView.isScrollEnabled = true
+            pages?.reader?.chosen = nil
             loaded = false; pages?.opened = false
             web.load(URLRequest(url: URL(string: "folio://app/reader.html")!))
         }
@@ -161,7 +188,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         func s(_ k: String) -> String { m[k] as? String ?? "" }
         switch type {
         case "ready": Task { await openIfReady() }
-        case "strip": strip = d("from")...max(d("from"), d("to"))
+        case "strip":
+            let from = d("from"), to = d("to")
+            if from.isFinite, to.isFinite, from <= to { strip = from...to }
         case "page": reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false)
         case "tap": reader.touched()
         case "end": reader.finished()
@@ -188,7 +217,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     // MARK: Pages
 
     func arrange(_ look: Look, _ sheet: Sheet) {
+        guard ear.pages === self else { return }
         guard look != self.look || sheet != self.sheet || !opened else { return }
+        stopTurn()
         (self.look, self.sheet) = (look, sheet)
         // Choosing words already looks like the ink about to go down on them.
         web.tintColor = UIColor(look.rubric.color)
@@ -233,7 +264,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         let anchors = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.compactMap(\.anchor) }
         guard let found = await js("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
         func n(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }
-        var contents = reader.item.contents.map { h in
+        var contents = reader.item.contents.filter { found.indices.contains($0.section) }.map { h in
             var h = h
             h.offset = h.anchor.map { n((found[h.section]["at"] as? [String: Any])?[$0]) } ?? 0
             return h
@@ -252,7 +283,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func go(_ section: Int, _ offset: Int) async { await js("await F.go(s, o)", ["s": section, "o": offset]) }
     func go(_ h: Item.Heading) async {
         guard let anchor = h.anchor else { return await go(h.section, h.offset) }
-        guard let reader else { return }
+        guard let reader, reader.item.spine.indices.contains(h.section) else { return }
         await follow("/item/\(reader.item.id)/\(reader.item.spine[h.section].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")#\(anchor)")
     }
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
