@@ -90,7 +90,7 @@ private struct Printed: View {
                         switch row {
                         case .entry(let e): line(e)
                         case .numbers(let all, let width, let indent):
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 14), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 0) { ForEach(all) { number($0) } }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 14), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 0) { ForEach(all) { number($0).id("chapter-\($0.id)") } }
                                 .padding(.leading, indent).padding(.bottom, Gap.step)
                         }
                     }
@@ -99,12 +99,19 @@ private struct Printed: View {
                 .padding(.horizontal, side).padding(.bottom, Gap.page)
             }
             .contentMargins(.top, Gap.step, for: .scrollContent).soft(top: Gap.step).scrollIndicators(.hidden)
-            // Open it at your place, unless that's in sight from the top.
-            .onAppear { if let k = rows.firstIndex(where: { $0.has(here) }), k > 6 {
-                // The rows above are only guessed at until they've been drawn, so it's aimed twice.
-                scroll.scrollTo(rows[k].id, anchor: .center)
-                Task { try? await Task.sleep(for: .milliseconds(30)); scroll.scrollTo(rows[k].id, anchor: .center) }
-            } }
+            // A fold changes how many numbers fit on each line. Find the chapter, not the middle of its grid.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                guard let k = rows.firstIndex(where: { $0.has(here) }) else { return }
+                let row = rows[k]
+                if k > 6 { scroll.scrollTo(row.id, anchor: .center) }
+                Task {
+                    await Task.yield()
+                    switch row {
+                    case .numbers: scroll.scrollTo("chapter-\(here)", anchor: .center)
+                    case .entry: if k > 6 { scroll.scrollTo(row.id, anchor: .center) }
+                    }
+                }
+            }
             .onChange(of: reader.numbers?.shape) { rows = Self.set(reader) }
         }
     }
