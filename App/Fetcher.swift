@@ -5,7 +5,7 @@ import WebKit
 nonisolated struct Capture: Codable {
     var url: String
     var title, byline, site, date, lang, html: String?
-    var paper: Bool?
+    var paper, extract, partial: Bool?
     /// The site says there's nothing at this address.
     var missing: Bool?
     var images: [String]?
@@ -121,6 +121,18 @@ enum Fetcher {
                 if still > 12 { throw Problem() }
             }
         }
+    }
+
+    static func post(_ post: Capture, _ link: URL) async throws -> Item {
+        var page = post
+        if post.extract == true || post.html == nil {
+            do { page = try await capture(link) }
+            catch { if post.partial != true { throw error } }
+        }
+        if page.partial == true || post.partial == true {
+            page.html? += "<p><em>This is a preview. The rest needs a subscription.</em></p>"
+        }
+        return try await article(page)
     }
 
     static func article(_ page: Capture) async throws -> Item {

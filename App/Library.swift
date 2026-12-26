@@ -45,6 +45,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var place = Place()
     var progress = 0.0
     var marks: [Mark] = []
+    var writer: String?
     /// The book is off the shelf, but what you marked in it is kept.
     var gone: Bool?
     /// How many characters each part holds (a page, in a PDF), so a book can say how long it is before it's been opened.
@@ -85,7 +86,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     /// What you're in the middle of: the last thing you had open and didn't finish. Failing that, whatever has waited longest.
     var now: Item? {
         let open = items.filter { $0.opened != nil }.sorted { $0.opened! > $1.opened! }
-        return open.first { $0.progress < 1 } ?? items.filter { $0.opened == nil }.min { $0.added < $1.added } ?? open.first
+        return open.first { $0.progress < 1 } ?? items.filter { $0.opened == nil && $0.writer == nil }.min { $0.added < $1.added } ?? open.first
     }
     @ObservationIgnored private var coming: [Arrival] = []
     @ObservationIgnored var reading = false { didSet { if !reading { arrange() } } }
@@ -174,7 +175,21 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     // MARK: Bringing things in
 
+    var writers = (try? JSONDecoder().decode([String: Writer].self, from: UserDefaults.standard.data(forKey: "writers") ?? Data())) ?? [:] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(writers), forKey: "writers") }
+    }
+    @ObservationIgnored var checking: Set<String> = []
+
+    func followSite(_ home: URL) async {
+        coming.removeAll { $0.link == home }
+        arrange()
+        if await follow(home) { return }
+        coming.insert(Arrival(name: home.site, link: home, note: nil, trouble: "Couldn’t find a feed for this site."), at: 0)
+        arrange()
+    }
+
     func collect() async {
+        for site in writers.keys { Task { await refresh(site) } }
         let notes = Inbox.all()
         for note in notes where taking.insert(note.id).inserted {
             Task {
@@ -203,6 +218,10 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     /// `note` is the one it came in on from the share button. It's kept until the thing itself is here.
     @discardableResult func add(link: URL, note: String? = nil) async -> Item? {
+        if note == nil, link.path().isEmpty || link.path() == "/", link.query() == nil {
+            await followSite(link)
+            return nil
+        }
         // Something you've already been reading is opened, not fetched again.
         let link = Fetcher.arxivID(link).flatMap { URL(string: "https://arxiv.org/abs/\($0)") } ?? link
         if let here = all.first(where: { $0.link == link && $0.gone != true && ($0.opened != nil || !$0.marks.isEmpty) }) { note.map(Inbox.done); return latest[here.id] ?? here }

@@ -27,7 +27,7 @@ struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Library").font(.display).accessibilityAddTraits(.isHeader).padding(.bottom, Gap.room)
-                    if now == nil, !coming {
+                    if shelf.items.isEmpty, !coming {
                         VStack(alignment: .leading, spacing: Gap.step) {
                             Text("Nothing to read yet. Add a book, a paper or anything on the web.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color)
                             AddForm(done: {})
@@ -208,6 +208,14 @@ private struct Held: ViewModifier {
     let item: Item
     func body(content: Content) -> some View {
         content.contextMenu {
+            if item.kind == .article, let link = item.link {
+                let site = item.writer ?? link.site, name = item.site.isEmpty ? site : item.site
+                if library.writers[site] != nil {
+                    Button("Stop following \(name)", systemImage: "minus.circle") { library.writers[site] = nil }
+                } else if let home = URL(string: "/", relativeTo: link)?.absoluteURL {
+                    Button("Follow \(name)", systemImage: "plus.circle") { Task { await library.followSite(home) } }
+                }
+            }
             if let link = item.link { ShareLink(item: link) }
             Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(Motion.settle) { library.remove(item) } }
         }
