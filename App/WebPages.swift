@@ -313,7 +313,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
     func flash(_ p: Passage) async { await js("await F.flash(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) }
     func paint(_ marks: [Item.Mark]) { Task { await js("F.marks(m)", ["m": encode(marks)]) } }
-    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "hue": $0.shade?.rawValue ?? NSNull(), "tie": $0.thought?.isEmpty == false || reader?.tied($0.id) == true] } }
+    private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "hue": $0.shade?.rawValue ?? NSNull(), "note": $0.thought?.isEmpty == false] } }
 
     func visible() async -> (section: Int, offset: Int, text: String) {
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]

@@ -18,7 +18,7 @@ struct TalkView: View {
         self.reader = reader
         self.beside = beside
         self.close = close
-        let id = reader.companion.turns.last(where: \.you)?.id
+        let id = reader.companion.showing ?? reader.companion.turns.last(where: \.you)?.id
         _position = State(initialValue: id.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: String.self))
     }
 
@@ -123,16 +123,11 @@ struct TalkView: View {
         .contentMargins(.vertical, Self.fade, for: .scrollContent)
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         .soft(top: Self.fade, bottom: Self.fade)
-        // It opens, or makes room for the keyboard, with your last question at the top.
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { _ in if let id = all.last?.id { position.scrollTo(id: id, anchor: .top) } }
+        // It opens, or makes room for the keyboard, with the question it's open at on top.
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { _ in if let id = companion.showing ?? all.last?.id { position.scrollTo(id: id, anchor: .top) } }
         // The question stays put while its answer grows. Never aim at the moving bottom of the answer.
-        .onChange(of: companion.asked) {
-            if let id = all.last?.id { withAnimation(Motion.carry) { position.scrollTo(id: id, anchor: .top) } }
-        }
-        .onChange(of: companion.showing, initial: true) {
-            guard let turn = companion.showing, let id = all.first(where: { $0.id == turn || $0.answer?.id == turn })?.id else { return }
-            companion.showing = nil
-            position.scrollTo(id: id, anchor: .top)
+        .onChange(of: companion.moved) {
+            if let id = companion.showing ?? all.last?.id { withAnimation(Motion.carry) { position.scrollTo(id: id, anchor: .top) } }
         }
     }
     private static let fade = 10.0

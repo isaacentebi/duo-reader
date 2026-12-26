@@ -24,7 +24,10 @@ nonisolated struct Sheet: Equatable {
     var clear = 0.0                                    // room for the camera at the end of the top line
 }
 nonisolated struct Sentence: Hashable { var start: Int, end: Int, text: String }
-nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, end: Int, text: String }
+nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, end: Int, text: String
+    /// The same words, give or take one at either end. Nobody chooses a passage twice to the letter.
+    func near(_ p: Passage) -> Bool { section == p.section && Double(min(end, p.end) - max(start, p.start)) >= 0.8 * Double(max(end, p.end) - min(start, p.start)) }
+}
 
 /// One open book.
 @Observable final class Reader: Identifiable {
@@ -75,8 +78,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var about: CGRect?
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
-    /// What a highlight speaks to elsewhere. Set by the commonplace book.
-    var ties: Set<String> = []
 
     private var pace = UserDefaults.standard.object(forKey: "reading pace") as? Double ?? 1100   // characters a minute
     private var turned: (at: Date, end: Int)?
@@ -228,6 +229,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func pick(_ id: String, at spot: CGRect) {
         guard let mark = item.marks.first(where: { $0.id == id }) else { return }
+        // Words you asked about open what was said. Touch them again beside it, and there's everything else you can do.
+        if mark.talk, let said = companion.said(about: mark.passage), !talking || companion.showing != said.id { companion.show(said); return open(about: spot) }
         withAnimation(Motion.settle) { held = .init(mark: mark, at: spot) }
     }
     /// You've reached the end.
@@ -235,7 +238,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         if item.finished == nil { item.finished = .now; library.keep(record) }
         withAnimation(Motion.carry) { done = true }
     }
-    func tied(_ id: String) -> Bool { ties.contains(id) }
     func think(_ words: String, on id: String) {
         guard let i = item.marks.firstIndex(where: { $0.id == id }) else { return }
         item.marks[i].thought = words.isEmpty ? nil : words
@@ -293,7 +295,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
         case .ask: open(about: spot ?? held?.at); companion.attached = passage
-        case .explain: open(about: spot ?? held?.at); companion.ask(Companion.explain, about: passage)
+        case .explain:
+            open(about: spot ?? held?.at)
+            // Once is enough. What it said is still there.
+            if let said = companion.said(about: passage, explained: true) { companion.show(said) } else { companion.ask(Companion.explain, about: passage) }
         }
     }
 
@@ -302,7 +307,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         withAnimation(Motion.carry) { talking = true; unread = false; chrome = false; held = nil; chosen = nil }
     }
     /// Puts the conversation away. An answer still being written goes on, and says so at the foot of the page.
-    func shut() { companion.voice.stop(); companion.attached = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
+    func shut() { companion.voice.stop(); companion.attached = nil; companion.showing = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
 
     /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
     /// Without a colour, it's a passage you've asked about.

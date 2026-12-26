@@ -25,7 +25,6 @@ import SwiftUI
         library.reading = true
         lift = still ? nil : cover.map { (item, $0) }
         let book = Reader(item, library: library, at: spot)
-        book.ties = commonplace.ties(in: item)
         book.closed = { [weak self] in self?.put() }
         act(book)
         if still || lift != nil { reader = book } else { withAnimation(Motion.settle) { reader = book } }

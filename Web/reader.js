@@ -970,8 +970,8 @@ function paint() {
         i.style.cssText = `left:${l}px;width:${r - l}px;top:${y + h * .36}px`
         out.append(i)
       }
-      if (!m.tie) continue
-      // A point in the margin: something elsewhere speaks to this, or you wrote beside it.
+      if (!m.note) continue
+      // A point in the margin: you wrote beside this.
       const first = linesOf(s, m.start, Math.min(m.end, m.start + 60))[0]
       if (!first) continue
       const dot = document.createElement('b')

@@ -36,8 +36,8 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     private(set) var turns: [Turn] = []
     var attached: Passage?
     var asking = ""                 // what you've typed so far; it stays when the phone folds
-    var showing: String?            // turn to scroll to
-    private(set) var asked = 0      // goes up with every question
+    var showing: String?            // the question it's open at, if it isn't the last
+    private(set) var moved = 0      // goes up whenever it should go to that question
     private(set) var busy = false
     private(set) var doing: String?
     /// The answer being written. Only the paragraph under the pen watches this, so nothing else is redrawn as it grows.
@@ -46,6 +46,8 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     @ObservationIgnored private var pouring: Task<Void, Never>?
     @ObservationIgnored private var wire: [JSON] = []
     @ObservationIgnored private var wireBrain = ""
+    @ObservationIgnored private var given: [String: Int] = [:]      // how far into each part it has been given the text, so nothing is sent twice
+    @ObservationIgnored private var reached = Item.Place()          // the foot of the page being asked about
     @ObservationIgnored private var work: Task<Void, Never>?
     let voice = Voice()
 
@@ -64,7 +66,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     private func load() {
         turns = (try? JSONDecoder().decode([Turn].self, from: Data(contentsOf: turnsFile))) ?? []
         if let saved = try? JSONSerialization.jsonObject(with: Data(contentsOf: wireFile)) as? JSON {
-            wire = saved["messages"] as? [JSON] ?? []; wireBrain = saved["brain"] as? String ?? ""
+            wire = saved["messages"] as? [JSON] ?? []; wireBrain = saved["brain"] as? String ?? ""; given = saved["given"] as? [String: Int] ?? [:]
         }
     }
 
@@ -79,7 +81,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
 
     private func save() {
         try? JSONEncoder().encode(turns).write(to: turnsFile, options: .atomic)
-        try? JSONSerialization.data(withJSONObject: ["brain": wireBrain, "messages": wire]).write(to: wireFile, options: .atomic)
+        try? JSONSerialization.data(withJSONObject: ["brain": wireBrain, "messages": wire, "given": given]).write(to: wireFile, options: .atomic)
     }
 
     var exchanges: [Exchange] {
@@ -91,13 +93,15 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
 
     static let explain = "Explain this to me."
 
-    func showMark(_ id: String) {
-        guard let reader, let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
-        if mark.talk, let turn = turns.first(where: { $0.passage?.section == mark.section && $0.passage?.start == mark.start }) { showing = turn.id; reader.open() }
+    /// What's been said about these words already: their explanation, or failing that the last thing you asked.
+    func said(about p: Passage, explained: Bool = false) -> Exchange? {
+        let all = exchanges, about = all.filter { $0.question.passage?.near(p) == true }
+        return about.last { $0.question.text == Self.explain && $0.answer?.failed != true && ($0.answer?.text.isEmpty == false || busy && $0.id == all.last?.id) } ?? (explained ? nil : about.last)
     }
+    func show(_ e: Exchange) { showing = e.id; moved += 1 }
 
     func forget() {
-        work?.cancel(); turns = []; wire = []; save()
+        work?.cancel(); turns = []; wire = []; given = [:]; save()
         reader?.hushMarks()
     }
 
@@ -108,7 +112,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         // A question put before anyone was there to answer it, then put again, is one question.
         if let last = turns.last, last.you, last.text == words, last.passage == passage { turns.removeLast() }
         turns.append(.init(you: true, text: words, passage: passage, spoken: aloud))
-        asked += 1
+        showing = nil; moved += 1
         if let passage { reader.mark(passage) }
         save()
         if Accounts.shared.brain != nil { reply(aloud: aloud) }
@@ -165,10 +169,10 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
                 wire = turns.dropLast(2).filter { !$0.failed && !$0.text.isEmpty }.map { t in
                     t.you ? brain.you((t.passage.map { "<passage>\($0.text)</passage>\n\n" } ?? "") + t.text) : brain.them(t.text)
                 }
-                wireBrain = brain.id
+                wireBrain = brain.id; given = [:]
             }
-            var words = await scene(question, reader)
-            words += question.text
+            let (scene, now) = await scene(question, reader)
+            var words = scene + question.text
             if aloud { words += "\n\n(Spoken aloud. Answer the way you'd say it out loud: a few sentences, no formatting.)" }
 
             var draft = wire + [brain.you(words)]
@@ -185,7 +189,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             empty()
             update { $0.text = writing }
             if aloud { voice.finish() }
-            wire = draft
+            wire = draft; given.merge(now) { max($0, $1) }
         } catch {
             // Keep what was said. If it was cut short, the provider's transcript gets the plain version so nothing is lost.
             empty()
@@ -210,12 +214,15 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
 
     // MARK: What the companion knows
 
-    /// What's in front of the reader: the page, what led up to it, a little of what follows, and the words they've stopped at,
-    /// marked where they stand.
-    private func scene(_ question: Turn, _ reader: Reader) async -> String {
-        let (section, offset, page) = await reader.pages.visible()
-        guard reader.text.indices.contains(section) else { return "<page>\n\(page)\n</page>\n\n" }
-        let text = reader.text[section].text as NSString, p = question.passage, here = p?.section == section
+    /// A book short enough to be handed over whole.
+    private func short(_ reader: Reader) -> Bool { let whole = reader.text.reduce(0) { $0 + $1.text.utf16.count }; return whole > 0 && whole < 120_000 }
+
+    /// What's in front of the reader: what led up to the page, the page, a little of what follows, and the words they've
+    /// stopped at, marked where they stand. And how much of the book that is.
+    private func scene(_ question: Turn, _ reader: Reader) async -> (String, [String: Int]) {
+        let (section, offset, page) = await reader.pages.visible(), all = reader.text, item = reader.item
+        guard all.indices.contains(section) else { return ("<page>\n\(page)\n</page>\n\n", [:]) }
+        let text = all[section].text as NSString, p = question.passage, here = p?.section == section
         func cut(_ a: Int, _ b: Int) -> String {
             let a = max(0, min(a, text.length)), b = max(a, min(b, text.length))
             guard let p, here, p.start < b, p.end > a else { return text.substring(with: NSRange(location: a, length: b - a)) }
@@ -223,15 +230,37 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             return text.substring(with: NSRange(location: a, length: from - a)) + "<<" + text.substring(with: NSRange(location: from, length: to - from)) + ">>" + text.substring(with: NSRange(location: to, length: b - to))
         }
         let end = offset + (page as NSString).length, from = min(offset, here ? p!.start : offset), to = max(end, here ? p!.end : end)
-        var s = "<where chapter=\"\(reader.item.whereabouts(.init(section: section, offset: offset)))\" section=\"\(section)\" through=\"\(Int(reader.item.progress * 100))%\"/>\n"
-        s += "<before>\n\(cut(from - 2400, from))\n</before>\n<page>\n\(cut(from, to))\n</page>\n<after note=\"they haven't read this yet\">\n\(cut(to, to + 900))\n</after>\n\n"
+        let near = 2400, room = short(reader) ? near : 40_000
+        var now = [String(section): min(to, text.length)], shown = cut(from, to)
+        reached = .init(section: section, offset: to)
+        var after = cut(to, to + 900)
+        if reader.pages is PDFPages {
+            // Each page of a PDF is a part of its own, and the open phone shows two.
+            var next = section + 1
+            if end > text.length + 40, all.indices.contains(next) { shown += "\n\n" + all[next].text; reached = .init(section: next, offset: all[next].text.utf16.count); now[String(next)] = reached.offset; next += 1 }
+            if all.indices.contains(next) { after = String(all[next].text.prefix(900)) }
+        }
+
+        // What led up to it, but for what came with an earlier question. What's nearest is always there.
+        var before = "", n = section, foot = from
+        while true {
+            let had = given[String(n)], have = before.utf16.count, start = max(0, min(max(foot - (room - have), had ?? 0), foot - (near - have)))
+            before = (n == section ? cut(start, foot) : (all[n].text as NSString).substring(from: start)) + (before.isEmpty ? "" : "\n\n") + before
+            if n < section { now[String(n)] = foot }
+            guard n > 0, before.utf16.count < (had == nil ? room : near) else { break }
+            n -= 1; foot = all[n].text.utf16.count
+        }
+
+        var s = "<where chapter=\"\(item.whereabouts(.init(section: section, offset: offset)))\" section=\"\(section)\" through=\"\(Int(item.progress * 100))%\"/>\n"
+        s += "<before>\n\(before)\n</before>\n<page>\n\(shown)\n</page>\n<after note=\"they haven't read this yet\">\n\(after)\n</after>\n\n"
         if let p { s += here ? "They stopped at the words between << and >>.\n\n" : "<passage section=\"\(p.section)\">\n\(p.text)\n</passage>\n\n" }
-        return s
+        return (s, now)
     }
+    /// They haven't got here yet.
+    private func ahead(_ section: Int, _ offset: Int) -> Bool { (section, offset) >= (reached.section, reached.offset) }
 
     private func system(_ reader: Reader) -> String {
         let item = reader.item
-        let whole = reader.text.reduce(0) { $0 + $1.text.utf16.count }
         var s = """
         You are the friend every serious reader wishes were sitting beside them. You've lived with this book for years. You're warm, unhurried and exact, and you care more that they see it for themselves than that you seem clever. They are reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"). They're bright, they've stopped at a sentence, and they've looked up at you.
 
@@ -239,17 +268,19 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
 
         How you help:
         Answer first, in plain words, the way you'd say it across a table. Don't restate the question, announce what the passage is about, or praise anyone.
-        Read the words where they stand. You're given the page, what came just before it and a little of what follows. Most confusion comes from losing what the author was answering a paragraph ago, so tie it to that when it helps.
+        Read the words where they stand. You're given what led up to the page, the page itself, and a little of what follows. Most confusion comes from losing what the author was answering a paragraph ago, so tie it to that when it helps.
         If a word is carrying an old or technical meaning, say what it means here.
         If an example would do more than an explanation, give only the example, and make it ordinary.
         Say so when the author is joking, being unfair, or probably wrong, and when careful readers disagree. If the reader has it wrong, tell them kindly and straight.
         Now and then, when there's a real one, leave them with a question worth taking back to the page. Not as a habit.
 
-        Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to go there. Never give away what happens beyond their page unless they ask.
+        Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to go there.
 
-        This is one conversation that runs through the whole book, so remember what you've worked out together. They also keep every passage they've marked, in every book, with their notes. When this idea truly answers or contradicts one of those, look it up with the commonplace tool and say so in a sentence, naming the book. Never force it.
+        They haven't read past this page, and you have. In a story, never give away what's coming: not what happens, not what someone turns out to be, not a hint that something will matter later. That goes for what you look up and for what you already know of the book. If they guess at something ahead, or name it, neither confirm nor correct it. If they ask what to watch for, or whether someone matters, answer from the pages they've read and nothing else. If only what's ahead can answer them, say so lightly. If they tell you outright to spoil it, do.
+
+        This is one conversation that runs through the whole book, so remember what you've worked out together. Only this book is open. What they marked in other books, and what you said about it there, is kept apart; the commonplace tool looks it up when they ask what else they've read that speaks to this. Don't bring those books in unless they do.
         """
-        if whole < 120_000, whole > 0 {
+        if short(reader) {
             s += "\n\nThe complete text:\n\n" + reader.text.enumerated().map { "<section number=\"\($0)\" title=\"\($1.title)\">\n\($1.text)\n</section>" }.joined(separator: "\n")
         } else {
             s += "\n\nYou can look things up in the book with your tools: check the text rather than quoting from memory. Its sections:\n" + reader.text.enumerated().map { "\($0). \($1.title) (\($1.text.utf16.count) characters)" }.joined(separator: "\n")
@@ -259,14 +290,14 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
 
     private func tools(_ reader: Reader) -> [Tool] {
         [
-            Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
+            Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it, and says which places are ahead of the reader. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
                 let words = $0["words"] as? String ?? ""
                 let hits = reader.find(words, limit: 12, apart: 500)
-                if !hits.isEmpty { return hits.map { "[section \($0.section), \(reader.text[$0.section].title), at \($0.start)] …\(reader.around($0, 260))…" }.joined(separator: "\n\n") }
+                if !hits.isEmpty { return hits.map { "[section \($0.section), \(reader.text[$0.section].title), at \($0.start)\(self.ahead($0.section, $0.start) ? ", ahead of the reader" : "")] …\(reader.around($0, 260))…" }.joined(separator: "\n\n") }
                 let wanted = Set(words.lowercased().split { !$0.isLetter }.filter { $0.count > 3 }.map(String.init))
                 let close = reader.text.enumerated().flatMap { i, s in s.text.split(separator: "\n").map { line in (i, line, wanted.count { line.localizedCaseInsensitiveContains($0) }) } }
                     .filter { $0.2 > 0 }.sorted { $0.2 > $1.2 }.prefix(8)
-                return close.isEmpty ? "Not found." : close.map { "[section \($0.0), \(reader.text[$0.0].title)] \($0.1.trimmingCharacters(in: .whitespaces).prefix(900))" }.joined(separator: "\n\n")
+                return close.isEmpty ? "Not found." : close.map { "[section \($0.0), \(reader.text[$0.0].title)\(self.ahead($0.0, reader.text[$0.0].text.utf16.distance(from: reader.text[$0.0].text.startIndex, to: $0.1.startIndex)) ? ", ahead of the reader" : "")] \($0.1.trimmingCharacters(in: .whitespaces).prefix(900))" }.joined(separator: "\n\n")
             },
             Tool(name: "read", description: "Read the book from a given point: about 12,000 characters of the section, starting at the character position.", input: ["section": "#Section number", "start": "#Character position in the section; 0 for its beginning"]) { [reader] in
                 let i = ($0["section"] as? NSNumber)?.intValue ?? 0, from = max(0, ($0["start"] as? NSNumber)?.intValue ?? 0)
@@ -274,13 +305,16 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
                 let s = reader.text[i].text as NSString
                 guard from < s.length else { return "The section ends at \(s.length)." }
                 let r = s.rangeOfComposedCharacterSequences(for: NSRange(location: from, length: min(12_000, s.length - from)))
-                return s.substring(with: r) + (r.upperBound < s.length ? "\n\n[continues at \(r.upperBound) of \(s.length)]" : "\n\n[end of section]")
+                // Where they've got to is marked, if it's in here.
+                let mark = i == self.reached.section && NSLocationInRange(self.reached.offset, r) ? self.reached.offset : self.ahead(i, r.location) ? r.location : nil
+                let words = mark.map { s.substring(with: NSRange(location: r.location, length: $0 - r.location)) + "\n\n[the reader hasn't read past here]\n\n" + s.substring(with: NSRange(location: $0, length: r.upperBound - $0)) } ?? s.substring(with: r)
+                return words + (r.upperBound < s.length ? "\n\n[continues at \(r.upperBound) of \(s.length)]" : "\n\n[end of section]")
             },
             Tool(name: "highlights", description: "Everything the reader has highlighted or asked about in this book, in order.", input: [:]) { [reader] _ in
                 let marks = reader.item.marks.sorted { ($0.section, $0.start) < ($1.section, $1.start) }
                 return marks.isEmpty ? "Nothing yet." : marks.map { "[section \($0.section), \(reader.item.whereabouts(.init(section: $0.section, offset: $0.start)))\($0.talk ? ", asked about" : "")] \($0.text)" }.joined(separator: "\n\n")
             },
-            Tool(name: "commonplace", description: "Search everything the reader has marked in any book, article or paper, with the notes they wrote beside it. Finds passages by their words, not their meaning, so give several words the passage might use, including near synonyms. The best matches come first.", input: ["words": "Several words, separated by spaces"]) { [reader] in
+            Tool(name: "commonplace", description: "Search what the reader has marked in their other books, articles and papers, with their notes and what you told them about it. For when they ask about something else they've read. Finds passages by their words, not their meaning, so give several words the passage might use, including near synonyms. The best matches come first.", input: ["words": "Several words, separated by spaces"]) { [reader] in
                 Commonplace.search($0["words"] as? String ?? "", in: reader.library, besides: reader.item)
             },
         ]

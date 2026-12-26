@@ -40,21 +40,17 @@ struct ChoiceBar: View {
     }
 }
 
-/// Touch a highlight and the same bar appears beside it, with your note and what the passage speaks to in other books.
+/// Touch a highlight and the same bar appears beside it, with your note.
 struct MarkBar: View {
     @Environment(Desk.self) private var desk
-    @Environment(Commonplace.self) private var commonplace
     let reader: Reader, held: Reader.Held
     @State private var thought = ""
     @State private var noting = false
     @FocusState private var writing: Bool
 
     var body: some View {
-        let ties = commonplace.answers(to: held.mark.id).prefix(2), wide = noting || !thought.isEmpty || !ties.isEmpty
+        let wide = noting || !thought.isEmpty
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(ties, id: \.0.id) { passage, why in
-                Text("\(Text(passage.item.title).fontWeight(.semibold))  \(why)").font(.small).lineHeight(.exact(points: 21)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 19).padding(.top, 12)
-            }
             if noting || !thought.isEmpty {
                 TextField("", text: $thought, prompt: Text("Your note").foregroundStyle(desk.look.paper.color.opacity(0.5)), axis: .vertical)
                     .font(.small).lineLimit(1...6).focused($writing).submitLabel(.done).tint(desk.look.paper.color).padding(.horizontal, 19).padding(.top, 14).padding(.bottom, 4).writes($writing)
@@ -80,7 +76,7 @@ struct MarkBar: View {
         .onAppear { thought = held.mark.thought ?? "" }
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }
-    private var passage: Passage { .init(section: held.mark.section, start: held.mark.start, end: held.mark.end, text: held.mark.text) }
+    private var passage: Passage { held.mark.passage }
     private func drop() { withAnimation(Motion.touch) { reader.held = nil } }
 }
 

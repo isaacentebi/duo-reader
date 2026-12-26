@@ -214,7 +214,7 @@ private struct Marked: View {
                     Text("Hold a word in the book, then drag to choose a passage. What you highlight is kept here.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room)
                 }
                 ForEach(marks) { m in
-                    Button { go { await reader.pages.flash(.init(section: m.section, start: m.start, end: m.end, text: m.text)) } } label: { entry(m) }
+                    Button { go { await reader.pages.flash(m.passage) } } label: { entry(m) }
                         .buttonStyle(Press())
                         .swipeActions { Button("Remove", role: .destructive) { withAnimation(Motion.settle) { reader.unmark(m.id) } } }
                         .contextMenu {

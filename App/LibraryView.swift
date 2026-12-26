@@ -219,8 +219,6 @@ private struct AddForm: View {
     @Environment(\.scenePhase) private var phase
     let done: () -> Void
     @State private var words = ""
-    @State private var choosing = false
-    @AppStorage("files") private var from: URL?           // the folder the last one came from
     @State private var lost = false             // what you typed isn't a link
     @State private var copied = false
     @FocusState private var writing: Bool
@@ -237,20 +235,16 @@ private struct AddForm: View {
             if lost { Text("That isn’t a link.").font(.small).foregroundStyle(desk.look.faint.color).padding(.top, Gap.near).transition(.opacity) }
             HStack(spacing: 10) {
                 if copied { way("Use copied link", "doc.on.clipboard", paste) }
-                way("Choose a file", "folder") { choosing = true }
+                way("Choose a file", "folder") { Files.shared.open() }
             }
             .padding(.top, 10)
         }
         .tint(desk.look.rubric.color)
         .onChange(of: words) { withAnimation(Motion.touch) { lost = false } }
-        // It opens from the card it's on. The library underneath can't show anything while the card covers it.
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.epub, .pdf], allowsMultipleSelection: true) { r in
-            let files = (try? r.get()) ?? []
-            if let one = files.first { from = one.deletingLastPathComponent(); done() }
-            for url in files { Task { await library.add(file: url) } }
+        .onAppear {
+            Files.shared.chosen = { all in done(); for file in all { Task { await library.add(file: file) } } }
+            Files.shared.prepare()
         }
-        // Left to itself, iOS opens Folio's own folder, where there's nothing to choose.
-        .fileDialogDefaultDirectory(from)
         // This only asks whether there is a link. iOS keeps what it says to itself until you tap.
         .task(id: phase) { copied = ((try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []).contains(\.probableWebURL) }
     }
@@ -268,4 +262,34 @@ private struct AddForm: View {
         words = ""; done()
         Task { await library.add(link: url) }
     }
+}
+
+/// The iPhone's own file picker. The first one takes iOS a couple of seconds to find, with nothing to show for it, so it's
+/// asked for as soon as there's a button that could want it. It opens over whatever is on top, and there's one for the whole
+/// app, so folding the phone while it's up loses nothing.
+private final class Files: NSObject, UIDocumentPickerDelegate {
+    static let shared = Files()
+    var chosen: ([URL]) -> Void = { _ in }
+    private var picker: UIDocumentPickerViewController?
+
+    func prepare() {
+        guard picker == nil else { return }
+        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.epub, .pdf])
+        p.allowsMultipleSelection = true
+        // Where the last one came from. Left to itself, iOS opens Folio's own folder, where there's nothing to choose.
+        p.directoryURL = UserDefaults.standard.url(forKey: "files")
+        p.delegate = self
+        p.loadViewIfNeeded()
+        picker = p
+    }
+    func open() {
+        guard let picker, picker.presentingViewController == nil, var top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        top.present(picker, animated: true)
+    }
+    func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        UserDefaults.standard.set(urls.first?.deletingLastPathComponent(), forKey: "files")
+        picker = nil; prepare(); chosen(urls)
+    }
+    func documentPickerWasCancelled(_: UIDocumentPickerViewController) { picker = nil; prepare() }
 }

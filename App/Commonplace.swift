@@ -100,8 +100,6 @@ import SwiftUI
     nonisolated static func answers(to id: String, links: [Link], byID: [String: Passage]) -> [(Passage, why: String)] {
         links.compactMap { l in (l.a == id ? byID[l.b] : l.b == id ? byID[l.a] : nil).map { ($0, why: l.why) } }
     }
-    /// The passages in a book that speak to something elsewhere.
-    func ties(in item: Item) -> Set<String> { Set(saved.links.filter { byID[$0.a] != nil && byID[$0.b] != nil }.flatMap { [$0.a, $0.b] }).intersection(item.marks.map(\.id)) }
     func why(_ a: String, _ b: String) -> String? { saved.links.first { $0.joins(a, b) }?.why }
     func threads(with id: String) -> [Thread] { threads.filter { $0.passages.contains(id) } }
     /// The books that have something in here, the one with the latest passage first.
@@ -166,21 +164,21 @@ nonisolated extension Item.Mark {
 // MARK: For the conversation
 
 extension Commonplace {
-    /// Everything you've marked in every book, best matches first. The book you're reading comes last: it has a tool of its own.
+    /// What the books share. Each has a conversation of its own; this is how one of them looks into the others: what you marked
+    /// there, your notes, and what was said about it. Only what matches comes back, best first.
     static func search(_ words: String, in library: Library, besides open: Item) -> String {
         func terms(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let wanted = Set(terms(words).filter { $0.count > 2 }.map { String($0.prefix(max(4, $0.count - 2))) })
-        // The open book's own copy has whatever was marked a moment ago.
-        let all = ([open] + library.all.filter { $0.id != open.id }).flatMap { item in item.marks.map { Passage(mark: $0, item: item, place: item.whereabouts(.init(section: $0.section, offset: $0.start))) } }
-        guard !all.isEmpty else { return "The reader hasn't marked anything yet." }
-        let scored = all.map { p -> (Passage, Int) in
-            let there = terms("\(p.plain) \(p.mark.thought ?? "") \(p.item.title) \(p.item.author)")
-            return (p, wanted.count { w in there.contains { $0.hasPrefix(w) } })
-        }
-        // A small book is handed over whole, so the match can be made on the idea and not the word.
-        let found = (all.count > 60 ? scored.filter { $0.1 > 0 } : scored).sorted { ($0.1, $0.0.item.id == open.id ? 0 : 1, $0.0.mark.date) > ($1.1, $1.0.item.id == open.id ? 0 : 1, $1.0.mark.date) }.prefix(60)
-        return found.isEmpty ? "Nothing they've marked uses those words. Try others." : found.map { p, _ in
-            "[\(p.item.title)\(p.item.byline.isEmpty ? "" : ", \(p.item.byline)"), \(p.place)\(p.item.id == open.id ? ", the book open now" : ""), marked \(p.mark.date.formatted(date: .abbreviated, time: .omitted))] \(p.plain)" + (p.mark.thought.map { "\nThe reader's note: \($0)" } ?? "")
+        let all = library.all.filter { $0.id != open.id }.flatMap { item in item.marks.map { Passage(mark: $0, item: item, place: item.whereabouts(.init(section: $0.section, offset: $0.start))) } }
+        guard !all.isEmpty else { return "The reader hasn't marked anything in another book yet." }
+        let found = all.compactMap { p -> (Passage, [(asked: String, told: String)], Int)? in
+            let talk = talk(about: p), there = terms("\(p.plain) \(p.mark.thought ?? "") \(p.item.title) \(p.item.author) \(talk.map { $0.asked + " " + $0.told }.joined(separator: " "))")
+            let score = wanted.count { w in there.contains { $0.hasPrefix(w) } }
+            return score > 0 ? (p, talk, score) : nil
+        }.sorted { ($0.2, $0.0.mark.date) > ($1.2, $1.0.mark.date) }.prefix(12)
+        return found.isEmpty ? "Nothing they've marked in another book uses those words. Try others." : found.map { p, talk, _ in
+            "[from another book: \(p.item.title)\(p.item.byline.isEmpty ? "" : ", \(p.item.byline)"), \(p.place)] \(p.plain)" + (p.mark.thought.map { "\nTheir note: \($0)" } ?? "")
+                + talk.map { "\nThey asked: \($0.asked)" + ($0.told.isEmpty ? "" : "\nYou said: \($0.told)") }.joined()
         }.joined(separator: "\n\n")
     }
 }

@@ -25,6 +25,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
         var hue: Hue?
         /// Its marker's colour, if it was highlighted and not only asked about. The first ones were made before there was a choice.
         var shade: Hue? { hue ?? (talk ? nil : .pink) }
+        var passage: Passage { .init(section: section, start: start, end: end, text: text) }
     }
 
     var id = UUID().uuidString

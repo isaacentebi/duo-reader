@@ -24,12 +24,14 @@ extension Commonplace {
         UIApplication.shared.endBackgroundTask(pass)
     }
 
-    /// What you asked about a passage, from the conversation in its book.
-    nonisolated static func asked(_ p: Passage) -> [String] {
+    nonisolated static func asked(_ p: Passage) -> [String] { talk(about: p).map(\.asked) }
+    /// What you asked about a passage and what you were told, from the conversation in its book.
+    nonisolated static func talk(about p: Passage) -> [(asked: String, told: String)] {
         guard p.mark.talk || p.mark.asked == true, let turns = try? JSONSerialization.jsonObject(with: Data(contentsOf: p.item.folder.appending(path: "talk.json"))) as? [[String: Any]] else { return [] }
-        return turns.compactMap { t in
-            guard t["you"] as? Bool == true, let about = t["passage"] as? [String: Any], about["section"] as? Int == p.mark.section, about["start"] as? Int == p.mark.start else { return nil }
-            return t["text"] as? String
+        return turns.indices.compactMap { i in
+            guard turns[i]["you"] as? Bool == true, let about = turns[i]["passage"] as? [String: Any], about["section"] as? Int == p.mark.section, about["start"] as? Int == p.mark.start, let asked = turns[i]["text"] as? String else { return nil }
+            let next = i + 1 < turns.count && turns[i + 1]["you"] as? Bool == false ? turns[i + 1]["text"] as? String : nil
+            return (asked, next ?? "")
         }
     }
 }
