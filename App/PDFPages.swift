@@ -105,16 +105,22 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.overrideUserInterfaceStyle = .light
         if (self.look.stock, self.look.warmth) != (look.stock, look.warmth) || !placed { self.look = look; reader.map { paint($0.item.marks) } }
         let held = reader?.held?.mark
-        if self.sheet.screen != sheet.screen { pdf.clearSelection() }
-        defer { Task { pdf.layoutIfNeeded(); await reader?.settled(on: sheet.screen, holding: held) } }
+        guard !placed || self.sheet.screen != sheet.screen || self.sheet.pages != sheet.pages else { return }
+        // The page controller goes away on a fold. The words belong to the document.
+        let chosen = flashing ? nil : pdf.currentSelection?.copy() as? PDFSelection
+        if chosen != nil { pdf.clearSelection() }
+        defer {
+            pdf.layoutIfNeeded()
+            if let chosen { pdf.setCurrentSelection(chosen, animate: false) }
+            Task { await reader?.settled(on: sheet.screen, holding: held) }
+        }
         guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return self.sheet = sheet }
-        let current = pdf.currentPage.map { doc.index(for: $0) }
+        let current = (chosen?.pages.first ?? pdf.currentPage).map { doc.index(for: $0) }
         let index = placed ? current : reader?.item.place.section
         self.sheet = sheet
         // The page controller keeps its neighbours during a swipe. Retire it before changing the last pair.
         if placed {
             placed = false
-            pdf.clearSelection()
             pdf.usePageViewController(false)
         }
         if sheet.pages == 2, count % 2 == 1, let last = doc.page(at: count - 1) {
