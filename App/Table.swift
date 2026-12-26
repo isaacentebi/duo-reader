@@ -31,7 +31,8 @@ import SwiftUI
 
     func returnToPaper() {
         guard let last = trail.popLast(), let item = library.item(last.id) else { return }
-        next = (item, last.place); put()
+        // Only told where to open if that isn't where its bookmark is, or reading on from there wouldn't move it.
+        next = (item, item.place == last.place ? nil : last.place); put()
     }
 
     init(_ library: Library, _ commonplace: Commonplace) { self.library = library; self.commonplace = commonplace }

@@ -179,17 +179,29 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(writers), forKey: "writers") }
     }
     @ObservationIgnored var checking: Set<String> = []
+    @ObservationIgnored private var looked = Date.distantPast
 
-    func followSite(_ home: URL) async {
-        coming.removeAll { $0.link == home }
-        arrange()
-        if await follow(home) { return }
-        coming.insert(Arrival(name: home.site, link: home, note: nil, trouble: "Couldn’t find a feed for this site."), at: 0)
-        arrange()
+    /// It has a line in the library while its latest post is on the way.
+    @discardableResult func followSite(_ home: URL, or give: Bool = true) async -> Bool {
+        let row = Arrival(name: home.site, link: home, note: nil)
+        coming.removeAll { $0.link == home }; coming.insert(row, at: 0)
+        withAnimation(Motion.settle) { arrange() }
+        let found = await follow(home)
+        coming.removeAll { $0.id == row.id }
+        if !found, give { coming.insert(Arrival(name: home.site, link: home, note: nil, trouble: "Couldn’t find a feed for this site."), at: 0) }
+        withAnimation(Motion.settle) { arrange() }
+        return found
+    }
+    /// New posts from everyone you follow, one after another, once you've settled in.
+    private func catchUp() async {
+        guard !writers.isEmpty, Date.now.timeIntervalSince(looked) > 1200 else { return }
+        looked = .now
+        try? await Task.sleep(for: .seconds(2))
+        for site in writers.keys.sorted() { await refresh(site) }
     }
 
     func collect() async {
-        for site in writers.keys { Task { await refresh(site) } }
+        Task { await catchUp() }
         let notes = Inbox.all()
         for note in notes where taking.insert(note.id).inserted {
             Task {
@@ -218,10 +230,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     /// `note` is the one it came in on from the share button. It's kept until the thing itself is here.
     @discardableResult func add(link: URL, note: String? = nil) async -> Item? {
-        if note == nil, link.path().isEmpty || link.path() == "/", link.query() == nil {
-            await followSite(link)
-            return nil
-        }
+        // A front page is somewhere to follow. If there's nothing to follow there, it may still be something to read.
+        if note == nil, link.path().isEmpty || link.path() == "/", link.query() == nil, await followSite(link, or: false) { return nil }
         // Something you've already been reading is opened, not fetched again.
         let link = Fetcher.arxivID(link).flatMap { URL(string: "https://arxiv.org/abs/\($0)") } ?? link
         if let here = all.first(where: { $0.link == link && $0.gone != true && ($0.opened != nil || !$0.marks.isEmpty) }) { note.map(Inbox.done); return latest[here.id] ?? here }

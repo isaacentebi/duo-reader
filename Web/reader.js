@@ -75,7 +75,9 @@ async function parse(i) {
     if (el.localName === 'a' && el.hasAttribute('href')) {
       el.setAttribute('href', address(el.getAttribute('href'), url))
       if (!el.getAttribute('href')) el.removeAttribute('href')
-      if (el.closest('.ltx_cite') || /noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent) && !(el.matches('.ltx_ref') && !el.closest('.ltx_cite')))) el.setAttribute('data-note', '')
+      if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent) && !(el.matches('.ltx_ref') && !el.closest('.ltx_cite')))) el.setAttribute('data-note', '')
+      // A reference by name opens the same slip, but it's part of the sentence and set like it.
+      else if (el.closest('.ltx_cite') && el.hash) el.setAttribute('data-cite', '')
     }
     if (el.style?.length) for (const p of ['color', 'background', 'background-color', 'font-family', 'line-height', 'width', 'height', 'position']) el.style.removeProperty(p)
   }
@@ -1113,7 +1115,7 @@ document.addEventListener('click', async e => {
     const url = new URL(a.href), bare = url.href.split('#')[0]
     const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
     if (i < 0) return post('link', { url: a.href })
-    if (a.hasAttribute('data-note')) {
+    if (a.hasAttribute('data-note') || a.hasAttribute('data-cite')) {
       const t = await section(i), el = t.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
       const text = said(el?.closest('li, aside, p, dd, div') ?? el).replace(/↩.*$/s, '').trim()
       tidy(here.section)
