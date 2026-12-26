@@ -34,13 +34,13 @@ struct PassagePage: View {
         // Read again on the way back from the book, where you may have asked something.
         .task(id: table.reader == nil) {
             let p = passage
-            asked = await Task.detached { Commonplace.asked(p) }.value
+            asked = await Task.detached { Commonplace.asked(p) }.value.filter { $0 != Companion.explain }
         }
     }
     private var gone: Bool { book.passage(passage.id) == nil }
     private var answers: [(Commonplace.Passage, why: String)] { book.answers(to: passage.id) }
     private var threads: [Commonplace.Thread] { book.threads(with: passage.id) }
-    private func label(_ s: String) -> some View { Text(s).font(.word).foregroundStyle(desk.look.faint.color) }
+    private func label(_ s: String) -> some View { Text(s).font(.label) }
 
     private var questions: some View {
         VStack(alignment: .leading, spacing: Gap.hair) {
@@ -55,7 +55,7 @@ struct PassagePage: View {
                 Button { volume.turn(to: .passage(other.id)) } label: {
                     VStack(alignment: .leading, spacing: Gap.near) {
                         Text(why).font(.word).lineHeight(.exact(points: 24))
-                        Text(other.words).font(.word).lineHeight(.exact(points: 24)).lineLimit(3).foregroundStyle(desk.look.rubric.color)
+                        Quoted(other.words, lines: 3)
                         Source(words: other.source)
                     }
                     .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -84,7 +84,7 @@ private struct Note: View {
     @FocusState private var pen: Bool
     var body: some View {
         TextField("", text: $words, prompt: Text("What do you think?").foregroundStyle(desk.look.faint.color), axis: .vertical)
-            .font(.word).focused($pen).submitLabel(.done).frame(minHeight: 32)
+            .font(.word).focused($pen).submitLabel(.done).padding(.horizontal, 16).padding(.vertical, 13).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous))
             .onChange(of: passage.mark.thought, initial: true) { if !pen { words = passage.mark.thought ?? ""; was = words } }
             // Return puts the pen down, as it does everywhere a note is one thought long.
             .onChange(of: words) { if words.contains("\n") { words = words.replacing("\n", with: " ").trimmingCharacters(in: .whitespaces); pen = false } else if pen { follow() } }
@@ -96,40 +96,28 @@ private struct Note: View {
     private func keep() { if words != was { was = words; book.write(words, beside: passage) } }
 }
 
-/// What you can do with a passage, in words along the foot of its page.
-struct PassageWords: View {
+/// What you can do with a passage, down the side of its page.
+struct PassageTools: View {
     @Environment(Commonplace.self) private var book
     @Environment(Library.self) private var library
     @Environment(Table.self) private var table
     @Environment(Volume.self) private var volume
     let passage: Commonplace.Passage
-    /// The way back, where it shares the line.
-    var back: (() -> Void)?
     @State private var copied = false
     var body: some View {
-        HStack(spacing: 0) {
-            if let back { Act("Back", font: .word, action: back); Spacer(minLength: 0) }
-            if book.passage(passage.id) == nil {
-                Act("Put back", font: .word) { withAnimation(Motion.settle) { book.putBack(passage) } }
-                if back == nil { Spacer(minLength: 0) }
-            } else {
-                if let item = library.item(passage.item.id) {
-                    Act("Open", font: .word) { table.open(item, at: passage.spot) }
-                    Spacer(minLength: 0)
-                    Act("Ask", font: .word) { table.open(item, at: passage.spot) { $0.act(.ask, on: .init(section: passage.mark.section, start: passage.mark.start, end: passage.mark.end, text: passage.mark.text)) } }
-                    Spacer(minLength: 0)
-                }
-                Act(copied ? "Copied" : "Copy", font: .word) {
-                    UIPasteboard.general.string = "“\(passage.plain)”\n\n\(passage.source)"
-                    Feel.keep(); copied = true
-                }
-                .task(id: copied) { guard copied, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }; copied = false }
-                Spacer(minLength: 0)
-                Act("Share", font: .word) { volume.sharing = passage }
-                Spacer(minLength: 0)
-                Act("Remove", font: .word) { volume.remove(passage, from: book) }
-            }
+        if book.passage(passage.id) == nil {
+            Rail([("Put back", "arrow.uturn.backward", { withAnimation(Motion.settle) { book.putBack(passage) } })])
+        } else {
+            let item = library.item(passage.item.id)
+            Rail((item.map { item in [
+                ("Open in the book", "book", { table.open(item, at: passage.spot) }),
+                ("Ask about it", "bubble.left", { table.open(item, at: passage.spot) { $0.act(.ask, on: .init(section: passage.mark.section, start: passage.mark.start, end: passage.mark.end, text: passage.mark.text)) } }),
+            ] } ?? []) + [
+                ("Copy", copied ? "checkmark" : "doc.on.doc", { UIPasteboard.general.string = "“\(passage.plain)”\n\n\(passage.source)"; Feel.keep(); copied = true }),
+                ("Share", "square.and.arrow.up", { volume.sharing = passage }),
+                ("Remove", "trash", { volume.remove(passage, from: book) }),
+            ])
+            .task(id: copied) { guard copied, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }; copied = false }
         }
-        .frame(maxWidth: 395.5)
     }
 }

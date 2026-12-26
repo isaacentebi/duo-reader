@@ -19,7 +19,7 @@ struct ThreadList: View {
                 }
                 if threads.isEmpty { if !book.weaving { empty.frame(maxWidth: wide, alignment: .leading) } }
                 else {
-                    LazyVGrid(columns: span.grid, alignment: .leading, spacing: Gap.room) { ForEach(threads) { ThreadEntry(thread: $0) } }.padding(.bottom, Gap.room)
+                    LazyVGrid(columns: span.grid, alignment: .leading, spacing: Gap.step) { ForEach(threads) { ThreadEntry(thread: $0) } }.padding(.bottom, Gap.room)
                     if Accounts.shared.brain == nil { Act("Connect ChatGPT or Claude to keep these going", quiet: true, font: .word) { volume.settings = true } }
                 }
             }
@@ -43,15 +43,16 @@ struct ThreadList: View {
 /// A thread in a list: what it says, and its string.
 struct ThreadEntry: View {
     @Environment(Commonplace.self) private var book
+    @Environment(Desk.self) private var desk
     @Environment(Volume.self) private var volume
     let thread: Commonplace.Thread
     var body: some View {
         Button { volume.turn(to: .thread(thread.id)) } label: {
             VStack(alignment: .leading, spacing: Gap.near) {
-                Text(thread.title).font(.word).lineHeight(.exact(points: 24)).multilineTextAlignment(.leading)
+                Text(thread.title).font(.ui(17, .semibold)).lineSpacing(2).multilineTextAlignment(.leading)
                 Strung(passages: book.passages(of: thread), wide: 200, small: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(desk.look.well.color, in: .rect(cornerRadius: 18, style: .continuous)).contentShape(.rect)
         }
         .buttonStyle(Press()).accessibilityElement().accessibilityLabel(thread.title).accessibilityAddTraits(.isButton)
     }

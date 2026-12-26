@@ -24,7 +24,7 @@ struct NoteView: View {
                 Color.clear.contentShape(.rect)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(note.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(.small).lineHeight(.exact(points: 22)).padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(note.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(.book(16)).lineHeight(.exact(points: 23)).padding(.horizontal, 22).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
                         if !note.href.isEmpty {
                             Rule().padding(.horizontal, 22)
                             HStack(spacing: Gap.wide) { Act("Copy") { UIPasteboard.general.string = note.text; Feel.keep(); shut() }; Spacer(); Act("All the notes", action: go) }.padding(.horizontal, 22).frame(height: 48)
@@ -33,8 +33,7 @@ struct NoteView: View {
                     .onGeometryChange(for: Double.self) { $0.size.height } action: { height = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
-                .frame(width: wide, height: tall).clipShape(.rect(cornerRadius: 12))
-                .modifier(Slip())
+                .frame(width: wide, height: tall).clipShape(.rect(cornerRadius: 22, style: .continuous)).raised(.rect(cornerRadius: 22, style: .continuous))
                 .offset(x: (right ? page : 0) + (page - wide) / 2, y: bottom - tall + max(-8, pulled))
                 .opacity(height == 0 ? 0 : 1)
             }

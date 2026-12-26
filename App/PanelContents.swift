@@ -3,45 +3,40 @@ import SwiftUI
 /// The contents of the book, what you've marked in it, and a way to find anything.
 struct ContentsPanel: View {
     @Environment(Desk.self) private var desk
-    @Environment(\.dismiss) private var dismiss
-    let reader: Reader
-    var page = false
-    var close: (() -> Void)?
+    let reader: Reader, close: () -> Void
     @State private var search: Search
     @State private var tab: Tab
     @FocusState private var typing: Bool
-    private enum Tab: String, CaseIterable { case contents = "Contents", highlights = "Highlights", find = "Find" }
+    private enum Tab: String, CaseIterable { case contents = "Chapters", highlights = "Highlights", find = "Search" }
 
-    init(reader: Reader, search: Search? = nil, page: Bool = false, close: (() -> Void)? = nil) {
-        self.reader = reader; self.page = page; self.close = close
+    init(reader: Reader, search: Search? = nil, close: @escaping () -> Void) {
+        self.reader = reader; self.close = close
         let search = search ?? Search(reader)
         search.come()
         _search = State(initialValue: search); _tab = State(initialValue: search.asking ? .find : .contents)
     }
 
-    private func shut() { search.leave(); typing = false; close?() ?? dismiss() }
+    private func shut() { search.leave(); typing = false; close() }
     private func go(_ there: @escaping () async -> Void) { shut(); reader.leap(there) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                HStack(spacing: page ? Gap.room : Gap.step) { ForEach(Tab.allCases, id: \.self) { t in Choice(words: t.rawValue, on: tab == t) { tab = t; typing = t == .find } } }
-                Spacer(minLength: Gap.near)
-                Act("Close", quiet: true, action: shut)
-            }
-            .clearOfCamera().padding(.horizontal, side)
+            Head("Contents", close: shut)
+            Picker("Show", selection: Binding { tab } set: { tab = $0; typing = $0 == .find }) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, side).padding(.bottom, Gap.step)
             if tab == .find {
-                HStack(spacing: Gap.room) {
-                    TextField("", text: $search.words, prompt: Text("A word, or a phrase").font(.book(22)).foregroundStyle(desk.look.faint.color))
-                        .font(.book(22)).focused($typing).submitLabel(.return).autocorrectionDisabled().textInputAutocapitalization(.never).frame(minHeight: 56)
+                HStack(spacing: Gap.near) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(desk.look.faint.color)
+                    TextField("", text: $search.words, prompt: Text("A word or a phrase").foregroundStyle(desk.look.faint.color))
+                        .focused($typing).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never).frame(minHeight: 44)
                     if search.asking {
-                        if search.answered == search.words { Text(search.found.count == 1 ? "1 place" : "\(search.found.count.formatted()) places").font(.small).foregroundStyle(desk.look.faint.color).contentTransition(.numericText()).transition(.opacity) }
-                        Act("Clear", quiet: true) { search.words = ""; typing = true }
+                        if search.answered == search.words { Text("\(search.found.count.formatted())").font(.small).monospacedDigit().foregroundStyle(desk.look.faint.color).contentTransition(.numericText()).transition(.opacity) }
+                        Button { search.words = ""; typing = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(desk.look.faint.color).frame(width: 36, height: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityLabel("Clear")
                     }
                 }
+                .font(.text).padding(.leading, 14).background(desk.look.well.color, in: .rect(cornerRadius: 14, style: .continuous))
                 .animation(Motion.touch, value: search.answered)
-                .overlay(alignment: .bottom) { Rule() }
-                .padding(.horizontal, side).transition(.opacity)
+                .padding(.horizontal, side).padding(.bottom, Gap.near).transition(.opacity)
             }
             ZStack {
                 switch tab {
@@ -53,11 +48,9 @@ struct ContentsPanel: View {
             .frame(maxHeight: .infinity)
         }
         .animation(Motion.touch, value: tab)
-        .padding(.top, 2)
-        .frame(maxWidth: 620).frame(minWidth: 0, maxWidth: .infinity)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
     }
-    private var side: Double { page ? 40 : 35 }
+    private var side: Double { Gap.side }
 }
 
 // MARK: The contents page
@@ -99,11 +92,11 @@ private struct Printed: View {
                         switch row {
                         case .entry(let e): line(e)
                         case .numbers(let all, let width, let indent):
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 14), spacing: 0, alignment: .leading)], alignment: .leading, spacing: 0) { ForEach(all) { number($0) } }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: width, maximum: width + 14), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 0) { ForEach(all) { number($0) } }
                                 .padding(.leading, indent).padding(.bottom, Gap.step)
                         }
                     }
-                    if rows.isEmpty { Text("This one has no chapters.").font(.book(18)).foregroundStyle(desk.look.faint.color).frame(maxWidth: .infinity) }
+                    if rows.isEmpty { Text("This one has no chapters.").font(.text).foregroundStyle(desk.look.faint.color).frame(maxWidth: .infinity) }
                 }
                 .padding(.horizontal, side).padding(.bottom, Gap.page)
             }
@@ -124,13 +117,14 @@ private struct Printed: View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 if let n = e.number { Text(n).font(.text).foregroundStyle(desk.look.faint.color).fixedSize().frame(width: e.column, alignment: .trailing).padding(.trailing, Gap.step) }
                 let name = Text(e.title)
-                Text("\(name)\(Text(e.page.map { "\u{2003}\($0)" } ?? "").foregroundStyle(desk.look.faint.color))").font(.text).multilineTextAlignment(.leading).contentTransition(.opacity)
-                Spacer(minLength: 0)
+                name.font(now ? .ui(17, .semibold) : .text).multilineTextAlignment(.leading)
+                Spacer(minLength: Gap.step)
+                Text(e.page.map { "\($0)" } ?? "").font(.small).monospacedDigit().foregroundStyle(desk.look.faint.color).contentTransition(.opacity)
             }
-            .foregroundStyle(read ? desk.look.faint.color : desk.look.ink.color)
-            .padding(.leading, Double(e.depth) * Gap.room).padding(.vertical, 6)
-            // Where you are: a stroke in the margin, as you might draw one yourself.
-            .overlay(alignment: .leading) { if now { Rectangle().fill(desk.look.ink.color).frame(width: 4).padding(.vertical, 7).offset(x: -16) } }
+            .foregroundStyle(desk.look.ink.color)
+            .padding(.leading, Double(e.depth) * Gap.room).padding(.vertical, 11)
+            // Where you are.
+            .background { if now { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(desk.look.well.color).padding(.horizontal, -12) } }
             .padding(.top, e.holds && e.id > 0 && e.id != opening ? Gap.room : 0)
             .contentShape(.rect)
         }
@@ -140,14 +134,14 @@ private struct Printed: View {
     private func number(_ e: Entry) -> some View {
         let now = e.id == here, read = e.after <= here
         return Button { go(e.heading) } label: {
-            Text(e.title).font(.text).foregroundStyle(read ? desk.look.faint.color : desk.look.ink.color).fixedSize()
-                .overlay(alignment: .bottom) { if now { Rectangle().fill(desk.look.ink.color).frame(height: 3).offset(y: 1) } }
-                .frame(minHeight: 36).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            Text(e.title).font(now ? .ui(15, .semibold) : .small).monospacedDigit().foregroundStyle(now ? desk.look.sheet.color : desk.look.ink.color).fixedSize()
+                .padding(.horizontal, 8).frame(minWidth: 32, minHeight: 32).background(now ? desk.look.ink.color : desk.look.well.color, in: .rect(cornerRadius: 10, style: .continuous))
+                .frame(minHeight: 40).contentShape(.rect)
         }
         .buttonStyle(Press()).accessibilityValue(now ? "You are here" : read ? "Read" : "")
     }
 
-    private static let plain = UIFont(descriptor: .init(fontAttributes: [.family: "EB Garamond", .face: "Regular"]), size: 18 * Look.Face.garamond.scale)
+    private static let plain = UIFont.systemFont(ofSize: 17)
     private static func width(_ s: String) -> Double { (s as NSString).size(withAttributes: [.font: plain]).width.rounded(.up) }
 
     /// Turns a flat list of headings into a page.
@@ -219,7 +213,7 @@ private struct Marked: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if marks.isEmpty {
-                    Text("Hold a word in the book, then drag to choose a passage. What you highlight is kept here.").font(.book(18)).lineSpacing(4).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room)
+                    Text("Hold a word in the book, then drag to choose a passage. What you highlight is kept here.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room)
                 }
                 ForEach(marks) { m in
                     Button { go { await reader.pages.flash(.init(section: m.section, start: m.start, end: m.end, text: m.text)) } } label: { entry(m) }
@@ -241,7 +235,7 @@ private struct Marked: View {
         return VStack(alignment: .leading, spacing: Gap.hair) {
             Whence(reader.item.cited(.init(section: m.section, offset: m.start))).padding(.bottom, Gap.hair)
             Quoted(m.text, lines: 14)
-            if let words = m.thought.flatMap({ $0.isEmpty ? nil : $0 }) ?? asked { Text(words).font(.book(18)).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading).padding(.top, Gap.hair) }
+            if let words = m.thought.flatMap({ $0.isEmpty ? nil : $0 }) ?? asked { Text(words).font(.text).lineHeight(.exact(points: 24)).multilineTextAlignment(.leading).padding(.top, Gap.hair) }
         }
         .padding(.horizontal, side).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
     }
@@ -259,7 +253,7 @@ private struct Places: View {
                     Whence(chapter.title).padding(.top, Gap.room)
                     ForEach(chapter.hits) { hit in
                         Button { go(hit.passage) } label: {
-                            Text("\(Text(hit.before))\(Text(hit.words).foregroundStyle(desk.look.rubric.color))\(Text(hit.after))").font(.text).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading)
+                            Text("\(Text(hit.before))\(Text(hit.words).foregroundStyle(desk.look.rubric.color))\(Text(hit.after))").font(.book(17)).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading)
                                 .padding(.vertical, Gap.near).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }.buttonStyle(Press())
                     }
@@ -275,5 +269,5 @@ private struct Places: View {
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         .id(search.answered.first)
     }
-    private func note(_ s: String) -> some View { Text(s).font(.book(18)).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room) }
+    private func note(_ s: String) -> some View { Text(s).font(.text).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room) }
 }

@@ -74,6 +74,11 @@ nonisolated struct Look: Codable, Equatable {
     /// Red ink. What you mark turns to it, as scribes and the first printers set apart what mattered.
     var rubric: RGB { RGB(palette.4).lit(warmth * 0.5) }
     var select: RGB { RGB(palette.5).lit(warmth) }
+    /// What lies over the page: chat, contents, settings. Clean and neutral where the page is warm, so you always know which
+    /// one you're on. After dark it's a shade lighter than the page, as anything nearer to you is.
+    var sheet: RGB { RGB(stock == .night ? 0x1C1B1A : stock == .dusk ? 0x37322D : 0xFFFFFF).lit(warmth) }
+    /// Hollows in it: a field to write in, your own words, a button.
+    var well: RGB { RGB(stock == .night ? 0x2D2B29 : stock == .dusk ? 0x47413A : 0xF0F0F1).lit(warmth) }
     /// Red words on the dark bar.
     var lit: RGB { night ? RGB(0x9E3118) : RGB(0xF09A7D).lit(warmth * 0.5) }
 

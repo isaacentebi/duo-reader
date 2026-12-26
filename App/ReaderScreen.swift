@@ -7,6 +7,8 @@ struct ReaderScreen: View {
     @Bindable var reader: Reader
     @State private var panel: Panel?
     @State private var keyboard = 0.0
+    @State private var laptop = false
+    @State private var side = HorizontalEdge.trailing
     @Environment(\.scenePhase) private var phase
     enum Panel: Identifiable { case look, contents; var id: Self { self } }
 
@@ -22,56 +24,60 @@ struct ReaderScreen: View {
             let seam = fold.map { $0.midY + edge.top } ?? size.height * 0.56
             let page = CGSize(width: size.width, height: laptop ? seam : size.height), half = size.width / 2
             // The outer camera sits in a corner. The first line of the page starts below it.
-            let camera = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.map(\.maxY).min()
-            let sheet = sheet(page: page, edge: edge, camera: camera, inner: inner, wide: wide, stacked: laptop)
-            // The answer takes the other side of the fold from the words it's about.
-            let left = wide && (reader.about?.midX ?? 0) > half
+            let lens = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.first { $0.minY < 60 }
+            let sheet = sheet(page: page, edge: edge, camera: lens?.maxY, inner: inner, wide: wide, stacked: laptop), above = reader.ready && !reader.done
+
+            // Where the controls begin: under the camera, or in the same corner without one.
+            let tools = CGPoint(x: lens?.midX ?? page.width - 38, y: lens.map { $0.maxY + 14 } ?? 14)
 
             ZStack(alignment: .topLeading) {
                 Ground()
                 PageHost(pages: reader.pages, look: desk.look, sheet: sheet)
                     .frame(width: page.width, height: page.height)
-                    .opacity(reader.ready && reader.plate == nil ? 1 : 0).animation(Motion.settle, value: reader.ready)
-                ZStack {
-                    if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width).frame(maxWidth: .infinity, alignment: .trailing) }
-                    else if reader.chrome { FootMenu(reader: reader, sheet: sheet).transition(.opacity) } else { Foot(reader: reader, sheet: sheet).transition(.opacity) }
+                    .opacity(above ? 1 : 0).animation(Motion.settle, value: reader.ready)
+                Foot(reader: reader, sheet: sheet).frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
+                if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width, height: 48).offset(x: wide ? half : 0, y: page.height - 58).transition(.opacity) }
+                if reader.chrome {
+                    Group {
+                        // The lines at the very top and bottom make way for what's laid over them.
+                        Shade(edge: .top).frame(width: page.width, height: sheet.top + 14)
+                        if !reader.narrator.on { Shade(edge: .bottom).frame(width: page.width, height: 92).offset(y: page.height - 92) }
+                    }.allowsHitTesting(false).transition(.opacity)
+                    Title(reader: reader, oneLine: inner).padding(.leading, sheet.left).padding(.trailing, 84).frame(width: page.width, height: inner ? 48 : 44).offset(y: inner ? 0 : max(8, sheet.top - 62)).transition(.opacity)
+                    if !reader.narrator.on { FootMenu(reader: reader).padding(.horizontal, inner ? 30 : 14).frame(width: page.width).offset(y: page.height - 58).transition(.opacity) }
+                    Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
-                .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(reader.ready && reader.plate == nil ? 1 : 0)
-                if reader.chrome { TopMenu(reader: reader, sheet: sheet, panel: $panel, close: close).frame(width: page.width, height: sheet.top).transition(.opacity) }
                 if let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
                 if let held = reader.held { MarkBar(reader: reader, held: held).id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: page.height - keyboard), above: true, halves: wide)).transition(.opacity) }
-                if let plate = reader.plate {
-                    Group { if plate == .title { TitlePlate(item: reader.item, sheet: sheet) } else { EndPlate(reader: reader, sheet: sheet) } }
-                        .frame(width: page.width, height: page.height).contentShape(.rect)
-                        .onTapGesture { withAnimation(Motion.settle) { reader.plate = nil } }
-                        .gesture(Pull { _ in withAnimation(Motion.settle) { reader.plate = nil } })
-                        .overlay(alignment: .bottomLeading) { Act("Library", font: .text, action: close).padding(.leading, sheet.left).padding(.bottom, 20) }
+                if reader.done {
+                    EndPlate(reader: reader, sheet: sheet).frame(width: page.width, height: page.height).background { Ground() }.contentShape(.rect)
+                        .onTapGesture { withAnimation(Motion.settle) { reader.done = false } }
+                        .gesture(Pull { _ in withAnimation(Motion.settle) { reader.done = false } })
+                        .overlay { Rail([("Library", "chevron.left", close)]).position(tools).offset(y: 24) }
                         .transition(.opacity)
                 }
                 if laptop {
-                    TalkView(reader: reader, sheet: sheet, beside: false, laid: true).padding(.bottom, keyboard).frame(width: size.width, height: size.height - seam).background { Ground() }.offset(y: seam)
-                } else if reader.talking {
-                    let part = CGSize(width: wide ? half : size.width, height: size.height)
-                    Uncover(from: left ? .trailing : .leading, size: part, close: reader.shut) { TalkView(reader: reader, sheet: sheet, beside: wide).padding(.bottom, keyboard) }.frame(width: size.width, alignment: wide && !left ? .trailing : .leading)
-                        .zIndex(1)
+                    // Set down half open, the conversation has the lower half to itself.
+                    TalkView(reader: reader, beside: false).frame(width: size.width - 20, height: size.height - seam - 14 - keyboard).background(desk.look.sheet.color, in: .rect(cornerRadius: 28, style: .continuous)).padding(.horizontal, 10).offset(y: seam + 4)
                 }
             }
+            .onChange(of: laptop, initial: true) { self.laptop = laptop }
+            // The answer takes the other side of the fold from the words it's about.
+            .onChange(of: reader.about?.midX, initial: true) { side = (reader.about?.midX ?? 0) > half ? .leading : .trailing }
             .ignoresSafeArea()
         }
         // The page holds still while you type; only the conversation makes room.
         .ignoresSafeArea(.keyboard)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let window = reader.pages.view.window else { return }
-            withAnimation(.smooth(duration: 0.25)) { keyboard = max(0, window.bounds.height - window.convert(frame, from: nil).minY) }
-        }
+        .modifier(Typing(height: $keyboard))
         .foregroundStyle(desk.look.ink.color)
-        .statusBarHidden().persistentSystemOverlays(.hidden)
         .preferredColorScheme(desk.look.night ? .dark : .light)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { phase == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off() }
+        .over(Binding { reader.talking && !laptop } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut) }
         .modifier(Panels(reader: reader, panel: $panel))
+        .statusBarHidden().persistentSystemOverlays(.hidden)
         .sheet(item: $reader.term) { Meaning(term: $0.id).ignoresSafeArea().presentationDetents([.medium, .large]) }
         .focusable().focusEffectDisabled()
         .onKeyPress(.rightArrow) { [weak reader] in Task { await reader?.pages.turn(true) }; return .handled }
@@ -116,6 +122,16 @@ struct Beside: ViewModifier {
             let y = below ? under : over >= 8 ? over : page.height - size.height - 14
             bar.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: proposal)
         }
+    }
+}
+
+/// The page fading out under something laid over its edge.
+private struct Shade: View {
+    @Environment(Desk.self) private var desk
+    let edge: VerticalEdge
+    var body: some View {
+        let paper = desk.look.paper.color
+        LinearGradient(stops: [.init(color: paper, location: 0), .init(color: paper.opacity(0.94), location: 0.55), .init(color: paper.opacity(0), location: 1)], startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
     }
 }
 

@@ -403,6 +403,8 @@ async function typeset(s) {
     if (p.closest('table:not(.laid), .tag, .ruled, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
     const c = getComputedStyle(p)
     if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg') || e.className === 'drop') return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
+    // A paragraph the book runs on in the line stays in it once the lines come between the two.
+    for (const e of p.querySelectorAll('p, div, section, blockquote')) e.style.display = 'inline'
     const box = p.getBoundingClientRect(), measure = box.width - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth)
     if (measure < 120) continue
     jobs.push({ p, measure, indent: parseFloat(c.textIndent) || 0, em: parseFloat(c.fontSize), drop: p.classList.contains('initial') ? initial(p) : 0, items: itemize(p, ruler) })
@@ -634,6 +636,7 @@ function offsetOf(s, node, o) {
 // Where each chapter lies along the strip. The one you're in, and those either side of it, once they're ready. Nothing on
 // the strip ever moves while you're on it; after a jump it starts again from the middle.
 const placed = new Map(), MIDDLE = 300, LONG = 900
+let long = LONG       // how many screens the strip is now: a chapter can be longer than most books
 // Where the first line of a chapter's first page begins. (Its box takes in the margins.)
 function corner(s) {
   const b = s.flow.getBoundingClientRect(), of = getComputedStyle(s.flow)
@@ -664,10 +667,11 @@ function neighbours() {
 function put(s, col, offset) {
   here = { section: s.i, col: Math.floor(col / up) * up, offset }
   let at = placed.get(s.i)
-  if (at === undefined || at < 40 || at + screens(s) > LONG - 40) {
+  if (at === undefined || at < 40 || at + screens(s) > long - 40) {
     for (const i of placed.keys()) ready.get(i)?.el.classList.remove('on')
     placed.clear()
-    stage.style.width = `${Math.max(LONG, MIDDLE + screens(s) + 200) * screen_()}px`
+    long = Math.max(LONG, MIDDLE + screens(s) + MIDDLE)
+    stage.style.width = `${long * screen_()}px`
     lay(s, at = MIDDLE)
     paint()
   }
@@ -774,7 +778,7 @@ function style({ vars, night, pages, even, complete }) {
 
 let shape = ''
 // Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
-const mould = ({ vars, even }) => [3, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
+const mould = ({ vars, even }) => [4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async look => {
   style(look)
   const now = mould(look)

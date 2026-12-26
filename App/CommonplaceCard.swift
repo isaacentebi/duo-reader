@@ -53,37 +53,24 @@ struct PassageCard: View {
 
 struct SharePassage: View {
     @Environment(Desk.self) private var desk
-    @Environment(\.horizontalSizeClass) private var width
     let passage: Commonplace.Passage, close: () -> Void
     @State private var shape = PassageCard.Shape.square
     @State private var printed: (file: URL, image: UIImage)?
 
     var body: some View {
-        let look = desk.look
-        GeometryReader { geo in
-            let inner = width == .regular, side = inner ? geo.size.width < 500 ? 40 : 50 : 35.25
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 26) {
-                    ForEach(PassageCard.Shape.allCases, id: \.self) { s in
-                        Button { if shape != s { Feel.notch(); withAnimation(Motion.settle) { shape = s } } } label: { Text(s.rawValue).font(.word).fixedSize().foregroundStyle(shape == s ? look.ink.color : look.faint.color).frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }.buttonStyle(Press()).accessibilityAddTraits(shape == s ? .isSelected : [])
-                    }
-                }
-                GeometryReader { room in
-                    let fit = min(room.size.width / shape.size.width, room.size.height / shape.size.height, 0.8)
-                    PassageCard(passage: passage, shape: shape).scaleEffect(fit, anchor: .topLeading).frame(width: shape.size.width * fit, height: shape.size.height * fit, alignment: .topLeading).id(shape).transition(.opacity)
-                }
-                .padding(.top, Gap.near).padding(.bottom, Gap.step)
-                HStack {
-                    Act("Close", font: .word, action: close)
-                    Spacer()
-                    if let printed { ShareLink(item: printed.file, preview: SharePreview(passage.source, image: Image(uiImage: printed.image))) { Text("Share").font(.word).frame(minHeight: 44).contentShape(.rect.inset(by: -12)) }.buttonStyle(Press()) }
-                }
+        VStack(spacing: 0) {
+            Head("Share", close: close)
+            Picker("Shape", selection: Binding { shape } set: { s in withAnimation(Motion.settle) { shape = s } }) { ForEach(PassageCard.Shape.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, Gap.side)
+            GeometryReader { room in
+                let fit = min((room.size.width - 40) / shape.size.width, (room.size.height - 36) / shape.size.height, 1)
+                PassageCard(passage: passage, shape: shape).scaleEffect(fit).frame(width: shape.size.width * fit, height: shape.size.height * fit).clipShape(.rect(cornerRadius: 6)).shadow(color: .black.opacity(0.18), radius: 14, y: 5).id(shape).transition(.opacity).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, side).padding(.top, inner ? 34 : 46).padding(.bottom, 10)
+            Group {
+                if let printed { ShareLink(item: printed.file, preview: SharePreview(passage.source, image: Image(uiImage: printed.image))) { face } } else { face.opacity(0.4) }
+            }
+            .buttonStyle(Press()).padding(.horizontal, Gap.side).padding(.bottom, Gap.side)
         }
-        .foregroundStyle(look.ink.color)
-        // A shade off the paper, so you can see where the picture ends.
-        .background(look.paper.mix(look.ink, look.night ? 0.14 : 0.08).color)
+        .foregroundStyle(desk.look.ink.color)
         .task(id: shape) {
             guard let image = PassageCard.picture(passage, shape, desk) else { return }
             let file = URL.temporaryDirectory.appending(path: "\(passage.source) \(shape.rawValue).png".replacing("/", with: " "))
@@ -91,4 +78,5 @@ struct SharePassage: View {
             printed = (file, image)
         }
     }
+    private var face: some View { Label("Share", systemImage: "square.and.arrow.up").font(.ui(17, .semibold)).foregroundStyle(desk.look.sheet.color).frame(maxWidth: .infinity).frame(height: 50).background(desk.look.ink.color, in: .capsule) }
 }

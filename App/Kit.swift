@@ -3,11 +3,13 @@ import SwiftUI
 // One hand for the whole app. Screens use these and nothing else: no loose sizes, colours, springs or haptics.
 
 extension Font {
-    /// One scale for everything. 14 is the floor: smaller letters slow a reader down.
-    static let display = Font.book(35), title = Font.book(28), heading = Font.book(22, .semibold)
-    static let text = Font.book(18), small = Font.book(16), fine = Font.book(14)
+    /// Two voices. `Font.book` is for the book's own words and nothing else. The app, and whoever you talk to in it, speaks
+    /// in the iPhone's type, so one can't be taken for the other.
+    static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
+    static let display = ui(32, .bold), title = ui(26, .bold), heading = ui(20, .semibold)
+    static let text = ui(17), small = ui(15), fine = ui(13)
     /// Words that name what's beside or below them.
-    static let label = Font.book(16)
+    static let label = ui(15, .semibold)
 }
 
 /// How a quotation is cut: a few words get large type and room, a long paragraph is set small and calm.
@@ -20,15 +22,20 @@ struct Cut: Hashable { let size: CGFloat, line: CGFloat
 }
 
 /// Distances, on the same four-point grid everywhere.
-enum Gap { static let hair = 4.0, near = 8.0, step = 12.0, room = 20.0, wide = 32.0, page = 44.0 }
+enum Gap { static let hair = 4.0, near = 8.0, step = 12.0, room = 20.0, wide = 32.0, page = 44.0
+    /// From the edge of a card to what's on it.
+    static let side = 22.0
+}
 
 enum Motion {
     /// Something under your finger answering.
     static let touch = Animation.spring(duration: 0.14, bounce: 0)
     /// Things coming and going.
     static let settle = Animation.spring(duration: 0.24, bounce: 0)
-    /// Something larger being uncovered.
-    static let carry = Animation.spring(duration: 0.3, bounce: 0)
+    /// Something larger coming over the page.
+    static let carry = Animation.spring(duration: 0.34, bounce: 0)
+    /// A book opening.
+    static let open = Animation.spring(duration: 0.36, bounce: 0)
 }
 
 /// What you feel. Used sparingly: reading is quiet.
@@ -51,18 +58,33 @@ struct Press: ButtonStyle {
     }
 }
 
-/// A symbol you can tap, always 44 points across.
-struct IconButton: View {
+/// A round button standing on a card.
+struct RoundButton: View {
     @Environment(Desk.self) private var desk
-    let name: String, symbol: String
-    var quiet = false
-    let action: () -> Void
-    init(_ name: String, _ symbol: String, quiet: Bool = false, action: @escaping () -> Void) { self.name = name; self.symbol = symbol; self.quiet = quiet; self.action = action }
+    let name: String, symbol: String, action: () -> Void
+    init(_ name: String, _ symbol: String, action: @escaping () -> Void) { self.name = name; self.symbol = symbol; self.action = action }
+    var body: some View { Button(action: action) { RoundFace(symbol: symbol) }.buttonStyle(Press()).accessibilityLabel(name) }
+}
+struct RoundFace: View {
+    @Environment(Desk.self) private var desk
+    let symbol: String
+    var body: some View { Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).accessibilityHidden(true).foregroundStyle(desk.look.faint.color).frame(width: 32, height: 32).background(desk.look.well.color, in: .circle).frame(width: 44, height: 44).contentShape(.rect) }
+}
+
+/// The head of a card: what it is, and the way out, always in the same two places.
+struct Head<Tools: View>: View {
+    @Environment(Desk.self) private var desk
+    let words: String, close: (() -> Void)?
+    @ViewBuilder let tools: Tools
+    init(_ words: String, close: (() -> Void)?, @ViewBuilder tools: () -> Tools = { EmptyView() }) { self.words = words; self.close = close; self.tools = tools() }
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .regular)).contentTransition(.symbolEffect(.replace)).frame(width: 44, height: 44).contentShape(.rect)
+        HStack(spacing: 0) {
+            Text(words).font(.heading).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: Gap.step)
+            tools
+            if let close { RoundButton("Close", "xmark", action: close) }
         }
-        .buttonStyle(Press()).foregroundStyle(quiet ? desk.look.faint.color : desk.look.ink.color).accessibilityLabel(name)
+        .foregroundStyle(desk.look.ink.color).padding(.leading, Gap.side).padding(.trailing, Gap.side - 6).frame(height: 44).padding(.top, 16).padding(.bottom, Gap.near)
     }
 }
 
@@ -73,7 +95,7 @@ struct InkButton: View {
     init(_ words: String, action: @escaping () -> Void) { self.words = words; self.action = action }
     var body: some View {
         Button(action: action) {
-            Text(words).font(.book(18, .medium)).lineLimit(1).foregroundStyle(desk.look.paper.color).padding(.horizontal, 26).frame(minHeight: 48).background(desk.look.ink.color, in: .capsule)
+            Text(words).font(.ui(17, .semibold)).lineLimit(1).foregroundStyle(desk.look.paper.color).padding(.horizontal, 24).frame(minHeight: 48).background(desk.look.ink.color, in: .capsule)
         }.buttonStyle(Press())
     }
 }
@@ -91,16 +113,16 @@ struct Heading: View {
     var body: some View { Text(words).font(.label).foregroundStyle(desk.look.faint.color) }
 }
 
-/// One of a few words to choose from. The chosen one stands, the others step back.
+/// One of a few words to choose from. The chosen one is filled in.
 struct Choice: View {
     @Environment(Desk.self) private var desk
     let words: String
-    var on = false, font = Font.text, tracking = 0.0
+    var on = false, font = Font.ui(15, .medium), tracking = 0.0
     let action: () -> Void
     var body: some View {
         Button { if !on { Feel.notch() }; action() } label: {
-            Text(words).font(font).tracking(tracking).lineLimit(1).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color).fixedSize()
-                .frame(minHeight: 44).contentShape(.rect)
+            Text(words).font(font).tracking(tracking).lineLimit(1).foregroundStyle(on ? desk.look.sheet.color : desk.look.ink.color).fixedSize()
+                .padding(.horizontal, 14).frame(minHeight: 34).background(on ? desk.look.ink.color : desk.look.well.color, in: .capsule).frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(Press()).animation(Motion.touch, value: on).accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -118,89 +140,6 @@ struct Act: View {
     }
 }
 
-/// A value on a printed scale: a rule with notches you can feel, the longest one being where it started. The mark follows
-/// your finger exactly; the value moves only from notch to notch.
-struct Scale<Mark: View>: View {
-    @Environment(Desk.self) private var desk
-    let name: String, reading: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>, step: Double
-    var home: Double?
-    /// How much of the rule to leave open around the mark.
-    var clear = 11.0
-    @ViewBuilder let mark: Mark
-    @State private var hand: Double?            // where the finger holds the mark, 0 to 1
-    @State private var began: Double?
-    @State private var width = 1.0
-
-    private var notches: Int { Int(((range.upperBound - range.lowerBound) / step).rounded()) }
-    private func part(_ v: Double) -> Double { min(1, max(0, (v - range.lowerBound) / (range.upperBound - range.lowerBound))) }
-    private var inset: Double { 11 }
-    private func x(_ part: Double) -> Double { inset + part * (width - inset * 2) }
-
-    var body: some View {
-        let at = hand ?? part(value)
-        Rules(at: x(at), clear: clear, notches: notches, home: home.map { Int((part($0) * Double(notches)).rounded()) }, inset: inset, ink: desk.look.ink.color, hair: desk.look.hair.mix(desk.look.ink, 0.12).color)
-            .overlay(alignment: .leading) { mark.scaleEffect(hand == nil ? 1 : 1.25).animation(Motion.touch, value: hand == nil).frame(width: 60).offset(x: x(at) - 30).allowsHitTesting(false) }
-            .frame(height: 44).contentShape(.rect)
-            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = max(1, $0) }
-            .gesture(DragGesture(minimumDistance: 0).onChanged(drag).onEnded { _ in
-                withAnimation(Motion.settle) { hand = nil }
-                began = nil
-            })
-            .accessibilityElement().accessibilityLabel(name).accessibilityValue(reading)
-            .accessibilityAdjustableAction { way in set(value + (way == .increment ? step : -step)) }
-    }
-
-    private func drag(_ g: DragGesture.Value) {
-        let long = width - inset * 2
-        if began == nil {
-            // Take the mark where it is if you touched it; otherwise it comes to your finger.
-            let from = part(value), touched = (g.startLocation.x - inset) / long
-            began = abs(from - touched) * long < 26 ? from : touched
-            withAnimation(Motion.touch) { hand = min(1, max(0, began!)) }
-        }
-        let now = min(1, max(0, began! + g.translation.width / long))
-        if abs(g.translation.width) > 0 { hand = now }
-        set(range.lowerBound + now * (range.upperBound - range.lowerBound))
-    }
-    private func set(_ v: Double) {
-        let snapped = min(range.upperBound, max(range.lowerBound, range.lowerBound + ((v - range.lowerBound) / step).rounded() * step))
-        guard abs(snapped - value) > step / 4 else { return }
-        value = snapped
-        home.map { abs($0 - snapped) < step / 4 } == true ? Feel.mark() : Feel.notch()
-    }
-
-    private struct Rules: View, Animatable {
-        var at: Double
-        let clear: Double, notches: Int, home: Int?, inset: Double, ink: Color, hair: Color
-        var animatableData: Double { get { at } set { at = newValue } }
-        var body: some View {
-            Canvas { ctx, size in
-                let mid = size.height / 2, long = size.width - inset * 2
-                func line(_ a: CGPoint, _ b: CGPoint, _ colour: Color, _ w: Double) { ctx.stroke(Path { $0.move(to: a); $0.addLine(to: b) }, with: .color(colour), lineWidth: w) }
-                if at - clear > inset { line(.init(x: inset, y: mid), .init(x: at - clear, y: mid), ink, 1) }
-                if at + clear < size.width - inset { line(.init(x: at + clear, y: mid), .init(x: size.width - inset, y: mid), hair, 1) }
-                for i in 0...max(1, notches) {
-                    let x = inset + long * Double(i) / Double(max(1, notches)), tall = i == home ? 7.0 : 3.0
-                    guard abs(x - at) > clear else { continue }
-                    line(.init(x: x, y: mid - tall), .init(x: x, y: mid + tall), x < at ? ink : hair, i == home ? 1 : 0.5)
-                }
-            }
-        }
-    }
-}
-extension Scale where Mark == Dot {
-    init(_ name: String, reading: String, value: Binding<Double>, in range: ClosedRange<Double>, step: Double, home: Double? = nil) {
-        self.init(name: name, reading: reading, value: value, range: range, step: step, home: home) { Dot() }
-    }
-}
-/// The plain mark on a scale: a drop of ink.
-struct Dot: View {
-    @Environment(Desk.self) private var desk
-    var body: some View { Circle().fill(desk.look.ink.color).frame(width: 13, height: 13) }
-}
-
 extension View {
     /// Lines come and go softly at the edges of something that scrolls. Give the content the same margins, so nothing at rest is faded.
     func soft(top: Double, bottom: Double = 0) -> some View {
@@ -210,12 +149,6 @@ extension View {
             if bottom > 0 { LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: bottom) }
         }.padding(.bottom, bottom > 0 ? 0 : -Gap.page) }
     }
-}
-
-/// Something small standing over the page: the page's colours the other way round, and nothing else. No box, no shadow.
-struct Slip: ViewModifier {
-    @Environment(Desk.self) private var desk
-    func body(content: Content) -> some View { content.background(desk.look.paper.color) }
 }
 
 /// A book, drawn as what it is: one long line of words. Black is what you've read, red is what you marked, and `now` is
@@ -246,34 +179,9 @@ struct BookLine: View {
     }
 }
 
-/// How things come and go: they're uncovered where they lie, from the fold outwards. Nothing slides and nothing is stacked.
-struct Unfold: ViewModifier {
-    var open: Double
-    let from: Edge
-    func body(content: Content) -> some View { content.clipShape(Part(open: open, from: from)) }
-    private struct Part: Shape {
-        var open: Double
-        let from: Edge
-        var animatableData: Double { get { open } set { open = newValue } }
-        func path(in r: CGRect) -> Path {
-            let w = r.width * open, h = r.height * open
-            let part = switch from {
-            case .leading: CGRect(x: r.minX, y: r.minY, width: w, height: r.height)
-            case .trailing: CGRect(x: r.maxX - w, y: r.minY, width: w, height: r.height)
-            case .top: CGRect(x: r.minX, y: r.minY, width: r.width, height: h)
-            case .bottom: CGRect(x: r.minX, y: r.maxY - h, width: r.width, height: h)
-            }
-            return Path(part)
-        }
-    }
-}
-extension AnyTransition {
-    static func unfold(_ from: Edge) -> AnyTransition { .modifier(active: Unfold(open: 0, from: from), identity: Unfold(open: 1, from: from)) }
-}
-
 extension Font {
     /// Something you can touch, in a word: a title in a list, or a thing to do.
-    static let word = Font.book(17)
+    static let word = Font.ui(17)
 }
 
 extension Motion {
@@ -292,13 +200,23 @@ extension Cut {
 /// The screen in your hand: how big it is, where the fold runs, and the margins. They're the reader's own.
 struct Span: Equatable {
     let size: CGSize, spread: Bool, side: Double, top: Double
+    /// The camera, when it's in the way.
+    let lens: CGRect?
+    init(size: CGSize, spread: Bool, side: Double, top: Double, lens: CGRect?) { (self.size, self.spread, self.side, self.top, self.lens) = (size, spread, side, top, lens) }
+    /// Leaves room down the side for the controls.
+    static let rail = 62.0
+    var railed: Span { Span(size: CGSize(width: size.width - Self.rail * (spread ? 2 : 1), height: size.height), spread: spread, side: spread ? 40 : Gap.side, top: spread ? 30 : 26, lens: lens) }
+    var facing: Span { Span(size: size, spread: spread, side: side, top: 30, lens: lens) }
+    /// Where the middle of the controls is, and where they begin.
+    var railAt: CGPoint { CGPoint(x: lens?.midX ?? size.width - 38, y: lens.map { $0.maxY + 14 } ?? 14) }
+
     init(_ geo: GeometryProxy, inner: Bool) {
         let edge = geo.safeAreaInsets
         size = CGSize(width: geo.size.width + edge.leading + edge.trailing, height: geo.size.height + edge.top + edge.bottom)
         spread = inner && size.width > size.height
         side = spread ? 40 : inner ? 50 : 35.25
-        let camera = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.filter { $0.minY < 60 }.map(\.maxY).min()
-        top = inner ? 44 : camera.map { $0 + 6 } ?? edge.top + 24
+        lens = geo.reservedRegions(kind: .occlusion).map { $0.frame.offsetBy(dx: edge.leading, dy: edge.top) }.first { $0.minY < 60 }
+        top = inner ? 44 : lens.map { $0.maxY + 6 } ?? edge.top + 24
     }
     /// A page: half the open phone, or all of the closed one. And how long a line of words on it is.
     var page: Double { spread ? size.width / 2 : size.width }
@@ -310,48 +228,11 @@ struct Span: Equatable {
     var grid: [GridItem] { Array(repeating: GridItem(.fixed(column), spacing: gap, alignment: .topLeading), count: columns) }
 }
 
-/// Uncovered from the fold outwards, to both sides of it at once.
-private struct Part: ViewModifier, Animatable {
-    var open: Double
-    let fold: Double
-    var animatableData: Double { get { open } set { open = newValue } }
-    func body(content: Content) -> some View { content.mask { Rectangle().ignoresSafeArea().scaleEffect(x: open, anchor: UnitPoint(x: fold, y: 0.5)) } }
-}
-/// Stays as it was until whatever is being uncovered over it is there.
-private struct Wait: ViewModifier, Animatable {
-    var animatableData: Double
-    func body(content: Content) -> some View { content }
-}
-extension AnyTransition {
-    /// `fold` is where the fold is across the screen, 0 to 1.
-    static func part(_ fold: Double) -> AnyTransition { .modifier(active: Part(open: 0, fold: fold), identity: Part(open: 1, fold: fold)) }
-    /// Uncovered over what was there before it, from the fold.
-    static let over = AnyTransition.asymmetric(insertion: .unfold(.leading), removal: .modifier(active: Wait(animatableData: 0), identity: Wait(animatableData: 1)))
-}
-
-extension View {
-    /// Where the words at the foot of a page stand, the same everywhere. A touch that falls between two of them stops there,
-    /// and doesn't go through to what has faded out underneath.
-    func atFoot(_ span: Span) -> some View {
-        padding(.horizontal, span.side).padding(.bottom, 10).frame(width: span.page, alignment: .leading)
-            .background { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) }.frame(height: span.size.height, alignment: .bottom)
-    }
-    /// Words fade as they scroll out at the head and the foot of a page.
-    func fading() -> some View {
-        mask { VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 28)
-            Color.clear.frame(height: 48)
-        } }
-    }
-}
-
 /// The name of the thing you're looking at.
 struct Name: View {
     let words: String
     init(_ words: String) { self.words = words }
-    var body: some View { Text(words).font(.book(22)).lineHeight(.exact(points: 30)).multilineTextAlignment(.leading).accessibilityAddTraits(.isHeader) }
+    var body: some View { Text(words).font(.title).multilineTextAlignment(.leading).accessibilityAddTraits(.isHeader) }
 }
 
 extension Item {

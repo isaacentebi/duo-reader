@@ -12,48 +12,46 @@ struct SettingsView: View {
     @State private var voices: [AVSpeechSynthesisVoice] = []
     @State private var voice: String?
 
-    private let side = 38.0
-
     var body: some View {
         VStack(spacing: 0) {
-        HStack { Text("Settings").font(.title); Spacer(); Act("Close", quiet: true) { close?() ?? dismiss() } }.clearOfCamera().padding(.horizontal, side).padding(.top, Gap.near)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Heading("Companion").padding(.bottom, Gap.near)
-                Rule()
-                if let email = accounts.chatGPTEmail {
-                    account("ChatGPT", email, .chatgpt, model: $accounts.chatGPTModel, of: accounts.chatGPTModels, leave: "Sign out") { Task { await accounts.disconnectChatGPT() } }
-                    Rule()
-                }
-                if let key = accounts.claudeKey {
-                    account("Claude", "Key ending \(key.suffix(4))", .claude, model: $accounts.claudeModel, of: accounts.claudeModels, leave: "Remove key") { accounts.disconnectClaude() }
-                    Rule()
-                }
-                Connect().padding(.top, accounts.chatGPTEmail != nil && accounts.claudeKey != nil ? 0 : Gap.room)
+            Head("Settings", close: { close?() ?? dismiss() })
+            ScrollView {
+                VStack(alignment: .leading, spacing: Gap.step) {
+                    Heading("Who answers you").padding(.leading, 4)
+                    if let email = accounts.chatGPTEmail {
+                        account("ChatGPT", email, .chatgpt, model: $accounts.chatGPTModel, of: accounts.chatGPTModels, leave: "Sign out") { Task { await accounts.disconnectChatGPT() } }
+                    }
+                    if let key = accounts.claudeKey {
+                        account("Claude", "Key ending \(key.suffix(4))", .claude, model: $accounts.claudeModel, of: accounts.claudeModels, leave: "Remove key") { accounts.disconnectClaude() }
+                    }
+                    Connect()
 
-                Heading("Voice").padding(.top, Gap.page).padding(.bottom, Gap.near)
-                Rule()
-                Wrapped(spacing: Gap.room) {
-                    ForEach(voices, id: \.identifier) { v in
-                        Choice(words: Speakers.person(v), on: v.identifier == voice) { voice = v.identifier; Speakers.choose(v); audition.hear(v) }
+                    Heading("Whose voice reads to you").padding(.leading, 4).padding(.top, Gap.room)
+                    VStack(spacing: 0) {
+                        ForEach(voices, id: \.identifier) { v in
+                            let on = v.identifier == voice
+                            Button { voice = v.identifier; Speakers.choose(v); audition.hear(v) } label: {
+                                HStack(spacing: Gap.step) {
+                                    VStack(alignment: .leading, spacing: 1) { Text(Speakers.person(v)).font(.text); Text(about(v)).font(.fine).foregroundStyle(desk.look.faint.color) }
+                                    Spacer(minLength: 0)
+                                    if on, audition.speaking { InkLine(mood: .speaking, level: { audition.level }).frame(width: 56, height: 24).transition(.opacity) }
+                                    if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(desk.look.rubric.color) }
+                                }
+                                .padding(.horizontal, 16).frame(minHeight: 56).contentShape(.rect)
+                            }
+                            .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
+                            if v.identifier != voices.last?.identifier { Rule().padding(.leading, 16) }
+                        }
+                    }
+                    .background(desk.look.well.color, in: .rect(cornerRadius: 18, style: .continuous)).animation(Motion.settle, value: audition.speaking)
+                    if voices.allSatisfy({ $0.quality == .default }) {
+                        Text("Finer voices are free to download in the iPhone’s Settings, under Accessibility, then Read & Speak, then Voices.").font(.fine).lineSpacing(3).foregroundStyle(desk.look.faint.color).padding(.horizontal, 4)
                     }
                 }
-                .padding(.top, Gap.near)
-                HStack(spacing: Gap.step) {
-                    if let v = voices.first(where: { $0.identifier == voice }) { Text(about(v)).font(.small).foregroundStyle(desk.look.faint.color) }
-                    if audition.speaking { InkLine(mood: .speaking, level: { audition.level }).frame(width: 72, height: 24).transition(.opacity) }
-                }
-                .frame(minHeight: 32).animation(Motion.settle, value: audition.speaking)
-                if voices.allSatisfy({ $0.quality == .default }) {
-                    Text("Finer voices are free to download in the iPhone’s Settings, under Accessibility, then Read & Speak, then Voices.").font(.small).lineHeight(.exact(points: 22)).foregroundStyle(desk.look.faint.color).padding(.top, Gap.hair)
-                }
+                .padding(.horizontal, Gap.side).padding(.bottom, Gap.page)
             }
-            .padding(.horizontal, side).padding(.bottom, Gap.page)
+            .contentMargins(.top, Gap.near, for: .scrollContent).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
         }
-        .contentMargins(.top, Gap.room, for: .scrollContent).soft(top: Gap.room)
-        .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-        }
-        .frame(maxWidth: 540).frame(minWidth: 0, maxWidth: .infinity)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .task {
             let language = Locale.current.identifier(.bcp47)
@@ -71,18 +69,22 @@ struct SettingsView: View {
 
     /// One account: whose it is, which model answers, and the way out. With two, touch a name to be answered by it.
     private func account(_ name: String, _ detail: String, _ kind: Accounts.Kind, model: Binding<String>, of models: [Accounts.Model], leave: String, _ go: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: Gap.room) {
-                if accounts.chatGPTEmail != nil, accounts.claudeKey != nil { Choice(words: name, on: accounts.using == kind, font: .text) { accounts.using = kind } }
-                else { Text(name).font(.text).frame(minHeight: 44) }
-                Text(detail).font(.small).foregroundStyle(desk.look.faint.color).lineLimit(1).truncationMode(.middle)
-            }
-            HStack(spacing: Gap.room) {
+        let both = accounts.chatGPTEmail != nil && accounts.claudeKey != nil
+        return VStack(spacing: 0) {
+            Button { accounts.using = kind } label: {
+                HStack(spacing: Gap.step) {
+                    VStack(alignment: .leading, spacing: 1) { Text(name).font(.text); Text(detail).font(.fine).foregroundStyle(desk.look.faint.color).lineLimit(1).truncationMode(.middle) }
+                    Spacer(minLength: 0)
+                    if both, accounts.using == kind { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(desk.look.rubric.color) }
+                }.frame(minHeight: 56).contentShape(.rect)
+            }.buttonStyle(Press()).disabled(!both)
+            Rule()
+            HStack(spacing: Gap.step) {
                 if !models.isEmpty {
                     Menu {
                         Picker("Model", selection: model) { ForEach(models) { Text($0.name).tag($0.id) } }
                     } label: {
-                        HStack(spacing: 6) { Text(models.first { $0.id == model.wrappedValue }?.name ?? "Choose a model").font(.text); Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(desk.look.faint.color) }.frame(minHeight: 44).contentShape(.rect)
+                        HStack(spacing: 6) { Text(models.first { $0.id == model.wrappedValue }?.name ?? "Choose a model").font(.text); Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(desk.look.faint.color) }.frame(minHeight: 48).contentShape(.rect)
                     }
                     .accessibilityLabel("Model")
                 }
@@ -90,7 +92,7 @@ struct SettingsView: View {
                 Act(leave, quiet: true, action: go)
             }
         }
-        .padding(.vertical, Gap.hair)
+        .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -116,10 +118,10 @@ struct Connect: View {
             }
             if accounts.claudeKey == nil, !quick {
                 HStack(spacing: Gap.step) {
-                    SecureField("", text: $key, prompt: Text("Paste a Claude key").font(.book(18)).foregroundStyle(desk.look.faint.color)).font(.text).focused($typing).submitLabel(.return).onSubmit(connect).frame(minHeight: 48)
+                    SecureField("", text: $key, prompt: Text("Paste a Claude key").foregroundStyle(desk.look.faint.color)).font(.text).focused($typing).submitLabel(.return).onSubmit(connect).frame(minHeight: 48)
                     if !key.isEmpty { Act("Connect", font: .text, action: connect).disabled(busy != nil).opacity(busy == .claude ? 0.5 : 1).transition(.opacity) }
                 }
-                .overlay(alignment: .bottom) { Rule() }.animation(Motion.touch, value: key.isEmpty)
+                .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).animation(Motion.touch, value: key.isEmpty)
                 .padding(.top, accounts.chatGPTEmail == nil ? Gap.room : 0)
                 VStack(alignment: .leading, spacing: 0) {
                     note("Claude Max includes a monthly credit for this. Claim it in Claude, under Settings, then Billing.")
@@ -132,7 +134,7 @@ struct Connect: View {
     }
     private func note(_ s: String) -> some View { Text(s).font(.small).lineHeight(.exact(points: 22)).foregroundStyle(desk.look.faint.color) }
     @State private var whose: Accounts.Kind?
-    @ViewBuilder private func said(_ kind: Accounts.Kind) -> some View { if whose == kind, let problem { Text(problem).font(.book(16)).lineSpacing(4).padding(.top, Gap.near).transition(.opacity) } }
+    @ViewBuilder private func said(_ kind: Accounts.Kind) -> some View { if whose == kind, let problem { Text(problem).font(.small).lineSpacing(4).padding(.top, Gap.near).transition(.opacity) } }
     private func connect() { if !key.isEmpty { typing = false; run(.claude) { try await accounts.connectClaude(key); key = "" } } }
     private func run(_ kind: Accounts.Kind, _ work: @escaping () async throws -> Void) {
         busy = kind; problem = nil; whose = kind

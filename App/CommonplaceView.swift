@@ -49,16 +49,16 @@ struct CommonplaceView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if span.spread { spread } else {
-                Uncover(from: .leading, size: span.size, close: shut) { page(nil) }
-                ForEach(Array(volume.path.enumerated()), id: \.offset) { i, stop in Uncover(from: .leading, size: span.size, close: volume.back) { page(stop) }.zIndex(Double(i + 1)) }
+                Pushed(size: span.size, ground: ground, back: shut) { page(nil) }
+                ForEach(Array(volume.path.enumerated()), id: \.offset) { i, stop in Pushed(size: span.size, ground: ground, back: volume.back) { page(stop) }.zIndex(Double(i + 1)) }
             }
         }
         .ignoresSafeArea()
         .environment(volume).environment(\.measure, measure)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .over($volume.sharing) { passage, _, close in SharePassage(passage: passage, close: close) }
-        .over($volume.settings, gone: { book.weaveIfNeeded() }) { SettingsView(close: $0) }
-        .transition(.part(span.spread ? 0.5 : 0))
+        .over($volume.settings, gone: { book.weaveIfNeeded() }) { SettingsView(close: $1) }
+        .transition(span.spread ? .opacity : .identity)
         .accessibilityAction(.escape, shut)
     }
     private func shut() { withAnimation(Motion.carry) { table.red = nil } }
@@ -71,28 +71,36 @@ struct CommonplaceView: View {
         // Lists of books and threads have both pages.
         let alone = volume.section == nil && volume.way != .newest, page = span.page
         return ZStack(alignment: .topLeading) {
-            Ground()
-            ZStack { left.transition(.over) }.frame(width: alone ? span.size.width : page, height: span.size.height).clipped()
-            if !alone { ZStack { right.background { Ground() }.transition(.over) }.frame(width: page, height: span.size.height).offset(x: page) }
-            Group {
-                if volume.followed > 1 || threadID != nil && volume.held != nil { Act("Back", font: .word) { volume.back() } }
-                else if volume.section != nil { Act("Back", font: .word) { volume.up() } }
-                else { Act("Library", font: .word, action: shut) }
+            ground
+            ZStack { left.transition(.opacity) }.frame(width: alone ? span.size.width - Span.rail : page, height: span.size.height, alignment: .topLeading).clipped()
+            if !alone {
+                Rectangle().fill(desk.look.hair.color).frame(width: 0.5, height: span.size.height).offset(x: page)
+                ZStack { right.transition(.opacity) }.frame(width: page - Span.rail, height: span.size.height).clipped().offset(x: page)
             }
-            .atFoot(span)
-            if !alone, let p = shown { PassageWords(passage: p).atFoot(span).offset(x: page) }
+            rail(alone ? nil : shown) {
+                if volume.followed > 1 || threadID != nil && volume.held != nil { volume.back() } else if volume.section != nil { volume.up() } else { shut() }
+            }
         }
+    }
+    private var ground: Color { desk.look.sheet.color }
+    /// The way back, and what you can do with the passage you're looking at.
+    private func rail(_ p: Commonplace.Passage?, back: @escaping () -> Void) -> some View {
+        VStack(spacing: 12) {
+            Rail([("Back", "chevron.left", back)])
+            if let p { PassageTools(passage: p) }
+        }
+        .frame(width: 48).padding(.leading, span.railAt.x - 24).padding(.top, span.railAt.y)
     }
     @ViewBuilder private var left: some View {
         switch volume.section {
-        case .book(let id): BookWall(id: id, span: span, shown: shown?.id).background { Ground() }.id(id)
-        case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span).background { Ground() }.id(id) }
-        default: root.background { Ground() }.id(volume.way)
+        case .book(let id): BookWall(id: id, span: span.facing, shown: shown?.id).background(ground).id(id)
+        case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span.facing).background(ground).id(id) }
+        default: root(span.facing).background(ground).id(volume.way)
         }
     }
     @ViewBuilder private var right: some View {
-        if let p = shown { PassagePage(passage: p, span: span).id(p.id) }
-        else if let id = threadID, let t = thread(id) { ThreadEssay(thread: t, span: span).id(id) }
+        if let p = shown { PassagePage(passage: p, span: span.railed).id(p.id) }
+        else if let id = threadID, let t = thread(id) { ThreadEssay(thread: t, span: span.railed).id(id) }
     }
     private var threadID: String? { if case .thread(let id) = volume.section { id } else { nil } }
     private func thread(_ id: String) -> Commonplace.Thread? { book.threads.first { $0.id == id } }
@@ -109,53 +117,63 @@ struct CommonplaceView: View {
     // MARK: Closed, or held upright: one page at a time
 
     private func page(_ stop: Volume.Stop?) -> some View {
-        ZStack(alignment: .topLeading) {
-            switch stop {
-            case nil: ZStack { root.background { Ground() }.id(volume.way).transition(.over) }
-            case .book(let id): BookWall(id: id, span: span)
-            case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span, whole: true) }
-            case .passage(let id): if let p = volume.passage(id, in: book) { PassagePage(passage: p, span: span) }
-            }
+        let span = span.railed
+        return ZStack(alignment: .topLeading) {
             Group {
-                if case .passage(let id) = stop, let p = volume.passage(id, in: book) { PassageWords(passage: p, back: volume.back) }
-                else if stop == nil { Act("Library", font: .word, action: shut) } else { Act("Back", font: .word) { volume.back() } }
-            }
-            .atFoot(span)
+                switch stop {
+                case nil: root(span).background(ground).id(volume.way).transition(.opacity)
+                case .book(let id): BookWall(id: id, span: span)
+                case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span, whole: true) }
+                case .passage(let id): if let p = volume.passage(id, in: book) { PassagePage(passage: p, span: span) }
+                }
+            }.frame(width: span.size.width)
+            rail(passage(at: stop)) { if stop == nil { shut() } else { volume.back() } }
         }
-        .frame(width: span.size.width, height: span.size.height, alignment: .topLeading)
+        .frame(width: self.span.size.width, height: self.span.size.height, alignment: .topLeading)
     }
 
-    @ViewBuilder private var root: some View {
+    private func passage(at stop: Volume.Stop?) -> Commonplace.Passage? { if case .passage(let id) = stop { volume.passage(id, in: book) } else { nil } }
+
+    @ViewBuilder private func root(_ span: Span) -> some View {
         switch volume.way {
         case .newest: Wall(span: span, shown: span.spread ? shown?.id : nil)
-        case .books: BookList(span: span)
-        case .threads: ThreadList(span: span)
+        case .books: BookList(span: self.span.spread ? Span(size: CGSize(width: self.span.size.width - Span.rail, height: span.size.height), spread: true, side: 40, top: span.top, lens: nil) : span)
+        case .threads: ThreadList(span: self.span.spread ? Span(size: CGSize(width: self.span.size.width - Span.rail, height: span.size.height), spread: true, side: 40, top: span.top, lens: nil) : span)
         }
     }
 }
 
-/// The three ways in. The one you've taken is the title of the page.
+/// The name of the place, and the three ways through it.
 struct Ways: View {
-    @Environment(Desk.self) private var desk
     @Environment(Volume.self) private var volume
     var body: some View {
-        HStack(spacing: 22) {
-            ForEach(Volume.Way.allCases, id: \.self) { way in
-                let on = volume.way == way
-                Button { if !on { Feel.notch(); volume.turn(to: way) } } label: { Text(way.rawValue).font(.book(20)).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color).fixedSize().frame(minHeight: 44).contentShape(.rect.inset(by: -8)) }
-                    .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Highlights").font(.display).accessibilityAddTraits(.isHeader)
+            Picker("Show", selection: Binding { volume.way } set: { volume.turn(to: $0) }) { ForEach(Volume.Way.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
         }
+        .padding(.bottom, Gap.near)
     }
 }
 
-/// A page that scrolls. Words fade as they reach the head and the foot, and what hangs in the margins isn't cut off.
+/// A page that scrolls.
 struct Leaf<What: View>: View {
     let span: Span
     @ViewBuilder let what: What
     var body: some View {
-        ScrollView { VStack(alignment: .leading, spacing: 0) { what }.padding(.top, span.top - 10).padding(.bottom, 84).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
+        ScrollView { VStack(alignment: .leading, spacing: 0) { what }.padding(.top, span.top - 10).padding(.bottom, Gap.page).padding(.horizontal, span.side).frame(maxWidth: .infinity, alignment: .topLeading) }
             .scrollIndicators(.hidden)
-            .fading()
+    }
+}
+
+/// One screen on top of another, coming in from the side, and pushed back the way it came.
+private struct Pushed<What: View>: View {
+    let size: CGSize, ground: Color, back: () -> Void
+    @ViewBuilder let what: What
+    @State private var pushed = 0.0
+    var body: some View {
+        what.frame(width: size.width, height: size.height).background { ground.shadow(color: .black.opacity(0.14), radius: 14) }.contentShape(.rect)
+            .offset(x: pushed)
+            .gesture(Pull(moved: { pushed = max(0, $0.width) }) { end in if end.width > size.width * 0.35 { back() } else { withAnimation(Motion.carry) { pushed = 0 } } })
+            .transition(.offset(x: size.width + 20))
     }
 }

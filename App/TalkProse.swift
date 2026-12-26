@@ -121,7 +121,7 @@ nonisolated struct Prose {
     }
 }
 
-/// One piece of an answer, in the reader's own type and on the reader's own lines.
+/// One piece of an answer. It's said in the app's voice; only a quotation is in the book's.
 struct PieceView: View {
     @Environment(Desk.self) private var desk
     @Environment(\.accessibilityReduceMotion) private var still
@@ -139,8 +139,10 @@ struct PieceView: View {
         _dry = State(initialValue: !live)
     }
 
-    private var size: Double { desk.look.size }
-    private var line: Double { (desk.look.size * desk.look.lead).rounded() }
+    /// As large beside the reader's own size as it is beside the usual one.
+    private var size: Double { min(23, max(15, (desk.look.size * 17 / 18).rounded())) }
+    private var line: Double { (size * 1.45).rounded() }
+    private func voice(bold: Bool = false, italic: Bool = false) -> Font { let f = Font.system(size: size, weight: bold ? .semibold : .regular); return italic ? f.italic() : f }
 
     var body: some View {
         laid.padding(.top, gap)
@@ -160,32 +162,28 @@ struct PieceView: View {
             .task(id: wet) { if !wet, !dry, (try? await Task.sleep(for: .seconds(1.4))) != nil { dry = true } }
     }
 
-    /// Paragraphs run on, indented, as they do in the book. Anything else stands clear by a whole line, so what follows is
-    /// always back on the grid.
     private var gap: Double {
         switch (before, piece.kind) {
         case (nil, _): 0
-        case (.words, .words): 0
-        case (.item, .item): 0
+        case (.item, .item): 5
         case (.item, .words) where piece.depth > 0: 0
         case (.title, .words), (.title, .item), (.title, .title): 0
-        default: line
+        default: (line * 0.55).rounded()
         }
     }
-    private var indented: Bool { piece.kind == .words && before == .words && piece.depth == 0 }
 
     @ViewBuilder private var laid: some View {
         switch piece.kind {
-        case .words: ink(piece.words, indent: indented).padding(.leading, Double(piece.depth) * size * 1.5)
+        case .words: ink(piece.words).padding(.leading, Double(piece.depth) * size * 1.5)
         case .title: ink(piece.words, title: true)
         case .item(let mark):
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                if !mark.isEmpty { Text(mark).font(Font(desk.look.type())).lineHeight(.exact(points: line)).foregroundStyle(desk.look.faint.color).opacity(dry || still || front > shift ? 1 : 0).frame(width: size * 1.4, alignment: .leading) }
+                if !mark.isEmpty { Text(mark).font(voice()).lineHeight(.exact(points: line)).foregroundStyle(desk.look.faint.color).opacity(dry || still || front > shift ? 1 : 0).frame(width: size * 1.4, alignment: .leading) }
                 ink(piece.words)
             }.padding(.leading, Double(piece.depth) * size * 1.4)
         case .quote:
             // The book's own words, in red. Touch them to go there.
-            Button { if let place { jump(place) } } label: { ink(piece.words, quote: true).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
+            Button { if let place { jump(place) } } label: { ink(piece.words, quote: true).padding(.leading, 14).overlay(alignment: .leading) { Capsule().fill(desk.look.rubric.color).frame(width: 3) }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
             .buttonStyle(Press()).disabled(place == nil).accessibilityHint(place == nil ? "" : "Goes to this place in the book")
             .task(id: wet || finder == nil ? nil : piece.words) {
                 guard !wet, place == nil else { return }
@@ -193,24 +191,22 @@ struct PieceView: View {
                 if !Task.isCancelled { place = found }
             }
         case .code: ink(piece.words, code: true).padding(.leading, size * 1.4)
-        case .rule: Text("⁂").font(Font(desk.look.type())).foregroundStyle(desk.look.faint.color).frame(maxWidth: .infinity).frame(height: line)
+        case .rule: Rule()
         }
     }
 
-    @ViewBuilder private func ink(_ words: AttributedString, title: Bool = false, code: Bool = false, indent: Bool = false, quote: Bool = false) -> some View {
-        let caps = title && desk.look.face.complete, plain = desk.look.type(bold: title && !caps)
-        let text = Text(indent ? "\u{2003}" + dressed(words) : dressed(words)).foregroundStyle((quote ? desk.look.rubric : desk.look.ink).color)
-            .font(code ? .system(size: size * 0.8, design: .monospaced) : caps ? Font(plain).smallCaps() : Font(plain)).tracking(caps ? 1.1 : 0).lineHeight(.exact(points: line))
+    @ViewBuilder private func ink(_ words: AttributedString, title: Bool = false, code: Bool = false, quote: Bool = false) -> some View {
+        let text = Text(dressed(words, quote)).foregroundStyle(desk.look.ink.color)
+            .font(code ? .system(size: size * 0.84, design: .monospaced) : quote ? Font(desk.look.type(size + 1)) : voice(bold: title)).lineHeight(.exact(points: line))
         if (dry || still) && !quote { text.textSelection(.enabled).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
         else { text.textRenderer(Inked(front: still || dry ? 1e6 : front, base: base, shift: shift)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
     }
 
-    /// Emphasis in the real italic and the real bold of the reader's face.
-    private func dressed(_ words: AttributedString) -> AttributedString {
+    private func dressed(_ words: AttributedString, _ quote: Bool) -> AttributedString {
         var words = words
         for run in words.runs {
             if let how = run.inlinePresentationIntent {
-                words[run.range].font = how.contains(.code) ? .system(size: size * 0.84, design: .monospaced) : Font(desk.look.type(bold: how.contains(.stronglyEmphasized), italic: how.contains(.emphasized)))
+                words[run.range].font = how.contains(.code) ? .system(size: size * 0.84, design: .monospaced) : quote ? Font(desk.look.type(size + 1, bold: how.contains(.stronglyEmphasized), italic: how.contains(.emphasized))) : voice(bold: how.contains(.stronglyEmphasized), italic: how.contains(.emphasized))
                 words[run.range].inlinePresentationIntent = nil
             }
             if run.link != nil { words[run.range].foregroundColor = desk.look.ink.color; words[run.range].underlineStyle = .init(pattern: .solid, color: desk.look.faint.color) }
@@ -219,15 +215,15 @@ struct PieceView: View {
     }
 }
 
-/// Words from the book, in red, in the reader's type.
+/// Words from the book: in the book's own type, with a red line down the side.
 struct Quoted: View {
     @Environment(Desk.self) private var desk
     let words: String
     var lines: Int?
     init(_ words: String, lines: Int? = nil) { self.words = words; self.lines = lines }
     var body: some View {
-        let line = (desk.look.size * desk.look.lead).rounded()
-        Text(words.split(whereSeparator: \.isWhitespace).joined(separator: " ")).foregroundStyle(desk.look.rubric.color).font(Font(desk.look.type())).lineHeight(.exact(points: line)).lineLimit(lines).multilineTextAlignment(.leading)
+        Text(words.split(whereSeparator: \.isWhitespace).joined(separator: " ")).font(Font(desk.look.type(17))).lineHeight(.exact(points: 24)).lineLimit(lines).multilineTextAlignment(.leading).foregroundStyle(desk.look.ink.color)
+            .padding(.leading, 13).overlay(alignment: .leading) { Capsule().fill(desk.look.rubric.color).frame(width: 3) }
     }
 }
 

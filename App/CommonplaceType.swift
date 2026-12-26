@@ -109,18 +109,27 @@ struct Source: View {
     var body: some View { Text(words).font(.fine).lineHeight(.exact(points: 20)).lineLimit(3).foregroundStyle(desk.look.faint.color).multilineTextAlignment(.leading) }
 }
 
-/// A thread's essay. What it quotes from your marks is in your red. Touch those words and you go there.
+/// A thread's essay, in the app's voice. What it quotes from your marks is in the book's, and in your red. Touch those words and you go there.
 struct Essay: View {
     let note: String, passages: [Commonplace.Passage], go: (String) -> Void
 
+    @Environment(Desk.self) private var desk
     var body: some View {
         let sources = passages.map { ($0.id, Self.bare($0.words)) }
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(note.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.enumerated()), id: \.offset) { i, p in
-                let words = Self.rich(p)
-                Paragraph(words: words, cut: Cut(size: 17, line: 25), follows: i > 0, marks: Self.quoted(String(words.characters), sources), touch: go)
+        VStack(alignment: .leading, spacing: Gap.step) {
+            ForEach(Array(note.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.enumerated()), id: \.offset) { _, p in
+                Text(told(p, sources)).font(.text).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
         }
+        .environment(\.openURL, OpenURLAction { go($0.lastPathComponent); return .handled })
+    }
+    private func told(_ p: String, _ sources: [(String, String)]) -> AttributedString {
+        var words = Self.rich(p)
+        for (range, id) in Self.quoted(String(words.characters), sources) {
+            guard let r = Range<AttributedString.Index>(range, in: words) else { continue }
+            words[r].font = .book(18); words[r].foregroundColor = desk.look.rubric.color; words[r].link = URL(string: "folio://passage/\(id)")
+        }
+        return words
     }
     private static func bare(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
     private static func rich(_ s: String) -> AttributedString { (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(s) }

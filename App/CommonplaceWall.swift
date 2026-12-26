@@ -9,7 +9,7 @@ struct Wall: View {
     var body: some View {
         Slips(name: "newest", passages: book.passages, span: span, shown: shown) {
             Ways()
-            if book.passages.isEmpty { Text("Draw along a passage in any book. It turns red, and it’s kept here.").font(.word).lineHeight(.exact(points: 25)).padding(.top, Gap.near) }
+            if book.passages.isEmpty { Text("Hold a word in any book, drag to choose a passage, and touch Highlight. It’s kept here.").font(.word).lineHeight(.exact(points: 25)).padding(.top, Gap.near) }
         }
     }
 }
@@ -21,18 +21,21 @@ struct BookList: View {
     @Environment(Desk.self) private var desk
     let span: Span
     var body: some View {
-        let books = book.books, longest = books.map(\.item.size).max() ?? 1
+        let books = book.books
         Leaf(span: span) {
             Ways().padding(.bottom, Gap.near)
             LazyVGrid(columns: span.grid, alignment: .leading, spacing: 0) {
                 ForEach(books, id: \.item.id) { item, passages in
                     Button { volume.turn(to: .book(item.id)) } label: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(item.title).font(.word).lineLimit(2).multilineTextAlignment(.leading)
-                            if !item.writers.isEmpty { Text(item.writers).font(.fine).foregroundStyle(desk.look.faint.color).lineLimit(1).padding(.top, -5) }
-                            BookLine(progress: 0, marks: item.red, length: item.drawn(in: span.column, longest: longest), now: 0)
+                        HStack(spacing: 14) {
+                            Cover(item: item, width: 48, height: 72)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title).font(.ui(16, .medium)).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(passages.count == 1 ? "1 highlight" : "\(passages.count) highlights").font(.fine).foregroundStyle(desk.look.faint.color)
+                                BookLine(progress: 0, marks: item.red, length: span.column - 62, now: 0).clipShape(.capsule).padding(.top, 6)
+                            }
                         }
-                        .padding(.top, 14).padding(.bottom, 12).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        .padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                     }
                     .buttonStyle(Press()).accessibilityElement().accessibilityLabel(item.title).accessibilityValue(passages.count == 1 ? "1 passage" : "\(passages.count) passages").accessibilityAddTraits(.isButton)
                 }
@@ -78,7 +81,7 @@ private struct Slips<Title: View>: View {
                     HStack(alignment: .top, spacing: span.gap) {
                         ForEach(Array(dealt(columns, one).enumerated()), id: \.offset) { _, column in
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(column) { p in PassageSlip(passage: p, placed: placed, shown: p.id == shown) { volume.take(p.id) }.padding(.vertical, 14).id(p.id) }
+                                ForEach(column) { p in PassageSlip(passage: p, placed: placed, shown: p.id == shown) { volume.take(p.id) }.padding(.vertical, 6).id(p.id) }
                             }
                             .scrollTargetLayout().frame(width: one)
                         }
@@ -113,12 +116,12 @@ struct PassageSlip: View {
     var body: some View {
         Button(action: go) {
             VStack(alignment: .leading, spacing: Gap.hair) {
-                Quotation(words: passage.words, cut: .calm(passage.words), red: true, sweep: false, lines: 8)
+                Quoted(passage.words, lines: 8).padding(.bottom, Gap.hair)
                 Source(words: placed ? passage.chapter : passage.source)
                 if let thought = passage.mark.thought { Text(thought).font(.small).lineHeight(.exact(points: 22)).multilineTextAlignment(.leading).lineLimit(4) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-            .overlay(alignment: .leading) { if shown { Rectangle().fill(desk.look.ink.color).frame(width: 2).padding(.vertical, 5).offset(x: -14) } }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(desk.look.well.color, in: .rect(cornerRadius: 18, style: .continuous))
+            .overlay { if shown { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(desk.look.ink.color, lineWidth: 2) } }.contentShape(.rect)
         }
         .buttonStyle(Press()).accessibilityElement(children: .combine).accessibilityAddTraits(shown ? .isSelected : [])
     }

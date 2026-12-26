@@ -56,7 +56,7 @@ struct MarkBar: View {
             }
             .padding(.horizontal, 8)
         }
-        .frame(maxWidth: 418, alignment: .leading).fixedSize(horizontal: false, vertical: true).modifier(Bar())
+        .frame(maxWidth: 418, alignment: .leading).fixedSize(horizontal: !noting && thought.isEmpty && commonplace.answers(to: held.mark.id).isEmpty, vertical: true).modifier(Bar())
         .onAppear { thought = held.mark.thought ?? "" }
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }

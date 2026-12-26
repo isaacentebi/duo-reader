@@ -7,12 +7,15 @@ import SwiftUI
     private let commonplace: Commonplace
     private(set) var reader: Reader?
     var red: Volume?
+    /// The cover you touched, and where it was, while it's growing into the page.
+    private(set) var lift: (item: Item, from: CGRect)?
+    func landed() { withAnimation(.easeOut(duration: 0.16)) { lift = nil } }
     @ObservationIgnored private var next: Item?          // waiting for the open book to be put down
 
     init(_ library: Library, _ commonplace: Commonplace) { self.library = library; self.commonplace = commonplace }
 
     /// `spot` is for looking something up: the bookmark stays where it was. `still` is for when there's nothing to come from.
-    func open(_ item: Item, at spot: Item.Place? = nil, still: Bool = false, then act: (Reader) -> Void = { _ in }) {
+    func open(_ item: Item, at spot: Item.Place? = nil, from cover: CGRect? = nil, still: Bool = false, then act: (Reader) -> Void = { _ in }) {
         if let reader {
             // One book at a time: this one is put down before the other is picked up.
             if reader.id != item.id { next = item; put() }
@@ -20,11 +23,12 @@ import SwiftUI
         }
         guard let item = library.item(item.id) else { return }
         library.reading = true
+        lift = still ? nil : cover.map { (item, $0) }
         let book = Reader(item, library: library, at: spot)
         book.ties = commonplace.ties(in: item)
         book.closed = { [weak self] in self?.put() }
         act(book)
-        if still { reader = book } else { withAnimation(Motion.settle) { reader = book } }
+        if still || lift != nil { reader = book } else { withAnimation(Motion.settle) { reader = book } }
     }
 
     /// The book goes back in the library, which finds its new order while the page still covers it.
@@ -50,19 +54,21 @@ struct Folio: View {
 
     var body: some View {
         GeometryReader { geo in
-            let span = Span(geo, inner: width == .regular), under = table.reader != nil
+            let span = Span(geo, inner: width == .regular), under = table.reader != nil && table.lift == nil
             // Each has its height said, or SwiftUI puts what's leaving behind what stays.
             ZStack(alignment: .topLeading) {
                 Ground()
                 LibraryView(span: span)
-                    .opacity(under ? 0 : 1).animation(under ? Motion.leave : Motion.come, value: under)
-                    .allowsHitTesting(!under && table.red == nil).accessibilityHidden(under || table.red != nil)
+                    .opacity(under ? 0 : 1).animation(under ? .linear(duration: 0.01).delay(0.2) : .linear(duration: 0.01), value: under)
+                    .allowsHitTesting(table.reader == nil && table.red == nil).accessibilityHidden(under || table.red != nil)
                 if let red = table.red { CommonplaceView(volume: red, span: span).allowsHitTesting(!under).accessibilityHidden(under).zIndex(1) }
                 if let reader = table.reader {
                     // It comes and goes as one picture, so what's under a menu doesn't show through.
                     ReaderScreen(reader: reader).id(reader.id).compositingGroup()
-                        .transition(.asymmetric(insertion: .opacity.animation(Motion.come), removal: .opacity.animation(Motion.leave))).zIndex(2)
+                        .opacity(table.lift == nil ? 1 : 0).transaction(value: table.lift == nil) { $0.animation = nil }
+                        .transition(.asymmetric(insertion: .opacity.animation(Motion.come), removal: .opacity.animation(.easeOut(duration: 0.18)))).zIndex(2)
                 }
+                if let lift = table.lift { Opening(item: lift.item, from: lift.from, size: span.size, landed: table.landed).ignoresSafeArea().zIndex(3).transition(.opacity) }
             }
         }
         .foregroundStyle(desk.look.ink.color)
@@ -73,5 +79,23 @@ struct Folio: View {
         }
         .onChange(of: library.arrived) { if let item = library.arrived { library.arrived = nil; table.red = nil; table.open(item) } }
         .onOpenURL { url in if url.scheme == "folio", url.host() == "open" { (library.item(url.lastPathComponent) ?? library.now).map { table.open($0) } } }
+    }
+}
+
+/// A book opening: the cover you touched grows into the page, which is ready by the time it gets there. The page itself never
+/// moves, so nothing on it has to be set twice.
+private struct Opening: View {
+    @Environment(Desk.self) private var desk
+    let item: Item, from: CGRect, size: CGSize, landed: () -> Void
+    @State private var open = 0.0
+    var body: some View {
+        let w = from.width + (size.width - from.width) * open, h = from.height + (size.height - from.height) * open
+        desk.look.paper.color
+            .overlay { Cover(item: item, width: from.width, height: from.height).scaleEffect(max(w / from.width, h / from.height)).opacity(1 - min(1, open * 1.6)) }
+            .frame(width: w, height: h).clipShape(.rect(cornerRadius: 6 + 20 * open * (1 - open), style: .continuous))
+            .shadow(color: .black.opacity(0.2 * (1 - open)), radius: 24, y: 8)
+            .position(x: from.midX + (size.width / 2 - from.midX) * open, y: from.midY + (size.height / 2 - from.midY) * open)
+            .onAppear { withAnimation(Motion.open, completionCriteria: .logicallyComplete) { open = 1 } completion: { landed() } }
+            .accessibilityHidden(true)
     }
 }

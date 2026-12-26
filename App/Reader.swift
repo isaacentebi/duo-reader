@@ -48,7 +48,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var ready = false
     var chrome = false { didSet { pages.hold(chrome || held != nil) } }
     var held: Held? { didSet { pages.hold(chrome || held != nil); if held == nil { Self.lowerKeyboard() } } }
-    var plate: Plate?
+    /// You've turned past the last page.
+    var done = false
     var chosen: CGRect?             // where the words you're choosing are
     var term: Term?
     struct Term: Identifiable { let id: String }
@@ -70,8 +71,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     struct Held: Equatable { var mark: Item.Mark, at: CGRect }
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
     private(set) var about: CGRect?
-    /// Pages that aren't in the file: the title page the first time, the last page at the end.
-    enum Plate { case title, end }
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
     /// What a highlight speaks to elsewhere. Set by the commonplace book.
@@ -86,7 +85,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         self.library = library
         self.item = item
         visit = spot.map { (item, $0) }
-        if let spot { self.item.place = spot } else if item.opened == nil, item.kind == .book { plate = .title }
+        if let spot { self.item.place = spot }
         self.item.opened = .now
         self.item.begun = item.begun ?? .now
         pages = item.kind == .pdf ? PDFPages(self) : WebPages(self)
@@ -232,7 +231,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// You've reached the end.
     func finished() {
         if item.finished == nil { item.finished = .now; library.keep(record) }
-        withAnimation(Motion.carry) { plate = .end }
+        withAnimation(Motion.carry) { done = true }
     }
     func tied(_ id: String) -> Bool { ties.contains(id) }
     func think(_ words: String, on id: String) {
@@ -295,10 +294,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     func open(about spot: CGRect? = nil) {
         about = spot
-        withAnimation(Motion.carry) { talking = true; unread = false; chrome = false; held = nil }
+        withAnimation(Motion.carry) { talking = true; unread = false; chrome = false; held = nil; chosen = nil }
     }
     /// Puts the conversation away. An answer still being written goes on, and says so at the foot of the page.
-    func shut() { companion.voice.stop(); withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
+    func shut() { companion.voice.stop(); companion.attached = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
 
     /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
     func mark(_ p: Passage, talk: Bool) {
