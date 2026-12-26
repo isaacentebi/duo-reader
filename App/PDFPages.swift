@@ -10,12 +10,10 @@ private final class PaperPDF: PDFView {
 
 /// Prints the words under it again, in red, or draws a line beneath them.
 private final class RedInk: PDFAnnotation {
-    var line = false
+    var line = false, red = CGColor(gray: 0, alpha: 1)
     override func draw(with _: PDFDisplayBox, in cg: CGContext) {
         cg.saveGState()
-        // The sheet of tint above the page darkens it a little, so this is always the red for light paper.
-        let red = CGColor(red: 0.70, green: 0.19, blue: 0.09, alpha: line ? 0.6 : 1)
-        if line { cg.setFillColor(red); cg.fill(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8)) } else if let words = page?.pageRef {
+        if line { cg.setFillColor(red.copy(alpha: 0.6)!); cg.fill(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8)) } else if let words = page?.pageRef {
             cg.clip(to: bounds)
             cg.setFillColor(.init(gray: 1, alpha: 1)); cg.fill(bounds)
             cg.drawPDFPage(words)
@@ -30,10 +28,14 @@ private final class RedInk: PDFAnnotation {
 final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     private weak var reader: Reader?
     private let pdf = PaperPDF()
-    private let tint = UIView()
+    /// Sheets of light over the page. At night the first turns white paper black, the second gives the words their ink and the
+    /// third lifts the black to the colour of the paper. By day one is enough, and gives the paper its colour.
+    private let negative = UIView(), tint = UIView(), lift = UIView()
+    private var hand: Turner!, look = Look()
     let view = UIView()
     private var drawn: [PDFAnnotation] = []
     private var spoken: PDFAnnotation?
+    private var turned = false          // the page changed because you turned it
     private var placed = false, sheet = Sheet(), flashing = false
     /// How many pages the file has, and the empty one that keeps an odd last page on its own side of the fold.
     private var count = 0, blank: PDFPage?
@@ -46,20 +48,24 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.displayDirection = .horizontal
         pdf.pageShadowsEnabled = false
         pdf.backgroundColor = .white
-        for v in [pdf, tint] { v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(v) }
-        tint.isUserInteractionEnabled = false
-        tint.layer.compositingFilter = "multiplyBlendMode"
+        for v in [pdf, negative, tint, lift] { v.frame = view.bounds; v.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(v) }
+        for (v, how) in [(negative, "differenceBlendMode"), (tint, "multiplyBlendMode"), (lift, "screenBlendMode")] { v.isUserInteractionEnabled = false; v.layer.compositingFilter = how }
+        negative.backgroundColor = .white
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.delegate = self
         pdf.addGestureRecognizer(tap)
-        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
-            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped))
-            swipe.direction = direction; swipe.delegate = self
-            pdf.addGestureRecognizer(swipe)
+        hand = Turner(view, reader)
+        hand.free = { [pdf] in pdf.currentSelection == nil && pdf.scaleFactor <= pdf.scaleFactorForSizeToFit * 1.05 }
+        hand.now = { [weak self] in self?.photo() }
+        hand.photo = hand.now
+        hand.flip = { [weak self, pdf] on in
+            guard let self, on ? pdf.canGoToNextPage : pdf.canGoToPreviousPage else { return false }
+            await turn(on)
+            try? await Task.sleep(for: .milliseconds(90))       // PDFKit draws the page a moment after it says it has
+            return true
         }
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: .PDFViewPageChanged, object: pdf)
-        paint(reader.item.marks)
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
@@ -72,13 +78,14 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
     }
-    @objc private func swiped(_ g: UISwipeGestureRecognizer) { if pdf.scaleFactor <= pdf.scaleFactorForSizeToFit * 1.05 { Task { await turn(g.direction == .left) } } }
+    private func photo() -> CGImage? { UIGraphicsImageRenderer(bounds: view.bounds).image { _ in view.drawHierarchy(in: view.bounds, afterScreenUpdates: false) }.cgImage }
     @objc private func moved() {
         // Links still work; they just lose the coloured boxes LaTeX draws around them.
         for a in pdf.visiblePages.flatMap(\.annotations) where a.type == "Link" { let none = PDFBorder(); none.lineWidth = 0; a.border = none; a.color = .clear }
         guard let reader, placed, let page = pdf.currentPage, let doc = pdf.document else { return }
         let i = doc.index(for: page), n = page.numberOfCharacters
-        reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: count, up: sheet.pages)
+        reader.arrived(section: i, offset: 0, end: n, length: n, col: i, cols: count, up: sheet.pages, turned: turned)
+        turned = false
     }
 
     private var wait: Task<Void, Never>?
@@ -101,8 +108,11 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
 
     func arrange(_ look: Look, _ sheet: Sheet) {
         tint.backgroundColor = UIColor((look.night ? look.ink : look.paper).color)
+        lift.backgroundColor = UIColor(look.paper.color)
+        negative.isHidden = !look.night; lift.isHidden = !look.night
         pdf.overrideUserInterfaceStyle = .light
-        pdf.layer.filters = nil
+        hand.look = look; hand.sheet = sheet
+        if self.look.rubric != look.rubric || !placed { self.look = look; reader.map { paint($0.item.marks) } }
         if self.sheet != sheet || !placed {
             self.sheet = sheet
             let page = placed ? pdf.currentPage : reader.flatMap { pdf.document?.page(at: $0.item.place.section) }
@@ -118,7 +128,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
             moved()
         }
     }
-    func turn(_ forward: Bool) async { forward ? pdf.goToNextPage(nil) : pdf.goToPreviousPage(nil) }
+    func turn(_ forward: Bool) async { turned = true; forward ? pdf.goToNextPage(nil) : pdf.goToPreviousPage(nil) }
     func go(_ section: Int, _: Int) async { pdf.document?.page(at: section).map(pdf.go(to:)) }
     func go(_ heading: Item.Heading) async { await go(heading.section, 0) }
     func flash(_ p: Passage) async {
@@ -133,10 +143,16 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard let page = pdf.document?.page(at: section), let s = page.selection(for: NSRange(location: start, length: end - start)) else { return [] }
         return s.selectionsByLine().map { line in
             let a = RedInk(bounds: line.bounds(for: page), forType: .stamp, withProperties: nil)
-            a.line = talk; a.userName = id
+            a.line = talk; a.userName = id; a.red = red
             page.addAnnotation(a)
             return a
         }
+    }
+    /// The red, before the sheets of light above the page have had their say.
+    private var red: CGColor {
+        let r = look.rubric, over = look.night ? look.ink : look.paper, under = look.night ? look.paper : .init(r: 0, g: 0, b: 0)
+        func ink(_ want: Double, _ tint: Double, _ base: Double) -> Double { let v = min(1, max(0, (want - base) / (255 - base) * 255 / tint)); return look.night ? 1 - v : v }
+        return CGColor(red: ink(r.r, over.r, under.r), green: ink(r.g, over.g, under.g), blue: ink(r.b, over.b, under.b), alpha: 1)
     }
     func hold(_: Bool) {}
     func press(_: String?) {}

@@ -68,11 +68,14 @@ struct PassageCard: View {
 struct SharePassage: View {
     @Environment(Desk.self) private var desk
     let passage: Commonplace.Passage
+    /// Given when it lies on the page as a leaf, which has no edge to pull down.
+    var close: (() -> Void)?
     @State private var shape = PassageCard.Shape.square
     @State private var printed: (file: URL, image: UIImage)?
 
     var body: some View {
         VStack(spacing: Gap.room) {
+            if let close { HStack { Spacer(); Act("Close", quiet: true, action: close) } }
             GeometryReader { geo in
                 let fit = min((geo.size.width - 8) / shape.size.width, (geo.size.height - 8) / shape.size.height, 1.25)
                 PassageCard(passage: passage, shape: shape)
@@ -93,7 +96,7 @@ struct SharePassage: View {
                 } else { Color.clear.frame(width: 100, height: 48) }
             }
         }
-        .padding(.horizontal, Gap.wide).padding(.top, 40).padding(.bottom, Gap.step)
+        .padding(.horizontal, Gap.wide).padding(.top, close == nil ? 40 : 2).padding(.bottom, Gap.step)
         .foregroundStyle(desk.look.ink.color)
         .presentationDetents([.large]).presentationBackground { Leaf() }.presentationDragIndicator(.visible)
         .task(id: shape) {

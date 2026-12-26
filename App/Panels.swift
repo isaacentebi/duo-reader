@@ -5,7 +5,7 @@ import SwiftUI
 struct Panels: ViewModifier {
     @Environment(Desk.self) private var desk
     @Environment(\.horizontalSizeClass) private var width
-    let reader: Reader
+    @Bindable var reader: Reader
     @Binding var panel: ReaderScreen.Panel?
     @State private var size = CGSize.zero
     @State private var search: Search?
@@ -65,6 +65,7 @@ struct Panels: ViewModifier {
                 TalkView(reader: reader, closable: true).ignoresSafeArea(.container, edges: .horizontal).statusBarHidden().environment(desk)
                     .presentationDetents([.medium, .large]).presentationBackground { Leaf() }.presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationContentInteraction(.scrolls)
             }
+            .over($reader.sharing) { SharePassage(passage: $0, close: $1) }
             .onChange(of: panel, initial: true) {
                 guard panel != nil else { return }
                 withAnimation(Motion.settle) { reader.chrome = false; reader.held = nil }
@@ -77,6 +78,50 @@ struct Panels: ViewModifier {
         case .look: if words.isEmpty { LookPanel(page: page, low: size.height < 500, close: close) } else { LookPanel(words: words, page: page, low: size.height < 500, close: close) }
         case .contents: ContentsPanel(reader: reader, search: search, page: page, close: close)
         }
+    }
+}
+
+/// Something that lies over what you're looking at. On the open book it's a leaf laid on the right-hand page, clear of the
+/// fold; on the closed phone, or held tall, it rises from the foot.
+private struct Over<Item: Identifiable, What: View>: ViewModifier {
+    @Environment(Desk.self) private var desk
+    @Environment(\.horizontalSizeClass) private var width
+    @Binding var item: Item?
+    let gone: () -> Void
+    /// What lies there. As a leaf it's told how to close itself.
+    @ViewBuilder let what: (Item, (() -> Void)?) -> What
+    @State private var size = CGSize.zero
+    @State private var pulled = 0.0
+    private var spread: Bool { width == .regular && size.width > size.height }
+    private func close() { Reader.lowerKeyboard(); item = nil; gone() }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                ZStack(alignment: .trailing) {
+                    if spread, let item {
+                        Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true)
+                        what(item, close)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background { LeafOnPage() }
+                            .frame(width: size.width / 2).offset(x: pulled)
+                            .gesture(Pull(moved: { pulled = max(0, $0.width) }) { end in
+                                if end.width > size.width / 5 { close() }
+                                withAnimation(Motion.settle) { pulled = 0 }
+                            })
+                            .transition(.move(edge: .trailing))
+                    }
+                }
+                .ignoresSafeArea(.container).animation(Motion.settle, value: item?.id)
+            }
+            .onGeometryChange(for: CGSize.self) { let e = $0.safeAreaInsets; return CGSize(width: $0.size.width + e.leading + e.trailing, height: $0.size.height + e.top + e.bottom) } action: { size = $0 }
+            .sheet(item: Binding { spread ? nil : item } set: { if !spread { item = $0 } }, onDismiss: { if item == nil { gone() } }) { what($0, nil).statusBarHidden().environment(desk) }
+    }
+}
+struct Shown: Identifiable { let id = 0 }
+extension View {
+    func over<Item: Identifiable>(_ item: Binding<Item?>, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (Item, (() -> Void)?) -> some View) -> some View { modifier(Over(item: item, gone: gone, what: what)) }
+    func over(_ on: Binding<Bool>, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping ((() -> Void)?) -> some View) -> some View {
+        modifier(Over(item: Binding { on.wrappedValue ? Shown() : nil } set: { on.wrappedValue = $0 != nil }, gone: gone) { _, close in what(close) })
     }
 }
 

@@ -35,6 +35,13 @@ struct Foot: View {
                 number(1).frame(width: sheet.width, alignment: .trailing)
             } else { number(0).frame(width: sheet.width) }
         }
+        // Under the page you're reading: in the middle of the right-hand one, or beside the number when there's only one.
+        .overlay(alignment: sheet.pages == 2 ? .center : .leading) {
+            if let back = reader.back {
+                Button { reader.goBack() } label: { Text("Back to \(back.name)").font(.book(14)).foregroundStyle(desk.look.ink.color).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
+                    .offset(x: sheet.pages == 2 ? (sheet.width + sheet.gap) / 2 : 0).transition(.opacity)
+            }
+        }
         .padding(.leading, sheet.left).frame(maxWidth: .infinity, alignment: .leading)
     }
     @ViewBuilder private func number(_ side: Int) -> some View {
@@ -117,12 +124,12 @@ private struct Scrubber: View {
                 if passed != joint { joint = passed; Feel.notch() }
             }.onEnded { _ in
                 guard let to = spot else { return }
-                Task { await reader.scrub(to: to); withAnimation(Motion.settle) { spot = nil } }
+                reader.leap { await reader.scrub(to: to); withAnimation(Motion.settle) { spot = nil } }
             })
         }
         .frame(height: 44)
         .accessibilityElement().accessibilityLabel("Place in book").accessibilityValue("\(Int(at * 100)) percent")
-        .accessibilityAdjustableAction { d in Task { await reader.scrub(to: min(1, max(0, reader.item.progress + (d == .increment ? 0.02 : -0.02)))) } }
+        .accessibilityAdjustableAction { d in reader.leap { await reader.scrub(to: min(1, max(0, reader.item.progress + (d == .increment ? 0.02 : -0.02)))) } }
     }
 }
 

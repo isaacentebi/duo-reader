@@ -72,7 +72,7 @@ struct LibraryView: View {
             for url in files { Task { await library.add(file: url) } }
         }
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
-        .sheet(isPresented: $settings) { SettingsView() }
+        .over($settings) { SettingsView(close: $0) }
         .fullScreenCover(item: Binding { reader } set: { if $0 == nil { put() } }, onDismiss: { WebPages.rest(); commonplace.weaveIfNeeded(); if let item = next { next = nil; open(item) } }) { reader in
             ReaderScreen(reader: reader).navigationTransition(.zoom(sourceID: reader.id, in: shelf))
         }
@@ -203,7 +203,7 @@ struct LibraryView: View {
                     }
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(page.cover), spacing: page.gap, alignment: .bottom), count: page.columns), alignment: .leading, spacing: page.row) {
-                    CommonplaceDoor()
+                    if !commonplace.passages.isEmpty { CommonplaceDoor() }
                     if dropping { Jacket(stock: .book, look: desk.look).transition(.opacity) }
                     ForEach(volumes(rest)) { v in
                         switch v {
@@ -414,6 +414,7 @@ private struct AddSlip: View {
     @Environment(\.scenePhase) private var phase
     let choose: () -> Void, done: () -> Void
     @State private var words = ""
+    @State private var lost = false             // what you typed isn't a link
     @State private var copied = false
     @FocusState private var writing: Bool
     var body: some View {
@@ -424,8 +425,9 @@ private struct AddSlip: View {
                     .font(.book(17, italic: true)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing)
                     .accessibilityLabel("Link").padding(.leading, 10)
                 if ready { act("Add") { add(words) }.transition(.opacity) }
-            }.frame(height: 52).animation(Motion.touch, value: ready)
+            }.frame(height: 52).animation(Motion.touch, value: ready).onChange(of: words) { withAnimation(Motion.touch) { lost = false } }
             Rule().padding(.horizontal, 10)
+            if lost { Text("That isn’t a link.").font(.book(16, italic: true)).foregroundStyle(desk.look.faint.color).padding(.horizontal, 10).padding(.top, Gap.step).transition(.opacity) }
             HStack(spacing: 0) {
                 if copied { act("Use copied link") { paste() }; Spacer() }
                 act("Choose a file", choose)
@@ -445,7 +447,7 @@ private struct AddSlip: View {
         }
     }
     private func add(_ s: String) {
-        guard let url = URL(typed: s) else { return }
+        guard let url = URL(typed: s) else { return withAnimation(Motion.touch) { lost = !s.isEmpty } }
         words = ""; done()
         Task { await library.add(link: url) }
     }

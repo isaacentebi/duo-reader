@@ -75,7 +75,7 @@ async function parse(i) {
     if (el.localName === 'a' && el.hasAttribute('href')) {
       el.setAttribute('href', address(el.getAttribute('href'), url))
       if (!el.getAttribute('href')) el.removeAttribute('href')
-      if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent))) el.setAttribute('data-note', '')
+      if (/noteref/.test(el.getAttribute('epub:type') ?? '') || el.getAttribute('role') === 'doc-noteref' || (el.hash && /^\W*(\d{1,3}|[*†‡a-z])\W*$/.test(el.textContent) && !(el.matches('.ltx_ref') && !el.closest('.ltx_cite')))) el.setAttribute('data-note', '')
     }
     if (el.style?.length) for (const p of ['color', 'background', 'background-color', 'font-family', 'line-height', 'width', 'height', 'position']) el.style.removeProperty(p)
   }
@@ -159,10 +159,18 @@ async function compose(was) {
   Object.assign(s, walk(flow))
   s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
   s.hyphens = [...flow.querySelectorAll('.l.hy')].map(line => { const n = walk(line).nodes.at(-1)?.node; return { line, at: (s.starts.get(n) ?? 0) + (n?.length ?? 0) } })
-  s.cols = Math.max(1, Math.round((flow.scrollWidth + gap()) / stride()))
+  s.cols = Math.max(1, Math.min(printed(s), Math.round((flow.scrollWidth + gap()) / stride())))
   was.flow.remove()
   flow.classList.remove('draft')
   Object.assign(was, s)
+}
+
+// How many pages have something on them. Space left over at the end of a chapter can spill on to one more, which isn't a page.
+function printed(s) {
+  const left = s.flow.getBoundingClientRect().left, r = document.createRange(), ends = []
+  for (const { node } of s.nodes.filter(n => n.node.data.trim()).slice(-4)) { r.selectNodeContents(node); ends.push(...r.getClientRects()) }
+  for (const el of [...s.flow.querySelectorAll('img, svg, hr, table, figure, math')].slice(-4)) ends.push(...el.getClientRects())
+  return 1 + Math.max(0, ...ends.filter(b => b.width && b.height).map(b => Math.floor((b.left - left + 2) / stride())))
 }
 
 // How a chapter begins: its title stands lower on the page, and its first words are set in small capitals.
@@ -405,6 +413,8 @@ async function typeset(s) {
   ruler.measure()
   for (const j of jobs) { for (const t of j.items) t.width ??= ruler.width(t.node, t.from, t.to); j.lines = build(j, ruler); await breathe() }
   for (const j of jobs) if (j.lines) { pour(j); await breathe() }
+  // At very large sizes a first paragraph can't be set around its capital, so it begins with an ordinary letter.
+  for (const p of s.flow.querySelectorAll('.initial:not(.set)')) { p.classList.remove('initial'); p.querySelector('.drop').replaceWith(...p.querySelector('.drop').childNodes) }
 }
 
 // Measures words to a fraction of a pixel. (Asking for the box of a stretch of text is simpler, but WebKit rounds it.)
@@ -614,7 +624,7 @@ function offsetOf(s, node, o) {
 function put(s, col, offset) {
   here = { section: s.i, col: Math.floor(col / up) * up, offset }
   for (const other of stage.children) other.classList.toggle('on', other === s.el)
-  s.flow.style.transform = s.under.style.transform = `translate3d(${-here.col * stride()}px, 0, 0)`
+  s.flow.style.transform = s.under.style.transform = `translate(${-here.col * stride()}px)`       // not translate3d, which clips what hangs past the last page
   paint()
 }
 
@@ -628,7 +638,7 @@ async function show(i, place) {
 }
 
 // A tap turns the page inside the tap itself. Everything else about it waits until you've seen it.
-let flips = 0, busy = 0
+let flips = 0, busy = 0, turned = false
 function flip(forward) {
   const s = ready.get(here.section)
   if (busy || !s) return forward ? F.next() : F.prev()
@@ -640,6 +650,7 @@ function flip(forward) {
     col = forward ? 0 : to.cols - 1
   }
   put(to, col)
+  turned = true
   const mine = ++flips
   requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(to); tidy(to.i) } }))
 }
@@ -647,7 +658,8 @@ function flip(forward) {
 function report(s) {
   here.offset ??= firstIn(s, here.col)
   touched = performance.now()
-  post('page', { section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up, opens: !!s.flow.querySelector('.opening') })
+  post('page', { section: s.i, offset: here.offset, end: firstIn(s, here.col + up), col: here.col, cols: s.cols, length: s.length, up, turned, opens: !!s.flow.querySelector('.opening') })
+  turned = false
 }
 
 // Keep the chapters on either side ready so crossing a chapter is as fast as any other page.
@@ -697,7 +709,7 @@ function style({ vars, night, pages, even, complete }) {
 
 let shape = ''
 // Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
-const mould = ({ vars, even }) => [2, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
+const mould = ({ vars, even }) => [3, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async look => {
   style(look)
   const now = mould(look)
@@ -732,12 +744,14 @@ let held = false
 F.hold = on => { held = on }
 
 F.next = async () => {
+  turned = true
   const s = await section(here.section)
   if (here.col + up < s.cols) return show(here.section, { col: here.col + up })
   if (here.section + 1 < book.spine.length) return show(here.section + 1, { col: 0 })
   return false
 }
 F.prev = async () => {
+  turned = true
   if (here.col > 0) return show(here.section, { col: Math.max(0, here.col - up) })
   if (here.section > 0) return show(here.section - 1, { col: 'last' })
   return false
@@ -940,6 +954,29 @@ F.text = async anchors => {
 
 // ---------- touch ----------
 
+// A note as you'd read it out, with its formulas on one line: q·k = Σᵢ₌₁ᵈ qᵢkᵢ.
+const LOW = Object.fromEntries([...'0123456789+-−=()aehijklmnoprstuvx'].map((c, i) => [c, '₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ'[i]]))
+const HIGH = Object.fromEntries([...'0123456789+-−=()abcdefghijklmnoprstuvwxyzT'].map((c, i) => [c, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᵀ'[i]]))
+function said(el) {
+  const small = (map, t, mark) => [...t].every(c => c in map) ? [...t].map(c => map[c]).join('') : t.length > 1 ? `${mark}(${t})` : mark + t
+  const part = t => t.length > 1 ? `(${t})` : t
+  const read = n => {
+    if (n.nodeType === 3) return n.data
+    if (n.nodeType !== 1 || n.matches('.ltx_note_mark, .ltx_tag_note, annotation, annotation-xml')) return ''
+    const k = [...n.childNodes].filter(c => c.nodeType === 1 || c.data?.trim() || !n.closest('math')).map(read)
+    switch (n.localName) {
+      case 'msub': case 'munder': return k[0] + small(LOW, k[1], '_')
+      case 'msup': return k[0] + small(HIGH, k[1], '^')
+      case 'msubsup': case 'munderover': return k[0] + small(LOW, k[1], '_') + small(HIGH, k[2], '^')
+      case 'mfrac': return `${part(k[0])}/${part(k[1])}`
+      case 'msqrt': return `√${part(k.join(''))}`
+      case 'mo': { const t = k.join('').trim(); return /^[=<>≤≥≠≈∼→←∈∉⊂⊆+−×∝≡]$/.test(t) && !n.closest('msub, msup, msubsup, munder, munderover') ? ` ${t} ` : t.replace(/[\u2061-\u2064]/g, '') }
+      default: return k.join('')
+    }
+  }
+  return el ? read(el).replace(/\s+/g, ' ').trim() : ''
+}
+
 // Words are being chosen. Once they stop changing, say where they are, so what you can do with them can appear beside them.
 let choosing = 0
 document.addEventListener('selectionchange', () => {
@@ -970,7 +1007,7 @@ document.addEventListener('click', async e => {
   const s = ready.get(here.section)
   if (!s) return
   const note = e.target.closest('.ltx_note_mark')
-  if (note) return post('note', { text: note.parentElement.querySelector('.ltx_note_content')?.textContent.trim() ?? '', href: '', x: e.clientX, y: e.clientY })
+  if (note) return post('note', { text: said(note.parentElement.querySelector('.ltx_note_content')), href: '', x: e.clientX, y: e.clientY })
   const a = e.target.closest('a[href]')
   if (a) {
     e.preventDefault()
@@ -979,10 +1016,14 @@ document.addEventListener('click', async e => {
     if (i < 0) return post('link', { url: a.href })
     if (a.hasAttribute('data-note')) {
       const t = await section(i), el = t.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
-      const text = (el?.closest('li, aside, p, dd, div') ?? el)?.textContent.replace(/↩.*$/s, '').trim()
+      const text = said(el?.closest('li, aside, p, dd, div') ?? el).replace(/↩.*$/s, '').trim()
       tidy(here.section)
       if (text) return post('note', { text, href: a.href, x: e.clientX, y: e.clientY })
     }
+    // "Figure 2" shows you the figure, and leaves you where you were.
+    const shown = url.hash && (await section(i)).flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`), pic = shown?.closest('figure')?.querySelectorAll('img')
+    tidy(here.section)
+    if (pic?.length === 1) return post('image', { url: pic[0].src, x: e.clientX, y: e.clientY, w: 0, h: 0 })
     return post('jump', { href: a.href })
   }
   if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }

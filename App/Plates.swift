@@ -6,7 +6,8 @@ struct TitlePlate: View {
     let item: Item, spread: Bool
     var body: some View {
         HStack(spacing: 0) {
-            if spread { Cover(item: item).frame(maxWidth: 270, maxHeight: 405).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            // A book without a cover opens on a blank page, as books do.
+            if spread { ZStack { if item.printed { Cover(item: item).frame(maxWidth: 270, maxHeight: 405) } }.frame(maxWidth: .infinity, maxHeight: .infinity) }
             VStack(spacing: 0) {
                 Spacer().frame(maxHeight: 150)
                 Text(item.author).font(.book(18, italic: true))
@@ -24,8 +25,10 @@ struct TitlePlate: View {
 /// The last page. It lets the ending land.
 struct EndPlate: View {
     @Environment(Desk.self) private var desk
-    let item: Item
+    let item: Item, spread: Bool
     var body: some View {
+        HStack(spacing: 0) {
+        if spread { Color.clear }
         VStack(spacing: 7) {
             Text("⁂").font(.book(20)).padding(.bottom, 22)
             Text(item.title).font(.heading).multilineTextAlignment(.center)
@@ -39,5 +42,6 @@ struct EndPlate: View {
             .font(.fine).foregroundStyle(desk.look.faint.color).padding(.top, 26)
         }
         .foregroundStyle(desk.look.ink.color).padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }

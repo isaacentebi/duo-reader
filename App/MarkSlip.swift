@@ -6,7 +6,6 @@ struct MarkSlip: View {
     @Environment(Commonplace.self) private var commonplace
     let reader: Reader, held: Reader.Held
     @State private var thought = ""
-    @State private var sharing = false
     @FocusState private var writing: Bool
 
     var body: some View {
@@ -28,7 +27,11 @@ struct MarkSlip: View {
                 Spacer()
                 act("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
                 Spacer()
-                act("Share") { sharing = true }
+                act("Share") {
+                    let mark = held.mark
+                    drop()
+                    withAnimation(Motion.settle) { reader.sharing = .init(mark: mark, item: reader.item, place: reader.item.whereabouts(.init(section: mark.section, offset: mark.start))) }
+                }
                 Spacer()
                 act("Remove") { let id = held.mark.id; drop(); reader.unmark(id) }
             }.padding(.horizontal, 10)
@@ -39,7 +42,6 @@ struct MarkSlip: View {
                 .shadow(color: .black.opacity(desk.look.night ? 0.4 : 0.05), radius: 2, y: 1).shadow(color: .black.opacity(desk.look.night ? 0.5 : 0.1), radius: 30, y: 14)
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(desk.look.hair.color.opacity(0.7), lineWidth: 0.5) }
         }
-        .sheet(isPresented: $sharing) { SharePassage(passage: .init(mark: held.mark, item: reader.item, place: reader.item.whereabouts(.init(section: held.mark.section, offset: held.mark.start)))) }
         .onAppear { thought = held.mark.thought ?? "" }
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }

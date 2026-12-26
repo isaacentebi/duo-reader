@@ -71,8 +71,8 @@ struct CommonplaceView: View {
         .statusBarHidden().persistentSystemOverlays(.hidden)
         .preferredColorScheme(desk.look.night ? .dark : .light)
         .fullScreenCover(item: $volume.reader, onDismiss: { WebPages.rest(); book.weaveIfNeeded() }) { ReaderScreen(reader: $0) }
-        .sheet(item: $volume.sharing) { SharePassage(passage: $0) }
-        .sheet(isPresented: $volume.settings, onDismiss: { book.weaveIfNeeded() }) { SettingsView() }
+        .over($volume.sharing) { SharePassage(passage: $0, close: $1) }
+        .over($volume.settings, gone: { book.weaveIfNeeded() }) { SettingsView(close: $0) }
     }
 
     // MARK: Open: two facing pages

@@ -20,7 +20,7 @@ struct ContentsPanel: View {
     }
 
     private func shut() { search.leave(); typing = false; close?() ?? dismiss() }
-    private func go(_ there: @escaping () async -> Void) { shut(); Task { await there() } }
+    private func go(_ there: @escaping () async -> Void) { shut(); reader.leap(there) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,7 +115,11 @@ private struct Printed: View {
             }
             .contentMargins(.top, Gap.step, for: .scrollContent).soft(top: Gap.step).scrollIndicators(.hidden)
             // Open it at your place, unless that's in sight from the top.
-            .onAppear { if let k = rows.firstIndex(where: { $0.has(here) }), k > 6 { scroll.scrollTo(rows[k].id, anchor: .center) } }
+            .onAppear { if let k = rows.firstIndex(where: { $0.has(here) }), k > 6 {
+                // The rows above are only guessed at until they've been drawn, so it's aimed twice.
+                scroll.scrollTo(rows[k].id, anchor: .center)
+                Task { try? await Task.sleep(for: .milliseconds(30)); scroll.scrollTo(rows[k].id, anchor: .center) }
+            } }
             .onChange(of: reader.numbers?.shape) { rows = Self.set(reader) }
         }
     }

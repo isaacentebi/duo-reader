@@ -77,6 +77,8 @@ import SwiftUI
                 var mark = same.min { $0.date < $1.date }!
                 mark.thought = same.lazy.compactMap(\.thought).first
                 mark.talk = same.contains(where: \.talk)
+                // Asking what a word means isn't keeping it.
+                if same.allSatisfy(\.talk), mark.thought == nil, mark.text.split(whereSeparator: \.isWhitespace).count < 4 { continue }
                 found.append(Passage(mark: mark, item: item, place: item.whereabouts(.init(section: mark.section, offset: mark.start))))
             }
         }

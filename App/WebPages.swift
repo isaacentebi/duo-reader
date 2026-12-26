@@ -10,7 +10,7 @@ final class PageView: WKWebView {
     }
 }
 
-final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecognizerDelegate {
+final class WebPages: NSObject, Pages, WKScriptMessageHandler {
     private weak var reader: Reader?
     private let web: PageView
     private let ear: Ear
@@ -56,10 +56,12 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         web.frame = view.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(web)
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged))
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = self
-        view.addGestureRecognizer(pan)
+        hand = Turner(view, reader)
+        hand.free = { [weak self] in self?.selecting == false }
+        hand.now = { [weak self] in self?.picture }
+        // Two frames later the new page is really there to be photographed.
+        hand.flip = { [weak self] on in await self?.js("const moved = await F.\(on ? "next" : "prev")(); await frame(); await frame(); return moved") as? Bool == true }
+        hand.photo = { [weak self] in await self?.photo() }
         #if DEBUG
         // Try things on the live page: write JavaScript to tmp/try.js in the app's container, read tmp/try.out.
         Task { [weak self] in
@@ -78,7 +80,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
 
     // MARK: Turning a page by hand
 
-    private var sheetInHand: PageTurn?
+    private var hand: Turner!
     private var picture: CGImage?       // the pages you're looking at, ready to be lifted
     private var selecting = false
     private var pictures = 0
@@ -99,60 +101,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         let how = WKSnapshotConfiguration()
         how.afterScreenUpdates = false
         return try? await web.takeSnapshot(configuration: how).cgImage
-    }
-
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        guard let pan = g as? UIPanGestureRecognizer, !selecting else { return false }
-        let v = pan.velocity(in: view)
-        return abs(v.x) > abs(v.y) * 1.3
-    }
-
-    @objc private func dragged(_ pan: UIPanGestureRecognizer) {
-        let spread = sheet.pages == 2, wide = view.bounds.width, leaf = spread ? wide / 2 : wide
-        let moved = pan.translation(in: view).x, speed = pan.velocity(in: view).x
-        switch pan.state {
-        case .began:
-            sheetInHand?.finish()
-            let forward = speed < 0
-            guard let old = picture else { return pan.state = .cancelled }
-            let hand = PageTurn(frame: view.bounds, spread: spread, forward: forward, look: look)
-            hand.show(forward ? .init(front: old, still: spread ? old : nil) : .init(back: spread ? old : nil, still: old))
-            // The edge of the paper goes with the finger, and is all the way over by the time the finger runs out of screen.
-            let start = pan.location(in: view).x - moved
-            hand.reach = max(leaf * 0.7, forward ? start : wide - start) * (spread ? 1 : 2)
-            view.addSubview(hand)
-            sheetInHand = hand
-            reader?.turning = true
-            Task {
-                // The real page changes underneath while the sheet still covers it.
-                guard await js(forward ? "return await F.next()" : "return await F.prev()") as? Bool == true else { hand.blocked = true; return }
-                hand.changed = true
-                let new = await photo()
-                hand.show(forward ? .init(back: spread ? new : nil) : .init(front: new))
-            }
-        case .changed:
-            guard let hand = sheetInHand else { return }
-            let t = max(0, hand.forward ? -moved / hand.reach : moved / hand.reach)
-            // First or last page: it lifts a little, then won't go.
-            let lifted = hand.blocked ? 0.05 * (1 - exp(-t * 7)) : t
-            hand.pose(hand.forward ? lifted : (spread ? 1 : 0.5) - lifted)
-        case .ended, .cancelled:
-            guard let hand = sheetInHand else { return }
-            let flick = -speed / hand.reach, at = hand.turned + flick * 0.16
-            let over = hand.blocked ? !hand.forward : spread ? at > 0.5 : at > (hand.forward ? 0.14 : 0.36)
-            if hand.blocked, hand.forward, moved < -60 { reader?.finished() }
-            hand.release(over: over, speed: flick) { [weak self] over in
-                guard let self else { return }
-                if over == hand.forward { Feel.land() }
-                Task {
-                    // Put back down: the page underneath goes back too, before the sheet is taken away.
-                    if over != hand.forward, hand.changed { await self.js(hand.forward ? "return await F.prev()" : "return await F.next()"); try? await Task.sleep(for: .milliseconds(20)) }
-                    hand.removeFromSuperview()
-                    if self.sheetInHand === hand { self.sheetInHand = nil; self.reader?.turning = false }
-                }
-            }
-        default: break
-        }
     }
 
     // MARK: Talking to the page
@@ -187,12 +135,12 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
         case "ready": Task { await openIfReady() }
         case "selecting": selecting = m["on"] as? Bool ?? false; withAnimation(Motion.touch) { reader.chosen = nil }
         case "chosen": withAnimation(Motion.settle) { reader.chosen = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")) }
-        case "page": photograph(); reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false)
+        case "page": photograph(); reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false)
         case "still": photograph()          // the ink is dry
         case "tap": reader.touched()
         case "end": reader.finished()
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")))
-        case "jump": Task { await follow(s("href")) }
+        case "jump": let to = s("href"); reader.leap { await self.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
         case "copy": UIPasteboard.general.string = s("text")
@@ -211,7 +159,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIGestureRecogniz
 
     func arrange(_ look: Look, _ sheet: Sheet) {
         guard look != self.look || sheet != self.sheet || !opened else { return }
-        (self.look, self.sheet) = (look, sheet)
+        (self.look, self.sheet) = (look, sheet); (hand.look, hand.sheet) = (look, sheet)
         // Choosing words already looks like the ink about to go down on them.
         web.tintColor = UIColor(look.rubric.color)
         Task { if opened { await js("await F.look(look)", ["look": style]); await number() } else { await openIfReady() } }

@@ -41,7 +41,8 @@ struct TalkView: View {
                 let alone = Accounts.shared.brain == nil
                 // What's been said can always be read again, whoever is connected.
                 if alone, !companion.turns.contains(where: { !$0.you }) { invitation } else {
-                    if companion.turns.isEmpty { openings } else { conversation }
+                    // What you might ask is gone before what you did ask arrives.
+                    if companion.turns.isEmpty { openings.transition(.opacity.animation(.linear(duration: 0.08))) } else { conversation.transition(.opacity.animation(.easeOut(duration: 0.25).delay(0.1))) }
                     if alone { reconnect } else { composer }
                 }
             }
@@ -72,7 +73,7 @@ struct TalkView: View {
 
     private func jump(_ passage: Passage) {
         if width != .regular { withAnimation(Motion.settle) { reader.talking = false } }
-        Task { await reader.pages.flash(passage) }
+        reader.leap { await reader.pages.flash(passage) }
     }
 
     /// The top margin, where the running head would be.

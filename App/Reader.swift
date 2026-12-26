@@ -55,9 +55,13 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var term: Term?
     struct Term: Identifiable { let id: String }
     var turning = false             // a sheet is in the air
+    /// Where you were before you jumped somewhere else, until you turn a page there.
+    private(set) var back: (place: Item.Place, name: String)?
     var talking = false { didSet { if !talking { Self.lowerKeyboard() } } }     // the conversation is open
     /// A field that slides away while you're typing in it would leave its keyboard standing on the page.
     static func lowerKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+    /// A passage being made into a picture to give away.
+    var sharing: Commonplace.Passage?
     var note: Note?
     var picture: Picture?
     struct Note: Identifiable { let text, href: String; var at: CGPoint?; var id: String { text } }
@@ -116,7 +120,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     // MARK: Where you are
 
-    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false) {
+    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false) {
+        if byHand, back != nil { withAnimation(Motion.touch) { back = nil } }
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
             // Learn your pace from real page turns, ignoring skims and coffee breaks.
@@ -233,6 +238,16 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         let stop = item.kind == .book ? next?.offset ?? length : length
         return max(1, Int((Double(stop - item.place.offset) / pace).rounded(.up)))
     }
+
+    /// Goes somewhere else in the book, remembering the way back.
+    func leap(_ go: @escaping () async -> Void) {
+        let from = back ?? (item.place, number.map { "\($0)" } ?? "\(Int(item.progress * 100))%"), section = item.place.section, page = col
+        Task {
+            await go()
+            if item.place.section != section || col != page { withAnimation(Motion.settle) { back = from } }
+        }
+    }
+    func goBack() { guard let to = back?.place else { return }; withAnimation(Motion.touch) { back = nil }; Task { await pages.go(to.section, to.offset) } }
 
     /// Jump to a point in the whole book, 0 to 1.
     func scrub(to fraction: Double) async {

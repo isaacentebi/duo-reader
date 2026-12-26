@@ -34,10 +34,10 @@ struct ReaderScreen: View {
                 margins(sheet, page: page)
                 if wide { Gutter().frame(width: size.width, height: size.height) }
                 if let plate = reader.plate {
-                    Group { if plate == .title { TitlePlate(item: reader.item, spread: sheet.pages == 2) } else { EndPlate(item: reader.item) } }
+                    Group { if plate == .title { TitlePlate(item: reader.item, spread: sheet.pages == 2) } else { EndPlate(item: reader.item, spread: sheet.pages == 2) } }
                         .frame(width: page.width, height: page.height).contentShape(.rect)
                         .onTapGesture { withAnimation(Motion.carry) { reader.plate = nil } }
-                        .gesture(DragGesture(minimumDistance: 20).onEnded { _ in withAnimation(Motion.carry) { reader.plate = nil } })
+                        .gesture(Pull { _ in withAnimation(Motion.carry) { reader.plate = nil } })
                         .overlay(alignment: .topLeading) { IconButton("Library", "chevron.backward", quiet: true, action: close).padding(.leading, sheet.left - 16).frame(height: sheet.top) }
                         .transition(.opacity)
                 }
@@ -93,7 +93,7 @@ struct ReaderScreen: View {
         ZStack {
             Foot(reader: reader, sheet: sheet).opacity(quiet && !reader.narrator.on ? 1 : 0)
             BottomControls(reader: reader, sheet: sheet).opacity(reader.chrome ? 1 : 0).allowsHitTesting(reader.chrome)
-            if reader.narrator.on, !reader.chrome { NarratorBar(reader: reader).transition(.opacity) }
+            if reader.narrator.on, !reader.chrome { NarratorBar(reader: reader).offset(x: sheet.pages == 2 ? page.width / 4 : 0).transition(.opacity) }
         }
         .frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom)
     }

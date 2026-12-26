@@ -126,3 +126,84 @@ final class PageTurn: UIView {
         landed(goal == 1)
     }
 }
+
+/// Turns the pages with your finger, whatever is drawing them.
+final class Turner: NSObject, UIGestureRecognizerDelegate {
+    var look = Look(), sheet = Sheet()
+    /// Nothing else wants the finger just now.
+    var free: () -> Bool = { true }
+    /// A picture of the pages you're looking at.
+    var now: () -> CGImage? = { nil }
+    /// Moves the real pages, and comes back once they're drawn. False if there's no page that way.
+    var flip: (Bool) async -> Bool = { _ in false }
+    var photo: () async -> CGImage? = { nil }
+
+    private unowned let view: UIView
+    private weak var reader: Reader?
+    private var hand: PageTurn?
+
+    init(_ view: UIView, _ reader: Reader) {
+        self.view = view; self.reader = reader
+        super.init()
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+    }
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard let pan = g as? UIPanGestureRecognizer, free() else { return false }
+        let v = pan.velocity(in: view)
+        return abs(v.x) > abs(v.y) * 1.3
+    }
+    /// Anything under the finger that scrolls waits to see whether this is a page being turned.
+    func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer && other.view?.isDescendant(of: view) == true }
+
+    @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+        let spread = sheet.pages == 2, wide = view.bounds.width, leaf = spread ? wide / 2 : wide
+        let moved = pan.translation(in: view).x, speed = pan.velocity(in: view).x
+        switch pan.state {
+        case .began:
+            hand?.finish()
+            let forward = speed < 0
+            guard let old = now() else { return pan.state = .cancelled }
+            let turn = PageTurn(frame: view.bounds, spread: spread, forward: forward, look: look)
+            turn.show(forward ? .init(front: old, still: spread ? old : nil) : .init(back: spread ? old : nil, still: old))
+            // The edge of the paper goes with the finger, and is all the way over by the time the finger runs out of screen.
+            let start = pan.location(in: view).x - moved
+            turn.reach = max(leaf * 0.7, forward ? start : wide - start) * (spread ? 1 : 2)
+            view.addSubview(turn)
+            hand = turn
+            reader?.turning = true
+            Task {
+                // The real page changes underneath while the sheet still covers it.
+                guard await flip(forward) else { turn.blocked = true; return }
+                turn.changed = true
+                let new = await photo()
+                turn.show(forward ? .init(back: spread ? new : nil) : .init(front: new))
+            }
+        case .changed:
+            guard let turn = hand else { return }
+            let t = max(0, turn.forward ? -moved / turn.reach : moved / turn.reach)
+            // First or last page: it lifts a little, then won't go.
+            let lifted = turn.blocked ? 0.05 * (1 - exp(-t * 7)) : t
+            turn.pose(turn.forward ? lifted : (spread ? 1 : 0.5) - lifted)
+        case .ended, .cancelled:
+            guard let turn = hand else { return }
+            let flick = -speed / turn.reach, at = turn.turned + flick * 0.16
+            let over = turn.blocked ? !turn.forward : spread ? at > 0.5 : at > (turn.forward ? 0.14 : 0.36)
+            if turn.blocked, turn.forward, moved < -60 { reader?.finished() }
+            turn.release(over: over, speed: flick) { [weak self] over in
+                guard let self else { return }
+                if over == turn.forward { Feel.land() }
+                Task {
+                    // Put back down: the page underneath goes back too, before the sheet is taken away.
+                    if over != turn.forward, turn.changed { _ = await self.flip(!turn.forward) }
+                    turn.removeFromSuperview()
+                    if self.hand === turn { self.hand = nil; self.reader?.turning = false }
+                }
+            }
+        default: break
+        }
+    }
+}

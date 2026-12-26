@@ -22,7 +22,7 @@ nonisolated struct Look: Codable, Equatable {
     var margin = 1.0
     var justify = true
 
-    struct RGB { var r, g, b: Double
+    struct RGB: Equatable { var r, g, b: Double
         var color: Color { Color(red: r / 255, green: g / 255, blue: b / 255) }
         var css: String { "rgb(\(Int(r.rounded())), \(Int(g.rounded())), \(Int(b.rounded())))" }
         func mix(_ o: RGB, _ t: Double) -> RGB { RGB(r: r + (o.r - r) * t, g: g + (o.g - g) * t, b: b + (o.b - b) * t) }
