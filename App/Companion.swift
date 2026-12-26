@@ -16,7 +16,7 @@ protocol Brain {
     func answer(_ messages: inout [JSON], system: String, tools: [Tool], book: String, say: (String) -> Void, doing: (String) -> Void) async throws
 }
 
-struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: String) { errorDescription = s } }
+struct BrainError: LocalizedError { var errorDescription: String?, about: String?; init(_ s: String, about: String? = nil) { errorDescription = s; self.about = about } }
 
 /// The one long conversation you have with a book.
 @Observable final class Companion {

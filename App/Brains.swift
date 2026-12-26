@@ -12,7 +12,7 @@ private func events(_ request: URLRequest) async throws -> AsyncThrowingStream<J
         for try await b in bytes { body.append(b) }
         let json = try? JSONSerialization.jsonObject(with: body) as? JSON
         let said = (json?["error"] as? JSON)?["message"] as? String ?? json?["detail"] as? String ?? String(decoding: body.prefix(300), as: UTF8.self)
-        throw BrainError(status == 401 ? "That sign-in isn't working any more. Connect again in Settings." : said.isEmpty ? "The server answered with error \(status)." : said)
+        throw BrainError(status == 401 ? "That sign-in isn't working any more. Connect again in Settings." : said.isEmpty ? "The server answered with error \(status)." : said, about: (json?["error"] as? JSON)?["param"] as? String)
     }
     return AsyncThrowingStream { out in
         let task = Task {
@@ -107,21 +107,27 @@ struct Claude: Brain {
 struct ChatGPT: Brain {
     static let api = "https://api.openai.com/v1"
     let model: String
+    private static var unhurried: Set<String> = []      // models your plan won't put in the fast lane
     var id: String { "chatgpt" }
     func you(_ text: String) -> JSON { ["type": "message", "role": "user", "content": [["type": "input_text", "text": text]]] }
     func them(_ text: String) -> JSON { ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": text]]] }
 
     func answer(_ messages: inout [JSON], system: String, tools: [Tool], book: String, say: (String) -> Void, doing: (String) -> Void) async throws {
         while true {
-            let request = try post("\(Self.api)/responses", ["Authorization": "Bearer \(try await Accounts.shared.chatGPTToken())"], [
+            var body: JSON = [
                 "model": model, "instructions": system, "input": messages, "store": false, "stream": true,
                 "include": ["reasoning.encrypted_content"], "reasoning": ["effort": "low"], "prompt_cache_key": book,
                 "context_management": [["type": "compaction", "compact_threshold": 200_000]],
                 "tools": [["type": "namespace", "name": "book", "description": "Look things up in the book being read.",
                            "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema] }]],
-            ])
+            ]
+            // The fast lane: the same answer in about half the time.
+            if !Self.unhurried.contains(model) { body["service_tier"] = "priority" }
+            let request = try post("\(Self.api)/responses", ["Authorization": "Bearer \(try await Accounts.shared.chatGPTToken())"], body), stream: AsyncThrowingStream<JSON, Error>
+            do { stream = try await events(request) }
+            catch let e as BrainError where e.about == "service_tier" && Self.unhurried.insert(model).inserted { continue }
             var output: [JSON] = [], finished = false
-            for try await e in try await events(request) {
+            for try await e in stream {
                 switch e["type"] as? String {
                 case "response.output_text.delta": say(e["delta"] as? String ?? "")
                 case "response.output_item.done": (e["item"] as? JSON).map { output.append($0) }
