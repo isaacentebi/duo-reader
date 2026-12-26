@@ -13,7 +13,7 @@ struct PassagePage: View {
         ScrollViewReader { scroll in
             Leaf(span: span) {
                 VStack(alignment: .leading, spacing: 36) {
-                    VStack(alignment: .leading, spacing: Gap.step) {
+                    VStack(alignment: .leading, spacing: 18) {
                         Quotation(words: passage.words, cut: .of(passage.words, alone: true), red: !gone)
                         VStack(alignment: .leading, spacing: 0) {
                             Source(words: passage.source)

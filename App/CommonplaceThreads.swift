@@ -50,9 +50,9 @@ struct ThreadEntry: View {
     let thread: Commonplace.Thread
     var body: some View {
         Button { volume.turn(to: .thread(thread.id)) } label: {
-            VStack(alignment: .leading, spacing: Gap.step) {
-                Text(thread.title).font(.book(22)).lineHeight(.exact(points: 28)).multilineTextAlignment(.leading)
-                Strung(passages: book.passages(of: thread), wide: 150, small: true)
+            VStack(alignment: .leading, spacing: Gap.near) {
+                Even(least: 0.5) { Text(thread.title).font(.book(22)).lineHeight(.exact(points: 28)).multilineTextAlignment(.leading) }
+                Strung(passages: book.passages(of: thread), wide: 230, small: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }
@@ -80,7 +80,7 @@ struct ThreadPage: View {
         let wide = min(span.measure, 440)
         Leaf(span: span) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(thread.title).font(.book(37)).tracking(-0.4).lineLimit(5).minimumScaleFactor(0.7).frame(maxWidth: wide, alignment: .leading).padding(.top, Gap.hair)
+                Name(thread.title).frame(maxWidth: wide, alignment: .leading).padding(.top, Gap.hair)
                 Strung(passages: book.passages(of: thread), wide: wide, held: volume.held) { volume.take($0) }.padding(.top, Gap.page)
                 if whole { Essay(note: thread.note, passages: book.passages(of: thread)) { volume.take($0) }.environment(\.measure, wide).padding(.top, 52) }
             }
@@ -114,14 +114,15 @@ struct Strung: View {
     var body: some View {
         let rows = ThreadString.order(passages.map(\.item.id)), books = rows.map { id in passages.first { $0.item.id == id }!.item }
         // Names keep to a column of their own, where the string never goes.
-        let names = small ? 0 : 138.0, gap = small ? 0 : 20.0, room = wide - names - gap - (small ? 3 : 6), pitch = small ? 18.0 : min(84, max(58, 380 / Double(rows.count)))
-        let most = books.map { sqrt($0.size) }.max() ?? 1, lines = books.map { max(small ? 14 : 44, room * sqrt($0.size) / most) }
+        let names = small ? 0 : 138.0, gap = small ? 0 : 20.0, room = wide - names - gap - (small ? 3 : 6), pitch = small ? 24.0 : min(84, max(58, 380 / Double(rows.count))), apart = small ? 10.0 : 18.0
+        // A short book that holds several of them is drawn long enough to tell them apart.
+        let most = books.map { sqrt($0.size) }.max() ?? 1, lines = books.map { item in max(apart * (1 + 1.6 * Double(passages.count { $0.item.id == item.id })), room * sqrt(item.size) / most) }
         let string = ThreadString(passages.map { p in
             let row = rows.firstIndex(of: p.item.id)!, item = books[row]
             return (p.id, row, lines[row] * (item.along(p.mark.section, p.mark.start) + item.along(p.mark.section, p.mark.end)) / 2)
-        }, lines: lines, pitch: pitch, apart: small ? 7 : 18)
+        }, lines: lines, pitch: pitch, apart: apart)
         // Room for the string to go over the first line and under the last.
-        let air = small ? 9.0 : 28.0, tall = Double(rows.count - 1) * pitch + air * 2
+        let air = small ? 13.0 : 28.0, tall = Double(rows.count - 1) * pitch + air * 2
         ZStack(alignment: .topLeading) {
             if !small {
                 ForEach(Array(books.enumerated()), id: \.element.id) { i, item in
@@ -140,8 +141,8 @@ struct Strung: View {
         }
         .allowsHitTesting(go != nil)
         .onAppear { withAnimation(.easeInOut(duration: 0.6)) { pulled = true } }
-        .accessibilityElement(children: .ignore).accessibilityHidden(small)
-        .accessibilityChildren { ForEach(passages) { p in Button("\(p.item.title): \(p.plain)") { go?(p.id) } } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityChildren { if let go { ForEach(passages) { p in Button("\(p.item.title): \(p.plain)") { go(p.id) } } } }
     }
     private func away(_ k: ThreadString.Knot, _ at: CGPoint, _ x: Double, _ y: Double) -> Double { hypot(k.at.x + x - at.x, k.at.y + y - at.y) }
 
@@ -152,7 +153,7 @@ struct Strung: View {
         var animatableData: Double { get { far } set { far = newValue } }
         var body: some View {
             Canvas { c, _ in
-                let thick = small ? 2.0 : 4.0, knot = small ? 2.5 : 5.0
+                let thick = small ? 2.5 : 4.0, knot = small ? 3.0 : 5.0
                 c.translateBy(x: 20, y: air)
                 for (i, long) in lines.enumerated() { c.fill(Path(CGRect(x: 0, y: Double(i) * pitch - thick / 2, width: long, height: thick)), with: .color(line)) }
                 c.stroke(Path(string.path).trimmedPath(from: 0, to: far), with: .color(red), style: .init(lineWidth: small ? 1.5 : 2, lineCap: .round))

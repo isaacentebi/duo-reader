@@ -129,7 +129,7 @@ private struct Row: View {
                     // Your last words, on the side of the fold where what you've read is.
                     ZStack { if let item { LastWords(item: item, measure: span.measure) } }.frame(width: span.measure, alignment: .leading).padding(.horizontal, span.side)
                 }
-                Text(title).font(large ? .book(37) : .text).tracking(large ? -0.4 : 0).lineLimit(large ? 4 : 2).minimumScaleFactor(large ? 0.7 : 1).multilineTextAlignment(.leading)
+                Group { if large { Name(title) } else { Text(title).font(.text).lineLimit(2).multilineTextAlignment(.leading) } }
                     .padding(.leading, large && span.spread ? span.side : span.text).padding(.trailing, span.side)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -238,7 +238,7 @@ private struct AddLine: View {
     var body: some View {
         let ready = URL(typed: words) != nil
         VStack(alignment: .leading, spacing: 0) {
-            if bare { Text("Nothing to read yet").font(.book(37)).tracking(-0.4).padding(.leading, span.text).padding(.trailing, span.side).padding(.bottom, Gap.wide) }
+            if bare { Name("Nothing to read yet").padding(.leading, span.text).padding(.trailing, span.side).padding(.bottom, Gap.wide) }
             HStack(alignment: .firstTextBaseline, spacing: Gap.room) {
                 TextField("", text: $words, prompt: Text("Type or paste a link").foregroundStyle(desk.look.faint.color))
                     .font(.book(27)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing).frame(minHeight: 46).accessibilityLabel("Link")

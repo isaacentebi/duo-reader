@@ -5,7 +5,7 @@ import CoreGraphics
 nonisolated struct ThreadString {
     struct Knot { let id: String, row: Int; var at: CGPoint }
     private(set) var knots: [Knot] = []
-    private var bends: [(from: CGPoint, a: CGPoint, b: CGPoint, to: CGPoint)] = []
+    private var bends: [Bend] = []
 
     /// Which order to lay the books in, so that the string goes as straight as it can. The first one it touches wins a tie.
     static func order(_ books: [String]) -> [String] {
@@ -42,22 +42,42 @@ nonisolated struct ThreadString {
         var heading = steps[0] == 0 && !steps.prefix(while: { $0 == 0 }).count.isMultiple(of: 2) ? -first : first
         let begun = heading, ways = steps.map { step in heading = step == 0 ? -heading : step; return heading }
 
-        // How it lies as it passes each knot: straight through the line; round, where it turns back; or, coming up from under
-        // the line with further down to go, on over the top in a curl.
-        let lie = knots.indices.map { k -> CGVector in
-            guard k > 0 else { return CGVector(dx: 0, dy: begun) }
-            guard k < steps.count, steps[k] != 0, steps[k] != ways[k - 1] else { return CGVector(dx: 0, dy: ways[k - 1]) }
-            let across = knots[k + 1].at.x - (steps[k - 1] == 0 ? knots[k].at.x : knots[k - 1].at.x), side = across < 0 ? -1.0 : 1
-            return steps[k - 1] == 0 ? CGVector(dx: side * 0.45, dy: Double(ways[k - 1]) * 0.9) : CGVector(dx: side, dy: 0)
+        // How it lies as it passes each knot: straight through the line; round the knot, where it turns back; or, coming up
+        // from under the line with further down to go, on over the top in a curl, away from a neighbour that's close.
+        func toward(_ a: Int, _ b: Int) -> CGVector { let d = CGVector(dx: knots[b].at.x - knots[a].at.x, dy: knots[b].at.y - knots[a].at.y), l = max(1, hypot(d.dx, d.dy)); return CGVector(dx: d.dx / l, dy: d.dy / l) }
+        let lie = knots.indices.map { k -> (way: CGVector, reach: Double?, off: Double) in
+            guard k > 0 else { return (CGVector(dx: 0, dy: begun), nil, 0) }
+            guard k < steps.count, steps[k] != 0, steps[k] != ways[k - 1] else { return (CGVector(dx: 0, dy: ways[k - 1]), nil, 0) }
+            if steps[k - 1] == 0 {
+                let back = knots[k - 1].at.x - knots[k].at.x, on = knots[k + 1].at.x - knots[k].at.x, side = abs(back) < apart * 3 ? -back : on, wide = 0.5 + max(0, 1 - abs(on) / (apart * 3))
+                return (CGVector(dx: side < 0 ? -0.2 : 0.2, dy: Double(ways[k - 1])), apart * 2.4, side < 0 ? -wide : wide)
+            }
+            let a = toward(k - 1, k), b = toward(k, k + 1), sum = CGVector(dx: a.dx + b.dx, dy: a.dy + b.dy), turn = hypot(sum.dx, sum.dy)
+            // Doubling straight back, it goes round as tightly as a string would round a pin.
+            let way = turn < 0.02 ? CGVector(dx: a.dy, dy: -a.dx) : CGVector(dx: sum.dx / turn, dy: sum.dy / turn)
+            return (way, apart * 0.9 + min(1, turn) * pitch * 0.3, 0)
         }
         for i in steps.indices {
             let from = knots[i].at, to = knots[i + 1].at, along = abs(to.x - from.x), rise = abs(to.y - from.y)
-            func reach(_ v: CGVector) -> Double {
-                if rise == 0 { return min(max(apart * 1.3, along * 0.6), pitch * 0.5) }
-                return v.dy == 0 ? min(max(along * 0.4, apart), pitch * 0.55) : v.dx != 0 ? apart * 2.6 : rise * 0.46
+            let plain = rise == 0 ? min(max(apart * 1.3, along * 0.6), pitch * 0.5) : rise * 0.46
+            let (a, b) = (lie[i].way, lie[i + 1].way), out = rise == 0 ? plain : lie[i].reach ?? plain, back = rise == 0 ? plain : lie[i + 1].reach ?? plain
+            // Of a few ways to get there, the first that doesn't pass through a knot it isn't tied to.
+            let off = lie[i].off, tries = [(1, 1, off), (1, 1, off * 0.55), (0.55, 1.35, off), (1.35, 0.55, off), (1.6, 1.6, off), (0.4, 0.4, off), (1, 1, off * 1.5), (1, 1, -off)].map { m, n, off in
+                Bend(from: from, a: CGPoint(x: from.x + (a.dx + off) * out * m, y: from.y + a.dy * out * m), b: CGPoint(x: to.x - b.dx * back * n, y: to.y - b.dy * back * n), to: to)
             }
-            let (a, b) = (lie[i], lie[i + 1]), (out, back) = (reach(a), reach(b))
-            bends.append((from, CGPoint(x: from.x + a.dx * out, y: from.y + a.dy * out), CGPoint(x: to.x - b.dx * back, y: to.y - b.dy * back), to))
+            func clear(_ bend: Bend) -> Double {
+                let way = (1...19).map { bend.at(Double($0) / 20) }
+                return knots.indices.filter { $0 != i && $0 != i + 1 }.flatMap { k in way.map { hypot($0.x - knots[k].at.x, $0.y - knots[k].at.y) } }.min() ?? .infinity
+            }
+            bends.append(tries.first { clear($0) > apart * 0.55 } ?? tries.max { clear($0) < clear($1) }!)
+        }
+    }
+
+    private struct Bend {
+        let from: CGPoint, a: CGPoint, b: CGPoint, to: CGPoint
+        func at(_ t: Double) -> CGPoint {
+            let u = 1 - t, (p, q, r, s) = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+            return CGPoint(x: p * from.x + q * a.x + r * b.x + s * to.x, y: p * from.y + q * a.y + r * b.y + s * to.y)
         }
     }
 
@@ -71,12 +91,7 @@ nonisolated struct ThreadString {
         var far = 0.0, out = [0.0]
         for b in bends {
             var last = b.from
-            for k in 1...24 {
-                let t = Double(k) / 24, u = 1 - t
-                func mix(_ v: KeyPath<CGPoint, CGFloat>) -> Double { u * u * u * b.from[keyPath: v] + 3 * u * u * t * b.a[keyPath: v] + 3 * u * t * t * b.b[keyPath: v] + t * t * t * b.to[keyPath: v] }
-                let now = CGPoint(x: mix(\.x), y: mix(\.y))
-                far += hypot(now.x - last.x, now.y - last.y); last = now
-            }
+            for k in 1...24 { let now = b.at(Double(k) / 24); far += hypot(now.x - last.x, now.y - last.y); last = now }
             out.append(far)
         }
         return out.map { far > 0 ? $0 / far : 0 }

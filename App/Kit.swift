@@ -301,6 +301,13 @@ struct Span: Equatable {
     func margin(_ look: Look) -> Double { max(side * look.margin, (size.width - fold - look.size * 34) / 2, 24) }
 }
 
+/// The name of the thing you're looking at, set large, its lines about even.
+struct Name: View {
+    let words: String
+    init(_ words: String) { self.words = words }
+    var body: some View { Even(least: 0.5) { Text(words).font(.book(words.count > 80 ? 28 : 37)).tracking(-0.4).lineHeight(.multiple(factor: 1.02)).lineLimit(7).multilineTextAlignment(.leading) } }
+}
+
 /// Uncovered from the fold outwards, to both sides of it at once.
 private struct Part: ViewModifier, Animatable {
     var open: Double
