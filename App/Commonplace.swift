@@ -20,7 +20,7 @@ import SwiftUI
         /// The nearest heading. A bare number says nothing on its own, so it brings the chapter with it.
         var chapter: String {
             let names = item.headings(at: spot).map(\.title).filter { $0 != item.title }
-            return names.last.map { $0.count > 5 ? $0 : names.suffix(2).joined(separator: ", ") } ?? ""
+            return (names.last.map { $0.count > 5 ? $0 : names.suffix(2).joined(separator: ", ") } ?? "").replacing(/^([IVXLC]+|\d+)[:.]\s+/) { "\($0.1)  " }
         }
 
         static func == (a: Self, b: Self) -> Bool { a.mark == b.mark && a.item.id == b.item.id && a.place == b.place && a.item.gone == b.item.gone }

@@ -36,7 +36,7 @@ struct LibraryView: View {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 32)
                 Color.clear.frame(height: 48)
             } }
-            foot(empty).opacity(back ? Self.away : 1).frame(maxHeight: .infinity, alignment: .bottom)
+            foot(empty).opacity(back ? Self.away : 1)
             if back { Color.clear.contentShape(.rect).onTapGesture(perform: rest).gesture(DragGesture(minimumDistance: 4).onChanged { _ in rest() }).accessibilityHidden(true) }
             if adding || empty {
                 AddLine(span: span, bare: empty, choose: { choosing = true }, done: rest).transition(.opacity)
@@ -77,7 +77,7 @@ struct LibraryView: View {
             if !empty { Act("Add", font: .text) { withAnimation(Motion.settle) { adding = true } } }
             Act("Settings", font: .text) { settings = true }
         }
-        .padding(.horizontal, span.side).padding(.bottom, 10)
+        .atFoot(span)
     }
 }
 
@@ -123,7 +123,7 @@ private struct Row: View {
     }
 
     private func face(_ title: String, _ item: Item?) -> some View {
-        VStack(alignment: .leading, spacing: large ? 14 : 7) {
+        VStack(alignment: .leading, spacing: large ? 18 : 7) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 if large, span.spread {
                     // Your last words, on the side of the fold where what you've read is.

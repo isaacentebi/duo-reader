@@ -103,12 +103,15 @@ struct PassageWords: View {
     @Environment(Table.self) private var table
     @Environment(Volume.self) private var volume
     let passage: Commonplace.Passage
+    /// The way back, where it shares the line.
+    var back: (() -> Void)?
     @State private var copied = false
     var body: some View {
         HStack(spacing: 0) {
+            if let back { Act("Back", font: .text, action: back); Spacer(minLength: 0) }
             if book.passage(passage.id) == nil {
                 Act("Put back", font: .text) { withAnimation(Motion.settle) { book.putBack(passage) } }
-                Spacer(minLength: 0)
+                if back == nil { Spacer(minLength: 0) }
             } else {
                 if let item = library.item(passage.item.id) {
                     Act("Open", font: .text) { table.open(item, at: passage.spot) }

@@ -45,7 +45,7 @@ struct BookWall: View {
     var body: some View {
         if let (item, passages) = book.books.first(where: { $0.item.id == id }) {
             Slips(name: id, passages: passages, span: span, placed: true) {
-                VStack(alignment: .leading, spacing: Gap.step) {
+                VStack(alignment: .leading, spacing: 18) {
                     Name(item.title)
                     if item.gone == true { Text("It’s not in your library any more. What you marked is kept.").font(.text).foregroundStyle(desk.look.faint.color) }
                     BookLine(progress: 0, marks: item.red, length: min(span.measure, 440), now: 0)

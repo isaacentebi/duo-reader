@@ -80,8 +80,8 @@ struct CommonplaceView: View {
                 else if volume.section != nil { Act("Back", font: .text) { volume.up() } }
                 else { Act("Library", font: .text, action: shut) }
             }
-            .modifier(AtFoot(span: span))
-            if !alone, let p = shown { PassageWords(passage: p).padding(.leading, span.side).padding(.trailing, span.side).frame(width: half).modifier(AtFoot(span: span, side: 0)).offset(x: half) }
+            .atFoot(span)
+            if !alone, let p = shown { PassageWords(passage: p).atFoot(span, wide: half).offset(x: half) }
         }
         .onChange(of: first?.id, initial: true) { if !leading { volume.lead = first?.id } }
     }
@@ -127,11 +127,11 @@ struct CommonplaceView: View {
             case .thread(let id): if let t = thread(id) { ThreadPage(thread: t, span: span, whole: true) }
             case .passage(let id): if let p = volume.passage(id, in: book) { PassagePage(passage: p, span: span) }
             }
-            HStack(spacing: 0) {
-                if stop == nil { Act("Library", font: .text, action: shut) } else { Act("Back", font: .text) { volume.back() } }
-                if case .passage(let id) = stop, let p = volume.passage(id, in: book) { Spacer(minLength: Gap.near); PassageWords(passage: p) }
+            Group {
+                if case .passage(let id) = stop, let p = volume.passage(id, in: book) { PassageWords(passage: p, back: volume.back) }
+                else if stop == nil { Act("Library", font: .text, action: shut) } else { Act("Back", font: .text) { volume.back() } }
             }
-            .frame(maxWidth: 480, alignment: .leading).modifier(AtFoot(span: span))
+            .atFoot(span)
         }
         .frame(width: span.size.width, height: span.size.height, alignment: .topLeading)
     }
@@ -143,13 +143,6 @@ struct CommonplaceView: View {
         case .threads: ThreadList(span: span)
         }
     }
-}
-
-/// Where the words at the foot of a screen stand. The same place everywhere.
-struct AtFoot: ViewModifier {
-    let span: Span
-    var side: Double?
-    func body(content: Content) -> some View { content.padding(.horizontal, side ?? span.side).padding(.bottom, 10).frame(height: span.size.height, alignment: .bottom) }
 }
 
 /// The three ways in. The one you've taken is the title of the page.

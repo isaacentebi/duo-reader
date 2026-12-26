@@ -301,6 +301,15 @@ struct Span: Equatable {
     func margin(_ look: Look) -> Double { max(side * look.margin, (size.width - fold - look.size * 34) / 2, 24) }
 }
 
+extension View {
+    /// Where the words at the foot of a screen stand, the same everywhere. A touch that falls between two of them stops there,
+    /// and doesn't go through to what has faded out underneath.
+    func atFoot(_ span: Span, wide: Double? = nil) -> some View {
+        padding(.horizontal, span.side).padding(.bottom, 10).frame(width: wide ?? span.size.width, alignment: .leading)
+            .background { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) }.frame(height: span.size.height, alignment: .bottom)
+    }
+}
+
 /// The name of the thing you're looking at, set large, its lines about even.
 struct Name: View {
     let words: String

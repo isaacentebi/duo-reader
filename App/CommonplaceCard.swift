@@ -15,7 +15,7 @@ struct PassageCard: View {
     private static let side = 28.0
 
     /// The largest that fits is the one that's used. Large type is set close, small type is given room.
-    private static let cuts: [Cut] = [64, 60, 56, 52, 48, 45, 42, 39, 36, 33, 30.5, 28, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.13 : s > 21 ? 1.24 : 1.36)).rounded()) }
+    private static let cuts: [Cut] = [64, 60, 56, 52, 48, 45, 42, 39, 36, 33, 30.5, 28, 26, 24, 22, 20, 18.5, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8].map { s in Cut(size: s, line: (s * (s > 30 ? 1.17 : s > 21 ? 1.24 : 1.36)).rounded()) }
 
     var body: some View {
         let at = passage.item.along(passage.mark.section, passage.mark.start), end = max(at, passage.item.along(passage.mark.section, passage.mark.end)), long = shape.size.width - Self.side * 2
@@ -26,7 +26,8 @@ struct PassageCard: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
-            Text(passage.source).font(.book(14)).lineLimit(2).padding(.top, 18).padding(.bottom, 12).padding(.horizontal, Self.side)
+            .padding(.horizontal, Self.side)
+            Text(passage.source).font(.book(14)).lineLimit(2).padding(.top, 26).padding(.bottom, 12).padding(.horizontal, Self.side)
             BookLine(progress: at, marks: [at...end], length: long, now: Self.side + at * long, thick: 5)
         }
         .foregroundStyle(desk.look.ink.color)
