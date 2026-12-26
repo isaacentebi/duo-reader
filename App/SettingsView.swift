@@ -50,7 +50,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, Gap.side).padding(.bottom, Gap.page)
             }
-            .contentMargins(.top, Gap.near, for: .scrollContent).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+            .contentMargins(.top, Gap.near, for: .scrollContent).scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         }
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .task {

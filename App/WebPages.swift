@@ -31,11 +31,15 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         one.1.pages = nil
         one.1.clean(one.0)
     }
-    private static func make() -> (WKWebView, Ear) {
-        let setup = WKWebViewConfiguration(), ear = Ear()
+    fileprivate static func setup(_ ear: any WKScriptMessageHandler) -> WKWebViewConfiguration {
+        let setup = WKWebViewConfiguration()
         setup.setURLSchemeHandler(Shelf(), forURLScheme: "folio")
         setup.userContentController.add(ear, name: "folio")
         setup.userContentController.addScriptMessageHandler(Hyphenator(), contentWorld: .page, name: "hyphens")
+        return setup
+    }
+    private static func make() -> (WKWebView, Ear) {
+        let ear = Ear(), setup = setup(ear)
         let web = PageView(frame: CGRect(x: 0, y: 0, width: 951, height: 669), configuration: setup)
         // The iPhone's own scrolling: the real page under the finger, at the full speed of the glass. Only the landing is ours.
         web.scrollView.delaysContentTouches = false       // a finger on a word is felt at once (and UIKit crashes on the outer screen without it)
@@ -43,8 +47,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         web.scrollView.bounces = false; web.scrollView.scrollsToTop = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.allowsLinkPreview = false
-        web.isOpaque = false
-        web.backgroundColor = .clear
         #if DEBUG
         web.isInspectable = true
         #endif
@@ -86,7 +88,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private var strip = 0.0...0.0
     private var screen = 0
     private var choosing = false
-    private var dragWidth = 0.0, goal = 0.0, speed = 0.0, start = 0.0
+    private var dragWidth = 0.0, goal = 0.0, speed = 0.0, start = 0.0, caught = 0.0
     private var gliding: CADisplayLink?, released = 0.0, origin = 0.0
 
     private func stopTurn() {
@@ -96,10 +98,13 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     }
 
     func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
+        // Caught while it was landing, the next swipe goes on from the page it was landing on.
+        let landing = gliding != nil && dragWidth == scroll.bounds.width ? goal : scroll.contentOffset.x
         stopTurn()
         guard opened, scroll.bounds.width > 0 else { return }
         dragWidth = scroll.bounds.width
-        start = (scroll.contentOffset.x / dragWidth).rounded()
+        start = (landing / dragWidth).rounded()
+        caught = scroll.contentOffset.x / dragWidth
         screen = Int(exactly: start) ?? screen
         goal = start * dragWidth
         speed = 0
@@ -130,7 +135,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity v: CGPoint, targetContentOffset end: UnsafeMutablePointer<CGPoint>) {
         guard dragWidth > 0, dragWidth == scroll.bounds.width else { return }
         let wide = dragWidth, x = scroll.contentOffset.x / wide
-        let to = v.x > 0.15 ? x.rounded(.down) + 1 : v.x < -0.15 ? x.rounded(.up) - 1 : x.rounded()
+        // One page on or back from where you were, going by which way the finger went. Turning round half-way calls it off.
+        let gone = x - caught, to = abs(v.x) < 0.15 ? (start + gone).rounded() : v.x > 0 ? (gone > 0 ? start + 1 : start) : (gone < 0 ? start - 1 : start)
         goal = min(strip.upperBound, max(strip.lowerBound, min(start + 1, max(start - 1, to)))) * wide
         // A fast flick near the landing mustn't carry the page past its destination and then pull it back.
         let distance = goal - scroll.contentOffset.x
@@ -229,17 +235,29 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         guard look != self.look || sheet != self.sheet || !opened else { return }
         stopTurn()
         (self.look, self.sheet) = (look, sheet)
-        web.tintColor = UIColor(look.pick.color)
+        web.tintColor = UIColor(look.pick.color); web.backgroundColor = UIColor(look.paper.color)
         Task { if opened { await js("await F.look(look)", ["look": style]); await number() } else { await openIfReady() } }
     }
 
-    /// Finds out how many pages each chapter takes in this setting, or remembers from last time.
+    private var study: Study?
+    /// Reads a new book through, and finds out how many pages each chapter takes in this setting, or remembers from last time.
     private func number() async {
         guard let reader, let shape = await js("return F.shape()") as? String else { return }
-        if reader.numbered(for: shape) { return }
+        study?.end(); study = nil
+        let new = reader.text.isEmpty
+        if reader.numbered(for: shape), !new { return }
+        let mine = Study(in: view)
+        study = mine
+        defer { mine.end(); if study === mine { study = nil } }
+        await mine.js("await F.study(book, look)", ["book": volume, "look": style])
+        if new { await index(mine) }
         let places = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.map(\.offset) }
-        guard let found = await js("return await F.count(places)", ["places": places]) as? [String: Any], let cols = found["cols"] as? [Int], let at = found["at"] as? [[Int]] else { return }
+        guard let found = await mine.js("return await F.count(places)", ["places": places]) as? [String: Any], study === mine, let cols = found["cols"] as? [Int], let at = found["at"] as? [[Int]] else { return }
         reader.number(.init(shape: shape, cols: cols, places: at))
+    }
+    private var volume: [String: Any] {
+        guard let item = reader?.item else { return [:] }
+        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "lang": item.language]
     }
 
     private var style: [String: Any] {
@@ -258,18 +276,17 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         opened = true
         let item = reader.item
         await js("await F.open(book, place, look, marks)", [
-            "book": ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "lang": item.language],
+            "book": volume,
             "place": ["section": item.place.section, "offset": item.place.offset], "look": style, "marks": encode(item.marks),
         ])
         await reader.loaded()
-        if reader.text.isEmpty { await index() }
         await number()
     }
 
-    private func index() async {
+    private func index(_ study: Study) async {
         guard let reader else { return }
         let anchors = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.compactMap(\.anchor) }
-        guard let found = await js("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
+        guard let found = await study.js("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
         func n(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }
         var contents = reader.item.contents.filter { found.indices.contains($0.section) }.map { h in
             var h = h
@@ -305,6 +322,31 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     func say(_ section: Int, _ s: Sentence?) async {
         await js("await F.say(s, a, b)", ["s": section, "a": s.map { $0.start as Any } ?? NSNull(), "b": s?.end ?? 0])
     }
+}
+
+/// A second web view, under the page and never seen. It's a process of its own, so whatever is worked out in it, for however
+/// long, can't hold up a finger on the page. It's gone again as soon as it's done.
+private final class Study: NSObject, WKScriptMessageHandler {
+    private var web: WKWebView?
+    private var ready = false, waiting: [CheckedContinuation<Void, Never>] = []
+    init(in view: UIView) {
+        super.init()
+        let web = WKWebView(frame: view.bounds, configuration: WebPages.setup(self))
+        web.isUserInteractionEnabled = false; web.accessibilityElementsHidden = true
+        view.insertSubview(web, at: 0)
+        web.load(URLRequest(url: URL(string: "folio://app/reader.html")!))
+        self.web = web
+    }
+    func userContentController(_: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard (m.body as? [String: Any])?["type"] as? String == "ready" else { return }
+        ready = true; go()
+    }
+    private func go() { waiting.forEach { $0.resume() }; waiting = [] }
+    @discardableResult func js(_ body: String, _ arguments: [String: Any]) async -> Any? {
+        if !ready, web != nil { await withCheckedContinuation { waiting.append($0) } }
+        return try? await web?.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
+    }
+    func end() { web?.configuration.userContentController.removeAllScriptMessageHandlers(); web?.removeFromSuperview(); web = nil; go() }
 }
 
 /// Serves the page engine and the files inside each book to the web view.

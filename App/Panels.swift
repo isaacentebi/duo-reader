@@ -79,7 +79,7 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
                     ZStack {
                         if spread, let item {
                             if !live { Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true).transition(.identity) }
-                            Card(side: side, size: CGSize(width: size.width / 2 - edge * 1.5, height: min(low ?? .infinity, size.height - edge * 2 - keyboard)), close: close) { what(item, true, close) }
+                            Card(side: side, size: CGSize(width: size.width / 2 - edge * 1.5, height: min(low ?? .infinity, size.height - edge * 2 - keyboard)), close: close) { Soon { what(item, true, close) } }
                                 .padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side == .leading ? .topLeading : .topTrailing).id(item.id)
                         }
                     }
@@ -88,10 +88,12 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
                 .ignoresSafeArea().modifier(Typing(height: $keyboard))
                 .animation(Motion.carry, value: item?.id)
             }
-            .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { wide = $0 }
+            // The whole screen, whatever the keyboard has taken of it. Held upright, what's left above a keyboard is wider than
+            // it's tall, and the sheet you're typing in would be swapped for a card.
+            .background { Color.clear.onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { wide = $0 }.ignoresSafeArea() }
             .onChange(of: width == .regular && wide, initial: true) { spread = $1 }
             .sheet(item: Binding { spread ? nil : item } set: { if !spread, $0 == nil, item != nil { item = nil; gone() } }) { item in
-                what(item, false, close)
+                Soon { what(item, false, close) }
                     .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
                     .presentationDetents(rest).presentationDragIndicator(.visible).presentationBackground(desk.look.sheet.color).presentationCornerRadius(28)
                     .presentationBackgroundInteraction(live ? .enabled : .automatic).presentationContentInteraction(.scrolls)
@@ -100,6 +102,17 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
             }
     }
 }
+/// A card is on its way the moment you touch, and what's on it is worked out while it moves. The other way round, the touch
+/// would seem to do nothing for as long as that takes.
+private struct Soon<What: View>: View {
+    @ViewBuilder let what: () -> What
+    @State private var here = false
+    var body: some View {
+        ZStack { Color.clear; if here { what().transition(.opacity) } }
+            .task { try? await Task.sleep(for: .milliseconds(60)); withAnimation(.easeOut(duration: 0.12)) { here = true } }
+    }
+}
+
 /// How much of the screen the keyboard is standing on.
 struct Typing: ViewModifier {
     @Binding var height: Double

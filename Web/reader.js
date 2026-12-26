@@ -144,18 +144,24 @@ async function compose(was) {
   flow.classList.add('draft')
   flow.append(s.clean.cloneNode(true))
   s.el.append(flow)
+  const breathe = breather(s.i)
   open(s)
   Object.assign(s, walk(flow))
   unroll(s)
+  await breathe()
   fit(s)
   // Pictures change the layout when they arrive; wait for them so page counts are true.
   await Promise.race([Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
   overhang(s)
+  await breathe()
   flow.classList.add('measuring')
   shrink(s)
   if (justify) await typeset(s)
+  await breathe()
   grid(s)
+  await breathe()
   paginate(s)
+  await breathe()
   flow.classList.remove('measuring')
   Object.assign(s, walk(flow))
   s.seen = s.nodes.filter(n => n.node.data.trim())
@@ -731,16 +737,24 @@ function report(s) {
   turned = false
 }
 
-// Keep the chapters on either side ready so crossing a chapter is as fast as any other page.
+// Keep the chapters on either side ready so crossing a chapter is as fast as any other page. Unless you're about to, that
+// waits until your hand is still.
+let touched = 0
+const still = async () => { while (performance.now() - touched < 600) await new Promise(r => setTimeout(r, 120)) }
+const edge = () => { const s = ready.get(here.section); return !s || here.col < up * 2 || here.col + up * 3 >= s.cols }
 function tidy(i) {
   setTimeout(async () => {
     for (const k of [...live.keys()]) {
-      if (Math.abs(k - i) <= 1 || k === beingCounted) continue
+      if (Math.abs(k - i) <= 1) continue
       const old = await live.get(k)
       if (Math.abs(k - here.section) <= 1 || here.section !== i) continue
       old.el.remove(); live.delete(k); ready.delete(k); hurry.delete(k); placed.delete(k)
     }
-    for (const k of [i + 1, i - 1]) if (k >= 0 && k < book.spine.length && here.section === i) { await section(k, true); neighbours() }
+    for (const k of [i + 1, i - 1]) {
+      if (k < 0 || k >= book.spine.length) continue
+      if (!live.has(k) && !edge()) await still()
+      if (here.section === i) { await section(k, true); neighbours() }
+    }
   }, 60)
 }
 
@@ -789,25 +803,21 @@ F.look = async look => {
   return true
 }
 
-// How many pages each chapter takes, so pages can be numbered. Done once for each way of setting the book, in the
-// moments when nothing else is happening. `places` are offsets in each chapter to find the page of.
-let touched = 0, counting = 0, beingCounted = -1
+// What follows is asked of a page of its own that nobody looks at, so it can take as long as it likes.
+F.study = async (b, look) => {
+  await type(look.vars['--font'])
+  book = b; style(look); shape = mould(look)
+}
+// How many pages each chapter takes, so pages can be numbered. `places` are offsets in each chapter to find the page of.
 F.count = async places => {
-  const mine = ++counting, set = shape, cols = [], at = []
+  const cols = [], at = []
   for (let i = 0; i < book.spine.length; i++) {
-    while (performance.now() - touched < 900) await new Promise(r => setTimeout(r, 200))
-    if (mine !== counting || set !== shape) return null
-    beingCounted = i
-    const s = await section(i, true)
-    if (mine !== counting || set !== shape) return null
+    const s = await section(i)
     cols.push(s.cols)
     at.push((places[i] ?? []).map(o => columnAt(s, o)))
-    beingCounted = -1
-    // Put it away again, unless you've jumped to it in the meantime.
-    if (Math.abs(i - here.section) > 1 && !hurry.has(i)) { s.el.remove(); live.delete(i); ready.delete(i) }
-    await new Promise(r => setTimeout(r, 8))
+    s.el.remove(); live.delete(i); ready.delete(i)
   }
-  return { shape: set, cols, at }
+  return { cols, at }
 }
 F.shape = () => shape
 let held = false

@@ -85,7 +85,13 @@ private struct Ring: View {
 
 extension Look.Face {
     /// The face in its own letters.
-    func sample(_ size: Double) -> Font { Font(font(size * scale, weight: weight(0.25, night: false))) }
+    func sample(_ size: Double) -> Font {
+        if let known = Self.samples["\(rawValue) \(size)"] { return known }
+        let made = Font(font(size * scale, weight: weight(0.25, night: false)))
+        Self.samples["\(rawValue) \(size)"] = made
+        return made
+    }
+    private static var samples: [String: Font] = [:]
 }
 
 /// A paper to read on, with two letters standing on it.

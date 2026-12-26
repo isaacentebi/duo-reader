@@ -86,7 +86,7 @@ struct TalkView: View {
             }
             .padding(.horizontal, Gap.side).padding(.vertical, Gap.near)
         }
-        .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
     }
 
     /// Ways in, worth asking of what's open.
@@ -121,7 +121,7 @@ struct TalkView: View {
         }
         .scrollPosition($position, anchor: .top)
         .contentMargins(.vertical, Self.fade, for: .scrollContent)
-        .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         .soft(top: Self.fade, bottom: Self.fade)
         // It opens, or makes room for the keyboard, with your last question at the top.
         .onGeometryChange(for: Double.self) { $0.size.height } action: { _ in if let id = all.last?.id { position.scrollTo(id: id, anchor: .top) } }
@@ -272,7 +272,14 @@ private struct Answer: View {
     @Environment(Desk.self) private var desk
     let text: String, live: Bool, companion: Companion, finder: Finder?, jump: (Passage) -> Void
     private final class Copy { var prose = Prose(), text = "", live = false
-        func read(_ new: String, _ more: Bool) -> [Prose.Piece] { if new != text || more != live { prose.take(new, more: more); text = new; live = more }; return prose.pieces }
+        /// Answers that are finished, as they were read the first time.
+        private static var done: [String: [Prose.Piece]] = [:]
+        func read(_ new: String, _ more: Bool) -> [Prose.Piece] {
+            if !more, let known = Self.done[new] { return known }
+            if new != text || more != live { prose.take(new, more: more); text = new; live = more }
+            if !more { Self.done[new] = prose.pieces }
+            return prose.pieces
+        }
     }
     @State private var copy = Copy()
     var body: some View {
