@@ -59,6 +59,10 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
         for h in contents where (h.section, h.offset) <= (place.section, place.offset) { path.removeAll { $0.depth >= h.depth }; path.append(h) }
         return path
     }
+    enum Shelf { case books, papers, articles }
+    /// Where it stands in the library. A PDF is a paper, unless it's as long as a book.
+    var shelf: Shelf { switch kind { case .book: .books; case .article: .articles; case .paper: .papers; case .pdf: (lengths?.count ?? 0) > 80 ? .books : .papers } }
+
     func chapter(at place: Place) -> String { headings(at: place).first { $0.title != title }?.title ?? title }
     func whereabouts(_ place: Place) -> String { let p = headings(at: place).filter { $0.title != title }; return p.isEmpty ? title : p.map(\.title).joined(separator: ", ") }
 }
@@ -88,7 +92,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     @ObservationIgnored private var places: [String: String] = [:]
     func place(_ item: Item) -> String { places[item.id] ?? item.id }
 
-    var arrived: Item?              // a book just opened from another app
+    var arrived: Item?              // something you want open now, as soon as it is here
 
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
@@ -170,11 +174,15 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     // MARK: Bringing things in
 
     func collect() async {
-        for note in Inbox.all() where taking.insert(note.id).inserted {
+        let notes = Inbox.all()
+        for note in notes where taking.insert(note.id).inserted {
             Task {
-                if note.isLink, let url = URL(string: note.body) { await add(link: url, note: note.id) }
-                else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { await add(page: page, note: note.id) }
+                var item: Item?
+                if note.isLink, let url = URL(string: note.body) { item = await add(link: url, note: note.id) }
+                else if let page = try? JSONDecoder().decode(Capture.self, from: Data(note.body.utf8)) { item = await add(page: page, note: note.id) }
                 else { Inbox.done(note.id) }
+                // You came straight here from sharing it, so it's what you want to read.
+                if note.id == notes.last?.id, Date.now.timeIntervalSince(note.left) < 90 { show(item) }
                 taking.remove(note.id)          // if it didn't work, it's tried again when you come back
             }
         }
@@ -189,14 +197,20 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         }
     }
 
+    /// Opens what you've just brought in, unless you've started reading something else meanwhile.
+    func show(_ item: Item?) { if !reading, let item { arrived = item } }
+
     /// `note` is the one it came in on from the share button. It's kept until the thing itself is here.
-    func add(link: URL, note: String? = nil) async {
-        await bring(link.site, link, note) { try await Fetcher.item(from: link) }
+    @discardableResult func add(link: URL, note: String? = nil) async -> Item? {
+        // Something you've already been reading is opened, not fetched again.
+        let link = Fetcher.arxivID(link).flatMap { URL(string: "https://arxiv.org/abs/\($0)") } ?? link
+        if let here = all.first(where: { $0.link == link && $0.gone != true && ($0.opened != nil || !$0.marks.isEmpty) }) { note.map(Inbox.done); return latest[here.id] ?? here }
+        return await bring(link.site, link, note) { try await Fetcher.item(from: link) }
     }
 
-    func add(page: Capture, note: String? = nil) async {
+    @discardableResult func add(page: Capture, note: String? = nil) async -> Item? {
         let link = URL(string: page.url)
-        await bring(page.title ?? link?.site ?? "", link, note) {
+        return await bring(page.title ?? link?.site ?? "", link, note) {
             guard let link else { throw URLError(.badURL) }
             // Papers have better sources than whatever page happened to be open.
             if page.html == nil || Fetcher.arxivID(link) != nil { return try await Fetcher.item(from: link) }
@@ -249,7 +263,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
                 took = true
                 _ = thing.loadObject(ofClass: String.self) { words, _ in
                     guard let words, let url = URL(typed: words) else { return }
-                    Task { @MainActor in await self.add(link: url) }
+                    Task { @MainActor in self.show(await self.add(link: url)) }
                 }
             }
         }

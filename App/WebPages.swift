@@ -334,9 +334,6 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         func d(_ k: String) -> Double { (r[k] as? NSNumber)?.doubleValue ?? 0 }
         return CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))
     }
-    func say(_ section: Int, _ s: Sentence?) async {
-        await js("await F.say(s, a, b)", ["s": section, "a": s.map { $0.start as Any } ?? NSNull(), "b": s?.end ?? 0])
-    }
 }
 
 /// A second web view, under the page and never seen. It's a process of its own, so whatever is worked out in it, for however

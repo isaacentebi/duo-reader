@@ -863,7 +863,7 @@ F.link = async href => {
   return show(i, { offset: el ? offsetOf(s, el, 0) : 0 })
 }
 
-let saying = null, found = null
+let found = null
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), SWEEP = 240
 const key = m => `${m.section}:${m.start}:${m.end}`
 const drawn = new Map()       // when each new highlight was begun, so drawing the page again doesn't begin it again
@@ -883,18 +883,16 @@ F.marks = m => {
   }
 }
 
-// Arrive at a passage and the rest of the page steps back for a moment to leave those words standing. While the book is
-// read aloud it steps back half as far around each sentence, so you can still read ahead.
+// Arrive at a passage and the rest of the page steps back for a moment to leave those words standing.
 const BACK = 5
 let back = 0, stood = null, stepping = false
-const standing = () => found ?? saying
 
 function step() {
-  stood = standing() ?? stood
+  stood = found ?? stood
   if (stepping) return
   stepping = true
   const next = () => {
-    const on = standing(), goal = !on ? 0 : on === saying ? 2 : BACK
+    const goal = found ? BACK : 0
     back = calm.matches ? goal : back + Math.sign(goal - back)
     rest()
     if (back !== goal) return setTimeout(next, 34)
@@ -998,15 +996,6 @@ function paint() {
     }
     s.under.replaceChildren(out)
   }
-}
-
-F.say = async (i, start, end) => {
-  saying = start === null ? null : { section: i, start, end }
-  if (saying) {
-    const s = await section(i)
-    if (i !== here.section || Math.floor(columnAt(s, start) / up) * up !== here.col) await show(i, { offset: start })
-  }
-  step()
 }
 
 F.flash = async (i, start, end) => {
@@ -1147,7 +1136,7 @@ document.addEventListener('click', async e => {
 
 // One thing at a time: a page turn never lands in the middle of the type being set again.
 let last = Promise.resolve(), newest = null
-for (const name of ['open', 'look', 'next', 'prev', 'go', 'link', 'flash', 'say', 'visible']) {
+for (const name of ['open', 'look', 'next', 'prev', 'go', 'link', 'flash', 'visible']) {
   const run = F[name]
   F[name] = (...a) => {
     if (name === 'look') newest = a[0]

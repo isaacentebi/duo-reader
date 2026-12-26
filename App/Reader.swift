@@ -12,7 +12,6 @@ protocol Pages: AnyObject {
     func visible() async -> (section: Int, offset: Int, text: String)
     func take(as hue: Hue?) async -> Passage?       // the words you've chosen, letting go of them, and highlighted if you say in what
     func hold(_ on: Bool)               // taps go to the controls, not the page
-    func say(_ section: Int, _ sentence: Sentence?) async
     func box(_ passage: Passage) async -> CGRect?   // where these words are on the screen, if they're on it
 }
 
@@ -55,7 +54,6 @@ nonisolated struct Sheet: Equatable {
     var bottom = 44.0
     var clear = 0.0                                    // room for the camera at the end of the top line
 }
-nonisolated struct Sentence: Hashable { var start: Int, end: Int, text: String }
 nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, end: Int, text: String
     /// The same words, give or take one at either end. Nobody chooses a passage twice to the letter.
     func near(_ p: Passage) -> Bool { section == p.section && Double(min(end, p.end) - max(start, p.start)) >= 0.8 * Double(max(end, p.end) - min(start, p.start)) }
@@ -63,7 +61,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case explain, ask, copy, look, mark(Hue) }
+    enum Ask { case explain, ask, copy, look, show, mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -71,7 +69,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var text: [SectionText] = []
     private(set) var pages: (any Pages)!
     private(set) var companion: Companion!
-    private(set) var narrator: Narrator!
 
     private(set) var end = 0
     private(set) var length = 1
@@ -128,7 +125,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         self.item.begun = item.begun ?? .now
         pages = item.kind == .pdf ? PDFPages(self) : WebPages(self)
         companion = Companion(self)
-        narrator = Narrator(self)
         library.save(record)
         Task { await loaded() }
     }
@@ -206,7 +202,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
 
     /// The book goes back on the shelf, with its place marked.
-    func close() { narrator.stop(); companion.voice.stop(); library.save(record); closed?() }
+    func close() { companion.voice.stop(); library.save(record); closed?() }
     @ObservationIgnored var closed: (() -> Void)?
 
     // MARK: Page numbers
@@ -335,6 +331,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
+        case .show: open(about: spot ?? held?.at, passage); companion.ask(Companion.show, about: passage)
         case .ask: open(about: spot ?? held?.at, passage); companion.attached = passage
         case .explain:
             open(about: spot ?? held?.at, passage)
@@ -380,18 +377,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func unmark(_ id: String) {
         item.marks.removeAll { $0.id == id }
         pages.paint(item.marks); library.save(record)
-    }
-
-    /// A part of the book, sentence by sentence, for reading aloud.
-    func sentences(_ section: Int, from offset: Int) -> [Sentence] {
-        guard text.indices.contains(section) else { return [] }
-        let words = text[section].text
-        var out: [Sentence] = []
-        words.enumerateSubstrings(in: words.startIndex..., options: .bySentences) { s, r, _, _ in
-            let n = NSRange(r, in: words)
-            if let s, n.upperBound > offset, s.contains(where: { $0.isLetter || $0.isNumber }) { out.append(.init(start: n.location, end: n.location + s.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count, text: s.split(whereSeparator: \.isWhitespace).joined(separator: " "))) }
-        }
-        return out
     }
 
     /// Finds words anywhere in the book, forgiving quote marks and spacing.

@@ -31,7 +31,6 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     private var look = Look()
     let view = Stand()
     private var drawn: [PDFAnnotation] = []
-    private var spoken: PDFAnnotation?
     private var turned = false          // the page changed because you turned it
     private var placed = false, sheet = Sheet(), flashing = false
     /// How many pages the file has, and the empty one that keeps an odd last page on its own side of the fold.
@@ -171,11 +170,5 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
     func box(_ p: Passage) async -> CGRect? {
         guard let s = selection(p.section, p.start, p.end), let page = s.pages.first, pdf.visiblePages.contains(page) else { return nil }
         return pdf.convert(s.bounds(for: page), from: page)
-    }
-    func say(_ section: Int, _ s: Sentence?) async {
-        flashing = s != nil
-        guard let s else { return pdf.clearSelection() }
-        if pdf.visiblePages.allSatisfy({ pdf.document?.index(for: $0) != section }) { await go(section, 0) }
-        pdf.setCurrentSelection(selection(section, s.start, s.end), animate: false)
     }
 }

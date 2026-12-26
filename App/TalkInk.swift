@@ -1,38 +1,29 @@
 import SwiftUI
 
-/// The companion's one mark: a printed rule that comes alive. It lies still when there's nothing to say, a slow swell runs
-/// along it while it thinks, and it moves with your voice, or its own.
+/// A printed rule that comes alive while you talk, and moves with your voice.
 struct InkLine: View {
-    enum Mood { case still, thinking, listening, speaking }
     @Environment(Desk.self) private var desk
     @Environment(\.accessibilityReduceMotion) private var calm
-    let mood: Mood
-    var level: () -> Float = { 0 }
+    let live: Bool, level: () -> Float
     /// Carries the line smoothly from one moment to the next.
-    private final class Hand { var at: Date?, phase = 0.0, height = 0.0, swell = 0.0 }
+    private final class Hand { var at: Date?, phase = 0.0, height = 0.0 }
     @State private var hand = Hand()
 
     var body: some View {
-        TimelineView(.animation(paused: mood == .still)) { time in
+        TimelineView(.animation(paused: !live)) { time in
             Canvas { ctx, size in
                 let dt = min(0.05, max(0, hand.at.map { time.date.timeIntervalSince($0) } ?? 0))
                 hand.at = time.date
-                let loud = Double(level())
-                let goal: Double = switch mood { case .still: 0; case .thinking: 0; case .listening: 0.07 + loud * 0.93; case .speaking: 0.2 + loud * 0.6 }
+                let goal = live ? 0.07 + Double(level()) * 0.93 : 0
                 // Quick to rise, slow to fall, like breath.
                 hand.height += (goal - hand.height) * (1 - exp(-dt * (goal > hand.height ? 14 : 5)))
-                hand.swell += ((mood == .thinking ? 1 : 0) - hand.swell) * (1 - exp(-dt * 5))
-                hand.phase += dt * (mood == .speaking ? 4.2 : 3)
+                hand.phase += dt * 3
                 let mid = size.height / 2, tall = mid - 2, n = max(24, Int(size.width / 3)), p = hand.phase
                 func y(_ u: Double) -> Double {
-                    let window = pow(sin(.pi * u), 1.6)
-                    let voice = hand.height * (0.62 * sin(u * 13 - p * 1.7) + 0.38 * sin(u * 21 + p * 1.1) * sin(u * 5 - p * 0.6))
-                    // One swell, there and back.
-                    let where_ = 0.5 - 0.34 * cos(p * 0.62), d = (u - where_) / 0.13
-                    return (voice + hand.swell * 0.62 * exp(-d * d) * sin((u - where_) * 26 - p * 2.2)) * window * tall
+                    hand.height * (0.62 * sin(u * 13 - p * 1.7) + 0.38 * sin(u * 21 + p * 1.1) * sin(u * 5 - p * 0.6)) * pow(sin(.pi * u), 1.6) * tall
                 }
                 if calm {
-                    let thick = 1 + (hand.height * 5) + hand.swell
+                    let thick = 1 + hand.height * 5
                     return ctx.fill(Path(roundedRect: CGRect(x: 0, y: mid - thick / 2, width: size.width, height: thick), cornerRadius: thick / 2), with: .color(desk.look.ink.color))
                 }
                 // A pen's line: fuller where it swings, fine where it rests, running out to nothing at both ends.

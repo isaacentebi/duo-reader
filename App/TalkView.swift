@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 /// Talking about the book. It lies over the page on its own card and in its own type: what you ask stands on the right, the
@@ -45,7 +46,7 @@ struct TalkView: View {
         }
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
-        .onAppear { voice.said = { [weak reader] in reader?.companion.ask($0, aloud: true) } }
+        .onAppear { voice.said = { [weak reader] in reader?.companion.ask($0) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
         .onChange(of: Accounts.shared.brain == nil) { _, alone in
             // Whatever you asked before there was anyone to ask is answered now.
@@ -145,7 +146,7 @@ struct TalkView: View {
                     Act("Dismiss", quiet: true) { voice.problem = nil }
                 }
             }
-            if voice.mode != .off { VoiceStrip(voice: voice).transition(.opacity) } else {
+            if voice.on { VoiceStrip(voice: voice).transition(.opacity) } else {
                 VStack(alignment: .leading, spacing: 0) {
                     if let p = companion.attached {
                         HStack(alignment: .top, spacing: 0) {
@@ -174,7 +175,7 @@ struct TalkView: View {
             }
         }
         .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, beside || close == nil ? 14 : 0)
-        .animation(Motion.settle, value: voice.mode == .off).animation(Motion.settle, value: companion.attached).animation(Motion.settle, value: voice.problem)
+        .animation(Motion.settle, value: voice.on).animation(Motion.settle, value: companion.attached).animation(Motion.settle, value: voice.problem)
         // You chose the words to ask about them, so the pen is already in your hand.
         .onChange(of: companion.attached, initial: true) { if companion.attached != nil { typing = true } }
     }
@@ -226,6 +227,7 @@ private struct ExchangeView: View {
     @Environment(Desk.self) private var desk
     let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?
     let settings: () -> Void, jump: (Passage) -> Void, ask: (String) -> Void
+    @State private var looking: URL?
 
     private var companion: Companion { reader.companion }
 
@@ -239,6 +241,10 @@ private struct ExchangeView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12).background(desk.look.well.color, in: .rect(cornerRadius: 20, style: .continuous))
             .padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 18)
+            if let picture = companion.picture(a) {
+                Button { looking = picture } label: { Kept(url: picture).aspectRatio(contentMode: .fit).clipShape(.rect(cornerRadius: 16, style: .continuous)) }
+                    .buttonStyle(Press()).accessibilityLabel("Picture").contextMenu { ShareLink(item: picture) }.quickLookPreview($looking).padding(.bottom, a?.text.isEmpty == false ? 14 : 0).transition(.opacity)
+            }
             if live || a?.text.isEmpty == false { Answer(text: a?.text ?? "", live: live, companion: companion, finder: finder, jump: jump) }
             if !live {
                 if a == nil, Accounts.shared.brain == nil {
@@ -253,8 +259,8 @@ private struct ExchangeView: View {
                             if why.contains("Settings") { Aside(words: "Settings", action: settings) }
                         }
                     }.padding(.top, a?.text.isEmpty == false ? Gap.step : 0)
-                } else if last || companion.showing == exchange.id, Accounts.shared.brain != nil {
-                    Wrapped(spacing: Gap.near) { ForEach(["Simpler", "An example", "Go deeper"].filter { $0 != q.text }, id: \.self) { idea in Aside(words: idea) { last ? ask(idea) : companion.ask(idea, about: q.passage) } } }
+                } else if last || companion.showing == exchange.id, q.text != Companion.show, Accounts.shared.brain != nil {
+                    Wrapped(spacing: Gap.near) { ForEach((["Simpler", "An example", "Go deeper"] + (Painter.able ? [Companion.show] : [])).filter { $0 != q.text }, id: \.self) { idea in Aside(words: idea) { last ? ask(idea) : companion.ask(idea, about: q.passage) } } }
                         .padding(.top, Gap.step).transition(.opacity.animation(Motion.settle.delay(0.4)))
                 }
             }
@@ -278,15 +284,14 @@ private struct Answer: View {
     }
     @State private var copy = Copy()
     var body: some View {
-        let pieces = copy.read(live ? companion.writing : text, live), doing = live ? companion.doing : nil, aloud = companion.voice.mode != .off
+        let pieces = copy.read(live ? companion.writing : text, live), doing = live ? companion.doing : nil
         VStack(alignment: .leading, spacing: 0) {
             ForEach(pieces) { p in
                 PieceView(piece: p, before: p.id > 0 ? pieces[p.id - 1].kind : nil, wet: live && p.id == pieces.count - 1, live: live, finder: finder, jump: jump)
             }
-            // While you're talking out loud, the line you're talking to does the thinking.
-            if live, doing != nil || pieces.isEmpty && !aloud {
+            if live, doing != nil || pieces.isEmpty {
                 HStack(spacing: Gap.step) {
-                    if !aloud { Dots() }
+                    Dots()
                     if let doing { Text(doing).font(.small).foregroundStyle(desk.look.faint.color).lineLimit(1).id(doing).transition(.opacity) }
                 }
                 .frame(height: 25).geometryGroup().padding(.top, pieces.isEmpty ? 0 : Gap.step)
@@ -310,31 +315,28 @@ private struct Dots: View {
     }
 }
 
-/// Talking out loud. The rule at the head of the composer wakes up and moves with whoever is speaking.
+/// Asking out loud: your words as they're heard, until they're the question.
 private struct VoiceStrip: View {
     @Environment(Desk.self) private var desk
     let voice: Voice
-    private var hint: String {
-        switch voice.mode {
-        case .off, .thinking: ""
-        case .listening: voice.live ? (voice.heard.isEmpty ? "Listening" : "") : "One moment"
-        case .speaking: "Touch to interrupt"
-        }
-    }
     var body: some View {
-        Button { voice.interrupt() } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                InkLine(mood: voice.mode == .speaking ? .speaking : voice.mode == .thinking ? .thinking : voice.live ? .listening : .still, level: { voice.level }).frame(height: 60)
-                ZStack(alignment: .topLeading) {
-                    // Your words, until they're the question on the page.
-                    if voice.mode == .listening { Text(voice.heard).font(.text).lineHeight(.exact(points: 25)).lineLimit(4).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading).transition(.opacity) }
-                    Text(hint).font(.text).lineHeight(.exact(points: 25)).foregroundStyle(desk.look.faint.color).id(hint).transition(.opacity)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            InkLine(live: voice.live, level: { voice.level }).frame(height: 60)
+            Text(!voice.live ? "One moment" : voice.heard.isEmpty ? "Listening" : voice.heard).font(.text).lineHeight(.exact(points: 25)).lineLimit(4).truncationMode(.head).foregroundStyle(voice.heard.isEmpty ? desk.look.faint.color : desk.look.ink.color)
                 .padding(.trailing, 56).padding(.bottom, Gap.near).frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
-            }.contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityLabel(voice.mode == .speaking ? "Interrupt" : voice.mode == .thinking ? "Thinking" : "Listening")
-        .overlay(alignment: .bottomTrailing) { Act("Done", font: .text) { voice.stop() }.padding(.bottom, 13) }
-        .animation(Motion.settle, value: hint).animation(Motion.settle, value: voice.mode)
+        .accessibilityElement(children: .combine)
+        .overlay(alignment: .bottomTrailing) { Act("Done", font: .text) { voice.finish() }.padding(.bottom, 13) }
+        .animation(Motion.settle, value: voice.live)
+    }
+}
+
+/// A picture kept with the conversation.
+struct Kept: View {
+    let url: URL
+    @State private var image: UIImage?
+    var body: some View {
+        ZStack { if let image { Image(uiImage: image).resizable().scaledToFill() } else { Color.clear.aspectRatio(4 / 3, contentMode: .fit) } }
+            .task(id: url) { image = await Task.detached { [url] in UIImage(contentsOfFile: url.path)?.preparingForDisplay() }.value }
     }
 }

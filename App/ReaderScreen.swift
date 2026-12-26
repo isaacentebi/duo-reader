@@ -40,15 +40,14 @@ struct ReaderScreen: View {
                     .frame(width: page.width, height: page.height)
                     .opacity(reader.done ? 0 : 1)
                 Foot(reader: reader, sheet: sheet).frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
-                if reader.narrator.on { NarratorBar(reader: reader).frame(width: wide ? half : page.width, height: 48).offset(x: wide ? half : 0, y: page.height - 58).transition(.opacity) }
                 if reader.chrome {
                     Group {
                         // The lines at the very top and bottom make way for what's laid over them.
                         Shade(edge: .top).frame(width: page.width, height: sheet.top + 14)
-                        if !reader.narrator.on { Shade(edge: .bottom).frame(width: page.width, height: 92).offset(y: page.height - 92) }
+                        Shade(edge: .bottom).frame(width: page.width, height: 92).offset(y: page.height - 92)
                     }.allowsHitTesting(false).transition(.opacity)
                     Title(reader: reader, oneLine: inner || lens == nil).padding(.leading, max(sheet.left, title)).padding(.trailing, 84).frame(width: page.width, height: inner || lens == nil ? 48 : 44).offset(y: inner || lens == nil ? 0 : max(8, sheet.top - 62)).transition(.opacity)
-                    if !reader.narrator.on { FootMenu(reader: reader).padding(.horizontal, inner ? 30 : 14).frame(width: page.width).offset(y: page.height - 58).transition(.opacity) }
+                    FootMenu(reader: reader).padding(.horizontal, inner ? 30 : 14).frame(width: page.width).offset(y: page.height - 58).transition(.opacity)
                     Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
                 if fits, let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }

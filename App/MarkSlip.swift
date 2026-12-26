@@ -49,12 +49,13 @@ struct MarkBar: View {
     @FocusState private var writing: Bool
 
     var body: some View {
-        let said = reader.companion.said(about: passage), gist = said?.answer.map { Self.gist($0.text) } ?? "", wide = noting || !thought.isEmpty || !gist.characters.isEmpty
+        let said = reader.companion.said(about: passage), picture = reader.companion.picture(of: passage), gist = said?.answer.map { Self.gist($0.text) } ?? "", wide = noting || !thought.isEmpty || !gist.characters.isEmpty || picture != nil
         VStack(alignment: .leading, spacing: 0) {
+            if let picture { Kept(url: picture).frame(height: 132).frame(maxWidth: .infinity).clipShape(.rect(topLeadingRadius: 22, topTrailingRadius: 22)) }
             // Said once, it's here whenever you touch the words. The rest of the conversation is a touch away.
             if !gist.characters.isEmpty {
                 Button { said.map(reader.companion.show); reader.open(about: held.at, passage) } label: {
-                    Text(gist).font(.small).lineHeight(.exact(points: 21)).lineLimit(9).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 19).padding(.top, 14).contentShape(.rect)
+                    Text(gist).font(.small).lineHeight(.exact(points: 21)).lineLimit(picture == nil ? 9 : 4).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 19).padding(.top, 14).contentShape(.rect)
                 }.buttonStyle(Press()).accessibilityHint("Opens the conversation")
             }
             if noting || !thought.isEmpty {
@@ -73,6 +74,7 @@ struct MarkBar: View {
                 BarWord("Explain") { reader.act(.explain, on: passage) }
                 BarWord("Ask") { reader.act(.ask, on: passage) }
                 if !noting, thought.isEmpty { BarWord("Note") { withAnimation(Motion.touch) { noting = true }; writing = true } }
+                if Painter.able { BarWord("Picture") { reader.act(.show, on: passage) } }
                 BarWord("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
                 BarWord("Share") { let mark = held.mark; drop(); withAnimation(Motion.carry) { reader.sharing = .init(mark: mark, item: reader.item, place: reader.item.whereabouts(.init(section: mark.section, offset: mark.start))) } }
             }

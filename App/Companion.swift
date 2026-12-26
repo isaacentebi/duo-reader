@@ -26,8 +26,8 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         var text: String
         var passage: Passage?
         var failed = false
-        var spoken = false
         var problem: String?        // what went wrong, kept apart from what was said before it did
+        var picture: String?        // one you had made with it, by its name in the book's folder
     }
     /// A question and what came of it.
     struct Exchange: Identifiable { let question: Turn; var answer: Turn?; var id: String { question.id } }
@@ -91,43 +91,61 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     }
 
 
-    static let explain = "Explain this to me."
+    static let explain = "Explain this to me.", show = "Picture this"
 
     /// What's been said about these words already: their explanation, or failing that the last thing you asked.
     func said(about p: Passage, explained: Bool = false) -> Exchange? {
-        let all = exchanges, about = all.filter { $0.question.passage?.near(p) == true }
+        let all = exchanges, about = all.filter { $0.question.passage?.near(p) == true && $0.question.text != Self.show }
         return about.last { $0.question.text == Self.explain && $0.answer?.failed != true && ($0.answer?.text.isEmpty == false || busy && $0.id == all.last?.id) } ?? (explained ? nil : about.last)
     }
     func show(_ e: Exchange) { showing = e.id; moved += 1 }
+
+    private var pictures: URL { turnsFile.deletingLastPathComponent().appending(path: "pictures") }
+    func picture(_ t: Turn?) -> URL? { t?.picture.map { pictures.appending(path: $0) } }
+    /// The last picture made of these words.
+    func picture(of p: Passage) -> URL? { exchanges.last { $0.question.passage?.near(p) == true && $0.answer?.picture != nil }.flatMap { picture($0.answer) } }
+    /// Opens the picture maker on a scene. What comes of it stays with the answer that set it.
+    private func paint(_ scene: String) {
+        guard let id = turns.last?.id else { return }
+        let title = reader?.item.title
+        Painter.shared.paint(scene) { [self] made in
+            // Its name is what you see when you look at it closely, or give it to someone.
+            let name = "\(UUID().uuidString.prefix(8))/\((title ?? "Picture").replacing("/", with: "-")).\(made.pathExtension.isEmpty ? "png" : made.pathExtension)", file = pictures.appending(path: name)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard let i = turns.firstIndex(where: { $0.id == id }), (try? FileManager.default.copyItem(at: made, to: file)) != nil else { return }
+            withAnimation(Motion.settle) { turns[i].picture = name }
+            save()
+        }
+    }
 
     func forget() {
         work?.cancel(); turns = []; wire = []; given = [:]; save()
         reader?.hushMarks()
     }
 
-    func ask(_ words: String, about passage: Passage? = nil, aloud: Bool = false) {
+    func ask(_ words: String, about passage: Passage? = nil) {
         guard let reader else { return }
         let passage = passage ?? attached
         attached = nil
         // A question put before anyone was there to answer it, then put again, is one question.
         if let last = turns.last, last.you, last.text == words, last.passage == passage { turns.removeLast() }
-        turns.append(.init(you: true, text: words, passage: passage, spoken: aloud))
+        turns.append(.init(you: true, text: words, passage: passage))
         showing = nil; moved += 1
         if let passage { reader.mark(passage) }
         save()
-        if Accounts.shared.brain != nil { reply(aloud: aloud) }
+        if Accounts.shared.brain != nil { reply() }
     }
 
     /// Puts the last question again: after something went wrong, after you stopped it, or once there's someone to ask.
     func retry() {
         guard !busy, turns.contains(where: \.you) else { return }
         while turns.last?.you == false { turns.removeLast() }
-        reply(aloud: false)
+        reply()
     }
 
-    func stop() { work?.cancel(); voice.hush() }
+    func stop() { work?.cancel() }
 
-    private func reply(aloud: Bool) {
+    private func reply() {
         guard let reader, let question = turns.last(where: \.you) else { return }
         work?.cancel()
         busy = true; doing = nil; writing = ""
@@ -141,7 +159,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             defer { UIApplication.shared.endBackgroundTask(time) }
             busy = true; doing = nil; writing = ""
             turns.append(answer)
-            await respond(to: question, in: answer.id, aloud: aloud, reader: reader)
+            await respond(to: question, in: answer.id, reader: reader)
             // Another question may already be waiting its turn.
             busy = false; doing = nil
             save()
@@ -159,7 +177,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     }
     private func empty() { if !well.isEmpty { writing += well; well = "" } }
 
-    private func respond(to question: Turn, in id: String, aloud: Bool, reader: Reader) async {
+    private func respond(to question: Turn, in id: String, reader: Reader) async {
         func update(_ change: (inout Turn) -> Void) { if let i = turns.firstIndex(where: { $0.id == id }) { change(&turns[i]) } }
         do {
             guard let brain = Accounts.shared.brain else { throw BrainError("Connect ChatGPT or Claude first.") }
@@ -172,15 +190,10 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
                 wireBrain = brain.id; given = [:]
             }
             let (scene, now) = await scene(question, reader)
-            var words = scene + question.text
-            if aloud { words += "\n\n(Spoken aloud. Answer the way you'd say it out loud: a few sentences, no formatting.)" }
-
-            var draft = wire + [brain.you(words)]
-            if aloud { voice.begin() }
+            var draft = wire + [brain.you(scene + question.text)]
             try await brain.answer(&draft, system: system(reader), tools: tools(reader), book: reader.item.id) { piece in
                 pour(piece)
                 if doing != nil { doing = nil }
-                if aloud { voice.feed(piece) }
             } doing: { what in
                 empty()
                 if !writing.isEmpty, !writing.hasSuffix("\n\n") { writing += "\n\n" }
@@ -188,7 +201,6 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             }
             empty()
             update { $0.text = writing }
-            if aloud { voice.finish() }
             wire = draft; given.merge(now) { max($0, $1) }
         } catch {
             // Keep what was said. If it was cut short, the provider's transcript gets the plain version so nothing is lost.
@@ -197,7 +209,6 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             if !said.isEmpty, stopped, let brain = Accounts.shared.brain { wire += [brain.you(question.text), brain.them(said)] }
             if stopped, said.isEmpty { turns.removeAll { $0.id == id } }
             else { update { $0.text = said; if !stopped { $0.failed = true; $0.problem = Self.plain(error) } } }
-            if !stopped { voice.fail() }
         }
     }
 
@@ -273,10 +284,11 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         If an example would do more than an explanation, give only the example, and make it ordinary.
         Say so when the author is joking, being unfair, or probably wrong, and when careful readers disagree. If the reader has it wrong, tell them kindly and straight.
         Now and then, when there's a real one, leave them with a question worth taking back to the page. Not as a habit.
+        \(item.shelf == .papers ? "This is a paper. Keep apart what they showed, what they assumed and what they only suggest, and say plainly where it's weak. Say what a term or a symbol means here before leaning on it, and put an equation or a figure into words: what goes in, what comes out, why it's shaped that way." : item.shelf == .articles ? "This is an article. Take its argument at its strongest, then say where a fair critic would push." : "")
 
         Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to go there.
 
-        They haven't read past this page, and you have. In a story, never give away what's coming: not what happens, not what someone turns out to be, not a hint that something will matter later. That goes for what you look up and for what you already know of the book. If they guess at something ahead, or name it, neither confirm nor correct it. If they ask what to watch for, or whether someone matters, answer from the pages they've read and nothing else. If only what's ahead can answer them, say so lightly. If they tell you outright to spoil it, do.
+        \(item.shelf != .books ? "Nothing here can be spoiled. Point ahead or back whenever it helps." : "They haven't read past this page, and you have. In a story, never give away what's coming: not what happens, not what someone turns out to be, not a hint that something will matter later. That goes for what you look up and for what you already know of the book. If they guess at something ahead, or name it, neither confirm nor correct it. If they ask what to watch for, or whether someone matters, answer from the pages they've read and nothing else. If only what's ahead can answer them, say so lightly. If they tell you outright to spoil it, do.")
 
         This is one conversation that runs through the whole book, so remember what you've worked out together. Only this book is open. What they marked in other books, and what you said about it there, is kept apart; the commonplace tool looks it up when they ask what else they've read that speaks to this. Don't bring those books in unless they do.
         """
@@ -289,7 +301,11 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     }
 
     private func tools(_ reader: Reader) -> [Tool] {
-        [
+        let picture = Tool(name: "picture", description: "Make a picture for the reader, when they ask to see something. The iPhone's picture maker opens on the scene you describe; they choose how it's drawn, and it's kept in this conversation.", input: ["scene": "What's in the picture, in two or three plain sentences for a painter who hasn't read the book: who is there and what they look like, what they're doing, the place, the light, the period. Take it from the book as far as they've read, and look it up if you aren't sure. Describe people, don't name them. No writing in the picture."]) { [self] in
+            paint($0["scene"] as? String ?? "")
+            return "The picture maker is open on that scene. Add a few words at most."
+        }
+        return (Painter.able ? [picture] : []) + [
             Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it, and says which places are ahead of the reader. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
                 let words = $0["words"] as? String ?? ""
                 let hits = reader.find(words, limit: 12, apart: 500)
@@ -325,6 +341,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         case "search": "Looking for “\(input["words"] as? String ?? "")”"
         case "read": "Reading further"
         case "commonplace": "Looking through your other books"
+        case "picture": "Setting the scene"
         default: "Looking through your highlights"
         }
     }

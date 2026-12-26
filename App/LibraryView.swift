@@ -20,7 +20,7 @@ struct LibraryView: View {
 
     var body: some View {
         let shelf = library.shelf, now = library.now, rest = shelf.items.filter { $0.id != now?.id }
-        let books = rest.filter { $0.kind == .book }, others = rest.filter { $0.kind != .book }, coming = !shelf.arriving.isEmpty || dropping
+        let books = rest.filter { $0.shelf == .books }, papers = rest.filter { $0.shelf == .papers }, articles = rest.filter { $0.shelf == .articles }, coming = !shelf.arriving.isEmpty || dropping
         let edge = span.spread ? 40.0 : Gap.side, wide = span.size.width - edge - Self.rail
         ZStack(alignment: .topLeading) {
             desk.look.sheet.color
@@ -38,13 +38,14 @@ struct LibraryView: View {
                         HStack(alignment: .top, spacing: 0) {
                             VStack(alignment: .leading, spacing: 0) { now.map { Now(item: $0, open: open).padding(.bottom, Gap.wide) }; grid(books, wide: span.page - edge - 40) }.frame(width: span.page - edge - 40, alignment: .leading)
                             Spacer(minLength: 0)
-                            VStack(alignment: .leading, spacing: 0) { arriving(shelf.arriving); list(others) }.frame(width: span.page - 40 - Self.rail, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 0) { arriving(shelf.arriving); list("Papers", papers); list("Articles", articles) }.frame(width: span.page - 40 - Self.rail, alignment: .leading)
                         }.frame(width: wide)
                     } else {
                         now.map { Now(item: $0, open: open).padding(.bottom, Gap.wide) }
                         arriving(shelf.arriving)
                         grid(books, wide: wide)
-                        list(others)
+                        list("Papers", papers)
+                        list("Articles", articles)
                     }
                 }
                 .padding(.leading, edge).padding(.trailing, Self.rail).padding(.top, max(span.spread ? 26 : 22, span.head)).padding(.bottom, Gap.page).frame(maxWidth: .infinity, alignment: .topLeading)
@@ -94,14 +95,15 @@ struct LibraryView: View {
             .padding(.bottom, Gap.wide)
         }
     }
-    @ViewBuilder private func list(_ items: [Item]) -> some View {
+    @ViewBuilder private func list(_ name: String, _ items: [Item]) -> some View {
         if !items.isEmpty {
-            section("Articles and papers")
+            section(name)
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(items) { item in
                     Button { open(item) } label: { Line(item: item) }.buttonStyle(Press()).modifier(Held(item: item)).accessibilityValue(item.standing)
                 }
             }
+            .padding(.bottom, Gap.wide)
         }
     }
     @ViewBuilder private func arriving(_ all: [Arrival]) -> some View {
@@ -260,7 +262,7 @@ private struct AddForm: View {
     private func add(_ s: String) {
         guard let url = URL(typed: s) else { return withAnimation(Motion.touch) { lost = !s.isEmpty } }
         words = ""; done()
-        Task { await library.add(link: url) }
+        Task { library.show(await library.add(link: url)) }
     }
 }
 
@@ -283,9 +285,8 @@ private final class Files: NSObject, UIDocumentPickerDelegate {
         picker = p
     }
     func open() {
-        guard let picker, picker.presentingViewController == nil, var top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.rootViewController else { return }
-        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        top.present(picker, animated: true)
+        guard let picker, picker.presentingViewController == nil else { return }
+        UIApplication.shared.top?.present(picker, animated: true)
     }
     func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         UserDefaults.standard.set(urls.first?.deletingLastPathComponent(), forKey: "files")

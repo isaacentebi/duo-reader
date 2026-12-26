@@ -1,16 +1,12 @@
-import AVFoundation
 import SwiftUI
 
-/// Who you read with, and whose voice reads to you.
+/// Who you read with.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Desk.self) private var desk
     var close: (() -> Void)?
     init(close: (() -> Void)? = nil) { self.close = close }
     @State private var accounts = Accounts.shared
-    @State private var audition = Audition()
-    @State private var voices: [AVSpeechSynthesisVoice] = []
-    @State private var voice: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,28 +21,6 @@ struct SettingsView: View {
                         account("Claude", "Key ending \(key.suffix(4))", .claude, model: $accounts.claudeModel, of: accounts.claudeModels, leave: "Remove key") { accounts.disconnectClaude() }
                     }
                     Connect()
-
-                    Heading("Whose voice reads to you").padding(.leading, 4).padding(.top, Gap.room)
-                    VStack(spacing: 0) {
-                        ForEach(voices, id: \.identifier) { v in
-                            let on = v.identifier == voice
-                            Button { voice = v.identifier; Speakers.choose(v); audition.hear(v) } label: {
-                                HStack(spacing: Gap.step) {
-                                    VStack(alignment: .leading, spacing: 1) { Text(Speakers.person(v)).font(.text); Text(about(v)).font(.fine).foregroundStyle(desk.look.faint.color) }
-                                    Spacer(minLength: 0)
-                                    if on, audition.speaking { InkLine(mood: .speaking, level: { audition.level }).frame(width: 56, height: 24).transition(.opacity) }
-                                    if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(desk.look.rubric.color) }
-                                }
-                                .padding(.horizontal, 16).frame(minHeight: 56).contentShape(.rect)
-                            }
-                            .buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
-                            if v.identifier != voices.last?.identifier { Rule().padding(.leading, 16) }
-                        }
-                    }
-                    .background(desk.look.well.color, in: .rect(cornerRadius: 18, style: .continuous)).animation(Motion.settle, value: audition.speaking)
-                    if voices.allSatisfy({ $0.quality == .default }) {
-                        Text("Finer voices are free to download in the iPhone’s Settings, under Accessibility, then Read & Speak, then Voices.").font(.fine).lineSpacing(3).foregroundStyle(desk.look.faint.color).padding(.horizontal, 4)
-                    }
                 }
                 .padding(.horizontal, Gap.side).padding(.bottom, Gap.page)
             }
@@ -54,17 +28,9 @@ struct SettingsView: View {
         }
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
         .task {
-            let language = Locale.current.identifier(.bcp47)
-            voices = Speakers.good(for: language); voice = Speakers.pick(for: language)?.identifier
             if let key = accounts.claudeKey { try? await accounts.loadClaudeModels(key) }
             if accounts.chatGPTEmail != nil { try? await accounts.loadChatGPTModels() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in voices = Speakers.good(for: Locale.current.identifier(.bcp47)) }
-        .onDisappear { audition.hush() }
-    }
-
-    private func about(_ v: AVSpeechSynthesisVoice) -> String {
-        [Locale.current.localizedString(forIdentifier: v.language), v.quality == .premium ? "premium" : v.quality == .enhanced ? "enhanced" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// One account: whose it is, which model answers, and the way out. With two, touch a name to be answered by it.

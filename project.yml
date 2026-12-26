@@ -42,14 +42,13 @@ targets:
         UILaunchScreen: { UIColorName: Paper }
         UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
-        UIBackgroundModes: [audio]
         UIWhitePointAdaptivityStyle: UIWhitePointAdaptivityStyleReading   # the paper takes the colour of the room, like paper
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }   # plenty of good old blogs never moved to https
         UIFileSharingEnabled: true                      # with the next line, Folio's folder shows up in Files,
         LSSupportsOpeningDocumentsInPlace: true         # where a plain copy of everything you mark is kept
-        NSMicrophoneUsageDescription: So you can talk with your book.
+        NSMicrophoneUsageDescription: So you can ask out loud.
         NSSpeechRecognitionUsageDescription: Your voice is turned into words on this iPhone.
         UIAppFonts: [Web/Garamond.ttf, Web/Garamond-Italic.ttf, Web/Literata.ttf, Web/Literata-Italic.ttf, Web/Newsreader.ttf, Web/Newsreader-Italic.ttf, Web/Alegreya.ttf, Web/Alegreya-Italic.ttf, Web/SourceSerif.ttf, Web/SourceSerif-Italic.ttf, Web/Hanken.ttf, Web/Hanken-Italic.ttf]
         CFBundleURLTypes: [{ CFBundleURLSchemes: [folio] }]

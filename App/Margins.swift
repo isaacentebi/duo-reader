@@ -33,7 +33,7 @@ struct Tools: View {
         VStack(spacing: 12) {
             Rail([("Library", "chevron.left", close)])
             Rail([("Contents", "list.bullet", { panel = .contents }), ("Text", "textformat.size", { panel = .look }),
-                  ("Listen", "headphones", { withAnimation(Motion.touch) { reader.chrome = false }; reader.narrator.toggle() }), ("Chat", "bubble.left", { reader.open() })])
+                  ("Chat", "bubble.left", { reader.open() })])
         }
     }
 }
@@ -92,20 +92,6 @@ struct FootMenu: View {
             Text(verbatim: reader.number.flatMap { n in reader.last.map { "\(n) of \($0)" } } ?? "\(Int(at * 100))%").fixedSize()
         }
         .font(.ui(13, .medium)).monospacedDigit().foregroundStyle(desk.look.ink.color).padding(.horizontal, 18).raised(.capsule)
-    }
-}
-
-/// Playing, pausing and pace, while the book is read to you.
-struct NarratorBar: View {
-    @Environment(Desk.self) private var desk
-    let reader: Reader
-    var body: some View {
-        HStack(spacing: 4) {
-            Button { reader.narrator.toggle() } label: { Image(systemName: reader.narrator.paused ? "play.fill" : "pause.fill").contentTransition(.symbolEffect(.replace)).frame(width: 52, height: 48).contentShape(.rect) }.accessibilityLabel(reader.narrator.paused ? "Go on" : "Pause")
-            Button { reader.narrator.speed = [1: 1.25, 1.25: 1.5, 1.5: 2, 2: 0.75, 0.75: 1][reader.narrator.speed] ?? 1; Feel.notch() } label: { Text("\(reader.narrator.speed.formatted())×").monospacedDigit().contentTransition(.numericText()).frame(width: 60, height: 48).contentShape(.rect) }.accessibilityLabel("Speed")
-            Button { reader.narrator.stop() } label: { Image(systemName: "xmark").frame(width: 52, height: 48).contentShape(.rect) }.accessibilityLabel("Stop")
-        }
-        .font(.ui(17, .semibold)).foregroundStyle(desk.look.ink.color).buttonStyle(Press()).padding(.horizontal, 6).raised(.capsule)
     }
 }
 
