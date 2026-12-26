@@ -32,7 +32,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     /// A question and what came of it.
     struct Exchange: Identifiable { let question: Turn; var answer: Turn?; var id: String { question.id } }
 
-    private unowned let reader: Reader
+    private weak var reader: Reader?
     private(set) var turns: [Turn] = []
     var attached: Passage?
     var asking = ""                 // what you've typed so far; it stays when the phone folds
@@ -49,16 +49,17 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     @ObservationIgnored private var work: Task<Void, Never>?
     let voice = Voice()
 
-    private var turnsFile: URL { reader.item.folder.appending(path: "talk.json") }
-    private var wireFile: URL { reader.item.folder.appending(path: "wire.json") }
+    private let turnsFile: URL, wireFile: URL
 
     /// Answers still being written, by book. Close the book on one and it's there when you open it again.
     private static var writers: [String: Task<Void, Never>] = [:]
 
     init(_ reader: Reader) {
         self.reader = reader
+        turnsFile = reader.item.folder.appending(path: "talk.json")
+        wireFile = reader.item.folder.appending(path: "wire.json")
         load()
-        if let before = Self.writers[reader.item.id] { busy = true; Task { [reader] in await before.value; load(); busy = false; _ = reader } }
+        if let before = Self.writers[reader.item.id] { busy = true; Task { await before.value; load(); busy = false } }
     }
     private func load() {
         turns = (try? JSONDecoder().decode([Turn].self, from: Data(contentsOf: turnsFile))) ?? []
@@ -70,7 +71,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     @ObservationIgnored private var found: Finder?
     /// Finds things in the book, once the book has been read through.
     func finder() async -> Finder? {
-        let reader = reader
+        guard let reader else { return nil }
         await reader.loaded()
         if found == nil, !reader.text.isEmpty { found = Finder(reader.item, reader.text) }
         return found
@@ -91,16 +92,17 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     static let explain = "Explain this to me."
 
     func showMark(_ id: String) {
-        guard let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
+        guard let reader, let mark = reader.item.marks.first(where: { $0.id == id }) else { return }
         if mark.talk, let turn = turns.first(where: { $0.passage?.section == mark.section && $0.passage?.start == mark.start }) { showing = turn.id; reader.open() }
     }
 
     func forget() {
         work?.cancel(); turns = []; wire = []; save()
-        reader.hushMarks()
+        reader?.hushMarks()
     }
 
     func ask(_ words: String, about passage: Passage? = nil, aloud: Bool = false) {
+        guard let reader else { return }
         let passage = passage ?? attached
         attached = nil
         // A question put before anyone was there to answer it, then put again, is one question.
@@ -122,9 +124,9 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     func stop() { work?.cancel(); voice.hush() }
 
     private func reply(aloud: Bool) {
+        guard let reader, let question = turns.last(where: \.you) else { return }
         work?.cancel()
         busy = true; doing = nil; writing = ""
-        guard let question = turns.last(where: \.you) else { return }
         let answer = Turn(you: false, text: "")
         let before = work
         // The book stays in memory until its answer is finished, even if you've put it back on the shelf.
@@ -135,11 +137,10 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
             defer { UIApplication.shared.endBackgroundTask(time) }
             busy = true; doing = nil; writing = ""
             turns.append(answer)
-            await respond(to: question, in: answer.id, aloud: aloud)
+            await respond(to: question, in: answer.id, aloud: aloud, reader: reader)
             // Another question may already be waiting its turn.
             busy = false; doing = nil
             save()
-            _ = reader
         }
         work = mine
         Self.writers[id] = mine
@@ -154,7 +155,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
     }
     private func empty() { if !well.isEmpty { writing += well; well = "" } }
 
-    private func respond(to question: Turn, in id: String, aloud: Bool) async {
+    private func respond(to question: Turn, in id: String, aloud: Bool, reader: Reader) async {
         func update(_ change: (inout Turn) -> Void) { if let i = turns.firstIndex(where: { $0.id == id }) { change(&turns[i]) } }
         do {
             guard let brain = Accounts.shared.brain else { throw BrainError("Connect ChatGPT or Claude first.") }
@@ -166,13 +167,13 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
                 }
                 wireBrain = brain.id
             }
-            var words = await scene(question)
+            var words = await scene(question, reader)
             words += question.text
             if aloud { words += "\n\n(Spoken aloud. Answer the way you'd say it out loud: a few sentences, no formatting.)" }
 
             var draft = wire + [brain.you(words)]
             if aloud { voice.begin() }
-            try await brain.answer(&draft, system: system, tools: tools, book: reader.item.id) { piece in
+            try await brain.answer(&draft, system: system(reader), tools: tools(reader), book: reader.item.id) { piece in
                 pour(piece)
                 if doing != nil { doing = nil }
                 if aloud { voice.feed(piece) }
@@ -211,7 +212,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
 
     /// What's in front of the reader: the page, what led up to it, a little of what follows, and the words they've stopped at,
     /// marked where they stand.
-    private func scene(_ question: Turn) async -> String {
+    private func scene(_ question: Turn, _ reader: Reader) async -> String {
         let (section, offset, page) = await reader.pages.visible()
         guard reader.text.indices.contains(section) else { return "<page>\n\(page)\n</page>\n\n" }
         let text = reader.text[section].text as NSString, p = question.passage, here = p?.section == section
@@ -228,7 +229,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         return s
     }
 
-    private var system: String {
+    private func system(_ reader: Reader) -> String {
         let item = reader.item
         let whole = reader.text.reduce(0) { $0 + $1.text.utf16.count }
         var s = """
@@ -256,7 +257,7 @@ struct BrainError: LocalizedError { var errorDescription: String?; init(_ s: Str
         return s
     }
 
-    private var tools: [Tool] {
+    private func tools(_ reader: Reader) -> [Tool] {
         [
             Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
                 let words = $0["words"] as? String ?? ""
