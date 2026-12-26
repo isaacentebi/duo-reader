@@ -89,20 +89,22 @@ extension Look {
     func type(_ points: Double? = nil, bold: Bool = false, italic: Bool = false) -> UIFont {
         let size = (points ?? self.size) * face.scale, key = "\(face.rawValue) \(size) \(boldness) \(night) \(bold) \(italic)"
         if let known = Self.cut[key] { return known }
-        let made: UIFont
-        switch face {
-        case .garamond, .literata:
-            let plain = face == .garamond ? 400 + boldness * 200 - (night ? 15 : 0) : 340 + boldness * 240 - (night ? 20 : 0)
-            var axes: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: min(800, plain + (bold ? 170 : 0)))]
-            if face == .literata { axes[0x6F70737A] = NSNumber(value: min(72, max(7, size * 0.6))) }
-            made = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: face.name, .face: italic ? "Italic" : "Regular", UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes]), size: size)
-        default:
-            let plain = face == .newYork ? UIFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif)! : UIFontDescriptor(name: face.name, size: size)
-            let traits: UIFontDescriptor.SymbolicTraits = [bold ? .traitBold : [], italic ? .traitItalic : []]
-            made = UIFont(descriptor: plain.withSymbolicTraits(traits) ?? plain, size: size)
-        }
+        let made = face.font(size, weight: face.weight(boldness, night: night), bold: bold, italic: italic)
         Self.cut[key] = made
         return made
     }
     private static var cut: [String: UIFont] = [:]
+}
+
+extension Look.Face {
+    /// `size` is the size of the letters themselves, already scaled.
+    func font(_ size: Double, weight: Double?, bold: Bool = false, italic: Bool = false) -> UIFont {
+        if let weight {
+            let axes: [NSNumber: NSNumber] = [0x77676874: NSNumber(value: min(800, weight + (bold ? 170 : 0))), 0x6F70737A: NSNumber(value: min(72, max(7, size * 0.6)))]
+            return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: family, .face: italic ? "Italic" : "Regular", UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes]), size: size)
+        }
+        let plain = self == .newYork ? UIFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif)! : UIFontDescriptor(fontAttributes: [.family: family])
+        let traits: UIFontDescriptor.SymbolicTraits = [bold ? .traitBold : [], italic ? .traitItalic : []]
+        return UIFont(descriptor: plain.withSymbolicTraits(traits) ?? plain, size: size)
+    }
 }

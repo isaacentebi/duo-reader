@@ -3,13 +3,34 @@ import SwiftUI
 /// How the page looks. One set of choices, used by the page, the library and the conversation alike.
 nonisolated struct Look: Codable, Equatable {
     enum Stock: String, Codable, CaseIterable { case book = "Book", white = "White", ink = "E-ink", dusk = "Dusk", night = "Night" }
-    enum Face: String, Codable, CaseIterable { case garamond = "Garamond", literata = "Literata", charter = "Charter", iowan = "Iowan", palatino = "Palatino", newYork = "New York", athelas = "Athelas"
-        var css: String { switch self { case .garamond: "'EB Garamond'"; case .literata: "Literata"; case .charter: "Charter"; case .iowan: "'Iowan Old Style'"; case .palatino: "Palatino"; case .newYork: "ui-serif"; case .athelas: "Athelas" } }
-        var name: String { switch self { case .garamond: "EB Garamond"; case .literata: "Literata"; case .charter: "Charter-Roman"; case .iowan: "IowanOldStyle-Roman"; case .palatino: "Palatino-Roman"; case .newYork: ".AppleSystemUIFontSerif"; case .athelas: "Athelas-Regular" } }
-        /// Faces drawn small on the body look smaller at the same size. This makes 18 look like 18 in all of them.
-        var scale: Double { switch self { case .garamond: 1.19; case .literata: 1; case .charter: 1.02; case .iowan: 1.02; case .palatino: 1.03; case .newYork: 1.02; case .athelas: 1.12 } }
+    enum Face: String, Codable, CaseIterable {
+        case garamond = "Garamond", newsreader = "Newsreader", alegreya = "Alegreya", baskerville = "Baskerville", literata = "Literata", source = "Source Serif", charter = "Charter", iowan = "Iowan", palatino = "Palatino", newYork = "New York", athelas = "Athelas", hanken = "Hanken", avenir = "Avenir"
+        private var cut: (family: String, scale: Double, light: Double?) {
+            switch self {
+            case .garamond: ("EB Garamond", 1.19, 400)
+            case .newsreader: ("Newsreader", 1.12, 380)
+            case .alegreya: ("Alegreya", 1.07, 400)
+            case .baskerville: ("Baskerville", 1.17, nil)
+            case .literata: ("Literata", 1, 340)
+            case .source: ("Source Serif 4", 1.01, 355)
+            case .charter: ("Charter", 1.02, nil)
+            case .iowan: ("Iowan Old Style", 1.02, nil)
+            case .palatino: ("Palatino", 1.03, nil)
+            case .newYork: ("ui-serif", 1.02, nil)
+            case .athelas: ("Athelas", 1.12, nil)
+            case .hanken: ("Hanken Grotesk", 0.97, 340)
+            case .avenir: ("Avenir Next", 0.96, nil)
+            }
+        }
+        var family: String { cut.family }
+        var css: String { self == .newYork ? "ui-serif" : "'\(cut.family)'" }
+        /// Size for size these look alike: each is scaled so its small letters stand as tall as the others'.
+        var scale: Double { cut.scale }
+        /// Faces that come with every weight, and where on that scale the lightest setting falls. The rest have one weight.
+        var light: Double? { cut.light }
+        func weight(_ boldness: Double, night: Bool) -> Double? { light.map { $0 + boldness * 220 - (night ? 18 : 0) } }       // light letters on dark look heavier than they are
         /// Has real small capitals and raised figures, drawn rather than shrunk.
-        var complete: Bool { self == .garamond || self == .literata }
+        var complete: Bool { [.garamond, .literata, .alegreya, .source].contains(self) }
     }
 
     var stock = Stock.book

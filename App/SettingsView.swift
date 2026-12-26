@@ -12,7 +12,7 @@ struct SettingsView: View {
     @State private var voices: [AVSpeechSynthesisVoice] = []
     @State private var voice: String?
 
-    private let side = Gap.wide + Gap.hair
+    private let side = 38.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,7 +55,6 @@ struct SettingsView: View {
         }
         .frame(maxWidth: 540).frame(minWidth: 0, maxWidth: .infinity)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
-        .presentationBackground { Ground() }.presentationDragIndicator(.visible)
         .task {
             let language = Locale.current.identifier(.bcp47)
             voices = Speakers.good(for: language); voice = Speakers.pick(for: language)?.identifier
@@ -117,7 +116,7 @@ struct Connect: View {
             }
             if accounts.claudeKey == nil, !quick {
                 HStack(spacing: Gap.step) {
-                    SecureField("", text: $key, prompt: Text("Paste a Claude key").font(.book(18, italic: true)).foregroundStyle(desk.look.faint.color)).font(.text).focused($typing).submitLabel(.return).onSubmit(connect).frame(minHeight: 48)
+                    SecureField("", text: $key, prompt: Text("Paste a Claude key").font(.book(18)).foregroundStyle(desk.look.faint.color)).font(.text).focused($typing).submitLabel(.return).onSubmit(connect).frame(minHeight: 48)
                     if !key.isEmpty { Act("Connect", font: .text, action: connect).disabled(busy != nil).opacity(busy == .claude ? 0.5 : 1).transition(.opacity) }
                 }
                 .overlay(alignment: .bottom) { Rule() }.animation(Motion.touch, value: key.isEmpty)
@@ -133,7 +132,7 @@ struct Connect: View {
     }
     private func note(_ s: String) -> some View { Text(s).font(.small).lineHeight(.exact(points: 22)).foregroundStyle(desk.look.faint.color) }
     @State private var whose: Accounts.Kind?
-    @ViewBuilder private func said(_ kind: Accounts.Kind) -> some View { if whose == kind, let problem { Text(problem).font(.book(16, italic: true)).lineSpacing(4).padding(.top, Gap.near).transition(.opacity) } }
+    @ViewBuilder private func said(_ kind: Accounts.Kind) -> some View { if whose == kind, let problem { Text(problem).font(.book(16)).lineSpacing(4).padding(.top, Gap.near).transition(.opacity) } }
     private func connect() { if !key.isEmpty { typing = false; run(.claude) { try await accounts.connectClaude(key); key = "" } } }
     private func run(_ kind: Accounts.Kind, _ work: @escaping () async throws -> Void) {
         busy = kind; problem = nil; whose = kind

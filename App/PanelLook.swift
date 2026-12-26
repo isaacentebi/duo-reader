@@ -5,8 +5,6 @@ import SwiftUI
 struct LookPanel: View {
     @Environment(Desk.self) private var desk
     @Environment(\.dismiss) private var dismiss
-    /// The words the little pages are set with. Yours, if there's a book open.
-    var words = "The Will to Truth, which is to tempt us to many a hazardous enterprise, the famous Truthfulness of which all philosophers have hitherto spoken with respect, what questions has this Will to Truth not laid before us! What strange, perplexing, questionable questions! It is already a long story; yet it seems as if it were hardly commenced."
     /// True when it lies on a whole page of the open book.
     var page = false
     /// True when there isn't much height: the closed phone on its side. Things stand beside each other instead.
@@ -20,7 +18,7 @@ struct LookPanel: View {
         Group {
             if page {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack { Heading("Paper"); Spacer(); Act("Close", quiet: true) { close?() ?? dismiss() } }.padding(.bottom, Gap.near)
+                    HStack { Heading("Page"); Spacer(); Act("Close", quiet: true) { close?() ?? dismiss() } }.padding(.bottom, Gap.near)
                     papers.padding(.bottom, Gap.step)
                     everyday
                     Rule().padding(.top, Gap.step).padding(.bottom, Gap.room)
@@ -29,7 +27,7 @@ struct LookPanel: View {
                     finer
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, Gap.page).padding(.top, 2)
+                .padding(.horizontal, 40).padding(.top, 2)
             } else {
                 ZStack(alignment: .top) {
                     if deeper {
@@ -44,8 +42,7 @@ struct LookPanel: View {
                         }.transition(.offset(x: -60).combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 28).padding(.top, 24).frame(maxWidth: low ? 680 : 520).frame(minHeight: 0, maxHeight: .infinity, alignment: .top).frame(maxWidth: .infinity)
-                .presentationDetents([.height(low ? 204 : 314)]).presentationDragIndicator(.visible).presentationBackground { Ground() }.presentationBackgroundInteraction(.enabled)
+                .padding(.horizontal, 35).padding(.top, 20).frame(maxWidth: low ? 680 : 520).frame(minHeight: 0, maxHeight: .infinity, alignment: .top).frame(maxWidth: .infinity)
             }
         }
         .foregroundStyle(desk.look.ink.color)
@@ -56,7 +53,7 @@ struct LookPanel: View {
         return shape { two() }
     }
     private var papers: some View {
-        HStack(spacing: page ? Gap.step : low ? Gap.near : 14) { ForEach(Look.Stock.allCases, id: \.self) { stock in LittlePage(stock: stock, words: words, height: page ? 92 : low ? 66 : 74) } }
+        HStack(spacing: page ? Gap.step : low ? Gap.near : 14) { ForEach(Look.Stock.allCases, id: \.self) { stock in Swatch(stock: stock) } }
     }
     private var more: some View {
         line("Type") {
@@ -84,7 +81,13 @@ struct LookPanel: View {
     }
 
     private var faces: some View {
-        Wrapped(spacing: Gap.room) { ForEach(Look.Face.allCases, id: \.self) { face in Choice(words: face.rawValue, on: desk.look.face == face, font: face.sample(18)) { desk.look.face = face } } }
+        // One line of names, each in its own letters, that runs on under your finger.
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: Gap.room) { ForEach(Look.Face.allCases, id: \.self) { face in Choice(words: face.rawValue, on: desk.look.face == face, font: face.sample(22)) { desk.look.face = face; withAnimation(Motion.settle) { scroll.scrollTo(face, anchor: .center) } }.id(face) } }.padding(.horizontal, page ? 40 : 35)
+            }
+            .scrollIndicators(.hidden).padding(.horizontal, page ? -40 : -35).onAppear { scroll.scrollTo(desk.look.face, anchor: .center) }
+        }
     }
     @ViewBuilder private var finer: some View {
         @Bindable var desk = desk
@@ -132,39 +135,21 @@ struct LookPanel: View {
 
 extension Look.Face {
     /// The face in its own letters.
-    func sample(_ size: Double) -> Font { self == .newYork ? .system(size: size * scale, design: .serif) : .custom(name, size: size * scale) }
+    func sample(_ size: Double) -> Font { Font(font(size * scale, weight: weight(0.25, night: false))) }
 }
 
-/// A paper to choose, shown as a page of your book printed on it.
-private struct LittlePage: View {
+/// A colour to read on, with a letter standing on it. The one you're on can't be told from the ground, because it is the ground.
+private struct Swatch: View {
     @Environment(Desk.self) private var desk
-    let stock: Look.Stock, words: String, height: Double
+    let stock: Look.Stock
     var body: some View {
         let there = { var l = desk.look; l.stock = stock; return l }(), on = desk.look.stock == stock
         Button { if !on { Feel.notch(); withAnimation(Motion.settle) { desk.look.stock = stock } } } label: {
-            VStack(spacing: 6) {
-                Canvas { ctx, size in
-                    let how = NSMutableParagraphStyle()
-                    let line = 6.0
-                    var small = there
-                    small.size = 4.5
-                    how.hyphenationFactor = 1; how.minimumLineHeight = line; how.maximumLineHeight = line
-                    let set = NSAttributedString(string: words, attributes: [.font: small.type(), .foregroundColor: UIColor(there.ink.color), .paragraphStyle: how])
-                    // Whole lines only, with a page's margins: a little more at the foot than at the head.
-                    let page = CGRect(x: 8, y: 9, width: size.width - 15, height: ((size.height - 20) / line).rounded(.down) * line)
-                    ctx.clip(to: Path(page.insetBy(dx: -2, dy: 0)))
-                    ctx.withCGContext { cg in
-                        UIGraphicsPushContext(cg)
-                        set.draw(with: CGRect(x: page.minX, y: page.minY, width: page.width, height: 1000), options: .usesLineFragmentOrigin, context: nil)
-                        UIGraphicsPopContext()
-                    }
-                }
-                .frame(height: height)
-                .background(there.paper.color, ignoresSafeAreaEdges: [])
-                .overlay { Rectangle().strokeBorder(on ? desk.look.ink.color : desk.look.hair.mix(desk.look.ink, 0.12).color, lineWidth: on ? 1.5 : 0.5) }
+            VStack(spacing: 7) {
+                Text("a").font(desk.look.face.sample(26)).foregroundStyle(there.ink.color).frame(maxWidth: .infinity).frame(height: 56).background(there.paper.color)
                 Text(stock.rawValue).font(.fine).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color)
             }
         }
-        .buttonStyle(Press()).accessibilityLabel("\(stock.rawValue) paper").accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(Press()).accessibilityLabel(stock.rawValue).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

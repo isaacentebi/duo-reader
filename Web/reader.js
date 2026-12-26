@@ -129,7 +129,7 @@ async function section(i, calm = false) {
     stage.append(el)
     const s = { i, el, flow, under, clean, lang }
     await compose(s)
-    ready.set(i, s)
+    if (live.get(i) === made) ready.set(i, s)
     return s
   })()
   live.set(i, made)
@@ -580,7 +580,9 @@ function find(s, offset) {
 
 function range(s, start, end) {
   const r = document.createRange()
-  r.setStart(...find(s, start)); r.setEnd(...find(s, end))
+  // It ends after its last letter, not before the next one: WebKit would colour the whole of a line it only touched.
+  const [last, at] = find(s, Math.max(start, end - 1))
+  r.setStart(...find(s, start)); r.setEnd(last, end > start ? Math.min(at + 1, last.length ?? at) : at)
   return r
 }
 
@@ -673,15 +675,16 @@ F.at = k => {
     if (i === here.section && col === here.col) return
     here = { section: i, col }
     turned = true
+    neighbours()
     settle(s)
     return
   }
 }
-let flips = 0, busy = 0, turned = false
-// Everything else about a new page waits until you've seen it.
+let busy = 0, turned = false
+// Publish the place with the turn. A jump or a fold can start before the next frame.
 function settle(s) {
-  const mine = ++flips
-  requestAnimationFrame(() => setTimeout(() => { if (mine === flips) { report(s); neighbours(); tidy(s.i) } }))
+  report(s)
+  tidy(s.i)
 }
 
 async function show(i, place) {
@@ -732,7 +735,6 @@ function tidy(i) {
 async function layout() {
   if (!book) return
   // The chapter you're looking at first; its neighbours are set again when they're next needed.
-  ++flips
   placed.clear()
   for (const [k, p] of live) if (k !== here.section) { live.delete(k); ready.delete(k); hurry.delete(k); p.then(s => s.el.remove()) }
   await compose(await section(here.section))
@@ -743,10 +745,10 @@ async function layout() {
 // ---------- called from the app ----------
 
 // Nothing is measured until the type is really here. (fonts.ready isn't enough: it says yes before anyone has asked.)
-const type = Promise.all(["400 18px 'EB Garamond'", "italic 400 18px 'EB Garamond'", '400 18px Literata', 'italic 400 18px Literata'].map(f => document.fonts.load(f)))
+const type = font => Promise.all([`400 18px ${font}`, `italic 400 18px ${font}`].map(f => document.fonts.load(f)))
 
 F.open = async (b, place, look, m) => {
-  await type
+  await type(look.vars['--font'])
   book = b; marks = m
   stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear(); placed.clear()
   style(look)
@@ -770,6 +772,7 @@ F.look = async look => {
   const now = mould(look)
   if (now === shape) { placed.clear(); return show(here.section, { offset: here.offset }) }
   shape = now
+  await type(look.vars['--font'])
   await layout()
   return true
 }
@@ -934,7 +937,7 @@ function linesOf(s, start, end) {
     r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
     for (const b of r.getClientRects()) {
       if (b.width < 1) continue
-      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / wide - .3)}:${Math.round(y / 4)}`, had = lines.get(k)
+      const y = b.top + b.height / 2 - f.top, k = `${Math.floor((b.left - f.left + 2) / wide)}:${Math.round(y / 4)}`, had = lines.get(k)
       if (had) { had.l = Math.min(had.l, b.left - f.left); had.r = Math.max(had.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
     }
   }
@@ -1065,7 +1068,7 @@ document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return
   const m = marks.find(m => m.id === pressed), s = m && ready.get(m.section)
   if (s) {
-    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end).sort((a, b) => Math.round((a.l - b.l) / stride()) || a.y - b.y)
+    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end)
     const near = (x, y) => Math.hypot(t.clientX - f.left - x, t.clientY - f.top - y) < 34
     const end = near(l.at(-1).r, l.at(-1).y), start = !end && near(l[0].l, l[0].y)
     // The end you didn't take stays where it is.
@@ -1074,7 +1077,8 @@ document.addEventListener('touchstart', e => {
   if (held) return
   resting = setTimeout(() => {
     const w = wordAt(down.x, down.y)
-    if (!w) return
+    // It has to be on the words, not in the space beside them.
+    if (!w || ![...range(w.s, w.a, w.b).getClientRects()].some(b => down.x > b.left - 14 && down.x < b.right + 14 && down.y > b.top - 8 && down.y < b.bottom + 8)) return
     pen = w
     post('pen')
     draw(down.x, down.y)

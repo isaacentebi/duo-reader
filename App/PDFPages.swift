@@ -108,7 +108,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
             if sheet.pages == 2, count % 2 == 1, blank == nil, let doc = pdf.document, let last = doc.page(at: count - 1) {
                 let empty = PDFPage()
                 empty.setBounds(last.bounds(for: .cropBox), for: .mediaBox); empty.rotation = last.rotation
-                doc.insert(empty, at: count); blank = empty
+                // It has to be there before the pages are dealt out into pairs.
+                pdf.document = nil; doc.insert(empty, at: count); blank = empty; pdf.document = doc
             } else if sheet.pages == 1, blank != nil { pdf.document?.removePage(at: count); blank = nil }
             pdf.displayMode = sheet.pages == 2 ? .twoUp : .singlePage
             pdf.autoScales = true

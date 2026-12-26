@@ -6,8 +6,8 @@ extension Font {
     /// One scale for everything. 14 is the floor: smaller letters slow a reader down.
     static let display = Font.book(35), title = Font.book(28), heading = Font.book(22, .semibold)
     static let text = Font.book(18), small = Font.book(16), fine = Font.book(14)
-    /// Labels that sit above things, in true small capitals. Give them `tracking(1.2)`, or use `Heading`.
-    static let label = Font.book(15).smallCaps()
+    /// Words that name what's beside or below them.
+    static let label = Font.book(16)
 }
 
 /// How a quotation is cut: a few words get large type and room, a long paragraph is set small and calm.
@@ -88,10 +88,10 @@ struct Heading: View {
     @Environment(Desk.self) private var desk
     let words: String
     init(_ words: String) { self.words = words }
-    var body: some View { Text(words).font(.label).tracking(1.2).foregroundStyle(desk.look.faint.color) }
+    var body: some View { Text(words).font(.label).foregroundStyle(desk.look.faint.color) }
 }
 
-/// One of a few words to choose from. The chosen one is in full ink over a printed rule.
+/// One of a few words to choose from. The chosen one stands, the others step back.
 struct Choice: View {
     @Environment(Desk.self) private var desk
     let words: String
@@ -100,7 +100,6 @@ struct Choice: View {
     var body: some View {
         Button { if !on { Feel.notch() }; action() } label: {
             Text(words).font(font).tracking(tracking).lineLimit(1).foregroundStyle(on ? desk.look.ink.color : desk.look.faint.color).fixedSize()
-                .padding(.bottom, 1).overlay(alignment: .bottom) { Rectangle().fill(desk.look.ink.color).frame(height: 0.75).scaleEffect(x: on ? 1 : 0, anchor: .leading) }
                 .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(Press()).animation(Motion.touch, value: on).accessibilityAddTraits(on ? .isSelected : [])
@@ -256,13 +255,24 @@ struct BookLine: View {
 }
 
 /// How things come and go: they're uncovered where they lie, from the fold outwards. Nothing slides and nothing is stacked.
-struct Unfold: ViewModifier, Animatable {
+struct Unfold: ViewModifier {
     var open: Double
     let from: Edge
-    var animatableData: Double { get { open } set { open = newValue } }
-    private var anchor: UnitPoint { switch from { case .leading: .leading; case .trailing: .trailing; case .top: .top; case .bottom: .bottom } }
-    func body(content: Content) -> some View {
-        content.mask { Rectangle().ignoresSafeArea().scaleEffect(x: from == .top || from == .bottom ? 1 : open, y: from == .top || from == .bottom ? open : 1, anchor: anchor) }
+    func body(content: Content) -> some View { content.clipShape(Part(open: open, from: from)) }
+    private struct Part: Shape {
+        var open: Double
+        let from: Edge
+        var animatableData: Double { get { open } set { open = newValue } }
+        func path(in r: CGRect) -> Path {
+            let w = r.width * open, h = r.height * open
+            let part = switch from {
+            case .leading: CGRect(x: r.minX, y: r.minY, width: w, height: r.height)
+            case .trailing: CGRect(x: r.maxX - w, y: r.minY, width: w, height: r.height)
+            case .top: CGRect(x: r.minX, y: r.minY, width: r.width, height: h)
+            case .bottom: CGRect(x: r.minX, y: r.maxY - h, width: r.width, height: h)
+            }
+            return Path(part)
+        }
     }
 }
 extension AnyTransition {
