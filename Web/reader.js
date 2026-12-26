@@ -580,7 +580,9 @@ function find(s, offset) {
 
 function range(s, start, end) {
   const r = document.createRange()
-  r.setStart(...find(s, start)); r.setEnd(...find(s, end))
+  // It ends after its last letter, not before the next one: WebKit would colour the whole of a line it only touched.
+  const [last, at] = find(s, Math.max(start, end - 1))
+  r.setStart(...find(s, start)); r.setEnd(last, end > start ? Math.min(at + 1, last.length ?? at) : at)
   return r
 }
 
@@ -1074,7 +1076,8 @@ document.addEventListener('touchstart', e => {
   if (held) return
   resting = setTimeout(() => {
     const w = wordAt(down.x, down.y)
-    if (!w) return
+    // It has to be on the words, not in the space beside them.
+    if (!w || ![...range(w.s, w.a, w.b).getClientRects()].some(b => down.x > b.left - 14 && down.x < b.right + 14 && down.y > b.top - 8 && down.y < b.bottom + 8)) return
     pen = w
     post('pen')
     draw(down.x, down.y)

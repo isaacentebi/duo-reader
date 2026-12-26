@@ -23,23 +23,12 @@ struct Panels: ViewModifier {
     @Bindable var reader: Reader
     @Binding var panel: ReaderScreen.Panel?
     @State private var search: Search?
-    @State private var tall = false
-
-    /// What the samples in the text settings are set with: the page you're on.
-    private var words: String {
-        let place = reader.item.place
-        guard reader.text.indices.contains(place.section) else { return "" }
-        let s = reader.text[place.section].text.utf16
-        let from = s.index(s.startIndex, offsetBy: min(place.offset, max(0, s.count - 900))), to = s.index(from, offsetBy: 2000, limitedBy: s.endIndex) ?? s.endIndex
-        // Running text only, not the headings above it.
-        return (String(s[from..<to]) ?? "").split(separator: "\n").filter { $0.count > 60 }.joined(separator: " ").split(whereSeparator: \.isWhitespace).prefix(120).joined(separator: " ")
-    }
 
     func body(content: Content) -> some View {
         content
             .over($panel, low: panel == .look ? 330 : nil) { which, spread, close in
                 switch which {
-                case .look: if words.isEmpty { LookPanel(page: spread, close: close) } else { LookPanel(words: words, page: spread, close: close) }
+                case .look: LookPanel(page: spread, close: close)
                 case .contents: ContentsPanel(reader: reader, search: search, page: spread, close: close)
                 }
             }
@@ -68,23 +57,24 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
     @Binding var item: Item?
     let low: Double?, gone: () -> Void
     @ViewBuilder let what: (Item, Bool, @escaping () -> Void) -> What
-    @State private var size = CGSize.zero
-    private var spread: Bool { width == .regular && size.width > size.height }
     private func close() { Reader.lowerKeyboard(); withAnimation(Motion.carry) { item = nil }; gone() }
 
     func body(content: Content) -> some View {
-        content
-            .overlay {
+        content.overlay {
+            GeometryReader { geo in
+                let e = geo.safeAreaInsets, size = CGSize(width: geo.size.width + e.leading + e.trailing, height: geo.size.height + e.top + e.bottom)
+                let spread = width == .regular && size.width > size.height, foot = low != nil && !spread
+                let part = CGSize(width: spread ? size.width / 2 : size.width, height: foot ? min(low! + e.bottom, size.height) : size.height)
                 ZStack(alignment: .bottomTrailing) {
                     if let item {
                         Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true)
-                        let part = low.flatMap { spread ? nil : CGSize(width: size.width, height: min($0, size.height)) } ?? CGSize(width: spread ? size.width / 2 : size.width, height: size.height)
-                        Uncover(from: low != nil && !spread ? .bottom : .leading, size: part, close: close) { what(item, spread, close) }.id(item.id)
+                        Uncover(from: foot ? .bottom : .leading, size: part, close: close) { what(item, spread, close) }.id(item.id)
                     }
                 }
-                .ignoresSafeArea(.container).animation(Motion.carry, value: item?.id)
+                .frame(width: size.width, height: size.height, alignment: .bottomTrailing).ignoresSafeArea()
             }
-            .onGeometryChange(for: CGSize.self) { let e = $0.safeAreaInsets; return CGSize(width: $0.size.width + e.leading + e.trailing, height: $0.size.height + e.top + e.bottom) } action: { size = $0 }
+            .animation(Motion.carry, value: item?.id)
+        }
     }
 }
 struct Shown: Identifiable { let id = 0 }

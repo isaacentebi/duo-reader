@@ -25,14 +25,14 @@ struct ContentsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                HStack(spacing: page ? Gap.room : Gap.step) { ForEach(Tab.allCases, id: \.self) { t in Choice(words: t.rawValue, on: tab == t, font: .label, tracking: 1.2) { tab = t; typing = t == .find } } }
+                HStack(spacing: page ? Gap.room : Gap.step) { ForEach(Tab.allCases, id: \.self) { t in Choice(words: t.rawValue, on: tab == t) { tab = t; typing = t == .find } } }
                 Spacer(minLength: Gap.near)
                 Act("Close", quiet: true, action: shut)
             }
             .clearOfCamera().padding(.horizontal, side)
             if tab == .find {
                 HStack(spacing: Gap.room) {
-                    TextField("", text: $search.words, prompt: Text("A word, or a phrase").font(.book(22, italic: true)).foregroundStyle(desk.look.faint.color))
+                    TextField("", text: $search.words, prompt: Text("A word, or a phrase").font(.book(22)).foregroundStyle(desk.look.faint.color))
                         .font(.book(22)).focused($typing).submitLabel(.return).autocorrectionDisabled().textInputAutocapitalization(.never).frame(minHeight: 56)
                     if search.asking {
                         if search.answered == search.words { Text(search.found.count == 1 ? "1 place" : "\(search.found.count.formatted()) places").font(.small).foregroundStyle(desk.look.faint.color).contentTransition(.numericText()).transition(.opacity) }
@@ -53,12 +53,11 @@ struct ContentsPanel: View {
             .frame(maxHeight: .infinity)
         }
         .animation(Motion.touch, value: tab)
-        .padding(.top, page ? 2 : Gap.room)
+        .padding(.top, 2)
         .frame(maxWidth: 620).frame(minWidth: 0, maxWidth: .infinity)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
-        .presentationBackground { Ground() }.presentationDragIndicator(.visible)
     }
-    private var side: Double { page ? Gap.page : Gap.wide }
+    private var side: Double { page ? 40 : 35 }
 }
 
 // MARK: The contents page
@@ -95,11 +94,6 @@ private struct Printed: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: Gap.hair) {
-                        Text(reader.item.title).font(.title).multilineTextAlignment(.center)
-                        if !reader.item.byline.isEmpty { Text(reader.item.byline).font(.book(18, italic: true)).multilineTextAlignment(.center) }
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, Gap.room).padding(.bottom, Gap.wide)
                     ForEach(rows) { row in
                         if row.id == opening { Color.clear.frame(height: Gap.room) }
                         switch row {
@@ -109,7 +103,7 @@ private struct Printed: View {
                                 .padding(.leading, indent).padding(.bottom, Gap.step)
                         }
                     }
-                    if rows.isEmpty { Text("This one has no chapters.").font(.book(18, italic: true)).foregroundStyle(desk.look.faint.color).frame(maxWidth: .infinity) }
+                    if rows.isEmpty { Text("This one has no chapters.").font(.book(18)).foregroundStyle(desk.look.faint.color).frame(maxWidth: .infinity) }
                 }
                 .padding(.horizontal, side).padding(.bottom, Gap.page)
             }
@@ -128,16 +122,15 @@ private struct Printed: View {
         let now = e.id == here, read = e.after <= here
         return Button { go(e.heading) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                if let n = e.number { Text(n.lowercased()).font(.book(18).smallCaps()).foregroundStyle(desk.look.faint.color).fixedSize().frame(width: e.column, alignment: .trailing).padding(.trailing, Gap.step) }
-                // The great divisions in small capitals, the lesser in italic, and chapters plain.
-                let name = !e.holds || e.number != nil ? Text(e.title) : e.depth == 0 ? Text(e.title).font(.book(17).smallCaps()).tracking(1.4) : Text(e.title).font(.book(18, italic: true))
+                if let n = e.number { Text(n).font(.text).foregroundStyle(desk.look.faint.color).fixedSize().frame(width: e.column, alignment: .trailing).padding(.trailing, Gap.step) }
+                let name = Text(e.title)
                 Text("\(name)\(Text(e.page.map { "\u{2003}\($0)" } ?? "").foregroundStyle(desk.look.faint.color))").font(.text).multilineTextAlignment(.leading).contentTransition(.opacity)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(read ? desk.look.faint.color : desk.look.ink.color)
             .padding(.leading, Double(e.depth) * Gap.room).padding(.vertical, 6)
             // Where you are: a stroke in the margin, as you might draw one yourself.
-            .overlay(alignment: .leading) { if now { Rectangle().fill(desk.look.ink.color).frame(width: 1.25).padding(.vertical, 7).offset(x: -14) } }
+            .overlay(alignment: .leading) { if now { Rectangle().fill(desk.look.ink.color).frame(width: 4).padding(.vertical, 7).offset(x: -16) } }
             .padding(.top, e.holds && e.id > 0 && e.id != opening ? Gap.room : 0)
             .contentShape(.rect)
         }
@@ -148,15 +141,14 @@ private struct Printed: View {
         let now = e.id == here, read = e.after <= here
         return Button { go(e.heading) } label: {
             Text(e.title).font(.text).foregroundStyle(read ? desk.look.faint.color : desk.look.ink.color).fixedSize()
-                .overlay(alignment: .bottom) { if now { Rectangle().fill(desk.look.ink.color).frame(height: 1.25).padding(.horizontal, -2) } }
+                .overlay(alignment: .bottom) { if now { Rectangle().fill(desk.look.ink.color).frame(height: 3).offset(y: 1) } }
                 .frame(minHeight: 36).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(Press()).accessibilityValue(now ? "You are here" : read ? "Read" : "")
     }
 
     private static let plain = UIFont(descriptor: .init(fontAttributes: [.family: "EB Garamond", .face: "Regular"]), size: 18 * Look.Face.garamond.scale)
-    private static let small = UIFont(descriptor: plain.fontDescriptor.addingAttributes([.featureSettings: [[UIFontDescriptor.FeatureKey.type: kLowerCaseType, .selector: kLowerCaseSmallCapsSelector]]]), size: plain.pointSize)
-    private static func width(_ s: String, caps: Bool = false) -> Double { (s as NSString).size(withAttributes: [.font: caps ? small : plain]).width.rounded(.up) }
+    private static func width(_ s: String) -> Double { (s as NSString).size(withAttributes: [.font: plain]).width.rounded(.up) }
 
     /// Turns a flat list of headings into a page.
     static func set(_ reader: Reader) -> [Row] {
@@ -187,7 +179,7 @@ private struct Printed: View {
         // Chapter numbers hang to the left of their titles, in a column as wide as the widest beside them.
         func column(_ from: Int) -> Double {
             var k = from, widest = 0.0
-            while k < entries.count, entries[k].depth >= entries[from].depth { if entries[k].depth == entries[from].depth, let n = entries[k].number { widest = max(widest, width(n.lowercased(), caps: true)) }; k += 1 }
+            while k < entries.count, entries[k].depth >= entries[from].depth { if entries[k].depth == entries[from].depth, let n = entries[k].number { widest = max(widest, width(n)) }; k += 1 }
             return widest
         }
         var rows: [Row] = [], run: [Entry] = [], columns: [Int: Double] = [:]
@@ -227,7 +219,7 @@ private struct Marked: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if marks.isEmpty {
-                    Text("Hold a word in the book, then drag to choose a passage. What you highlight is kept here.").font(.book(18, italic: true)).lineSpacing(4).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room)
+                    Text("Hold a word in the book, then drag to choose a passage. What you highlight is kept here.").font(.book(18)).lineSpacing(4).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room)
                 }
                 ForEach(marks) { m in
                     Button { go { await reader.pages.flash(.init(section: m.section, start: m.start, end: m.end, text: m.text)) } } label: { entry(m) }
@@ -249,7 +241,7 @@ private struct Marked: View {
         return VStack(alignment: .leading, spacing: Gap.hair) {
             Whence(reader.item.cited(.init(section: m.section, offset: m.start))).padding(.bottom, Gap.hair)
             Quoted(m.text, lines: 14)
-            if let words = m.thought.flatMap({ $0.isEmpty ? nil : $0 }) ?? asked { Text(words).font(.book(18, italic: true)).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading).padding(.top, Gap.hair) }
+            if let words = m.thought.flatMap({ $0.isEmpty ? nil : $0 }) ?? asked { Text(words).font(.book(18)).lineHeight(.exact(points: 25)).multilineTextAlignment(.leading).padding(.top, Gap.hair) }
         }
         .padding(.horizontal, side).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
     }
@@ -283,5 +275,5 @@ private struct Places: View {
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         .id(search.answered.first)
     }
-    private func note(_ s: String) -> some View { Text(s).font(.book(18, italic: true)).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room) }
+    private func note(_ s: String) -> some View { Text(s).font(.book(18)).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room) }
 }
