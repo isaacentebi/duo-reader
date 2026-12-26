@@ -253,8 +253,8 @@ private struct ExchangeView: View {
                             if why.contains("Settings") { Aside(words: "Settings", action: settings) }
                         }
                     }.padding(.top, a?.text.isEmpty == false ? Gap.step : 0)
-                } else if last, Accounts.shared.brain != nil {
-                    Wrapped(spacing: Gap.near) { ForEach(["Simpler", "An example", "Go deeper"].filter { $0 != q.text }, id: \.self) { idea in Aside(words: idea) { ask(idea) } } }
+                } else if last || companion.showing == exchange.id, Accounts.shared.brain != nil {
+                    Wrapped(spacing: Gap.near) { ForEach(["Simpler", "An example", "Go deeper"].filter { $0 != q.text }, id: \.self) { idea in Aside(words: idea) { last ? ask(idea) : companion.ask(idea, about: q.passage) } } }
                         .padding(.top, Gap.step).transition(.opacity.animation(Motion.settle.delay(0.4)))
                 }
             }

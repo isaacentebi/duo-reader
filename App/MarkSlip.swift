@@ -40,7 +40,7 @@ struct ChoiceBar: View {
     }
 }
 
-/// Touch a highlight and the same bar appears beside it, with your note.
+/// Touch a highlight and the same bar appears beside it, with what it was explained to mean and your note.
 struct MarkBar: View {
     @Environment(Desk.self) private var desk
     let reader: Reader, held: Reader.Held
@@ -49,8 +49,14 @@ struct MarkBar: View {
     @FocusState private var writing: Bool
 
     var body: some View {
-        let wide = noting || !thought.isEmpty
+        let said = reader.companion.said(about: passage), gist = said?.answer.map { Self.gist($0.text) } ?? "", wide = noting || !thought.isEmpty || !gist.characters.isEmpty
         VStack(alignment: .leading, spacing: 0) {
+            // Said once, it's here whenever you touch the words. The rest of the conversation is a touch away.
+            if !gist.characters.isEmpty {
+                Button { said.map(reader.companion.show); reader.open(about: held.at, passage) } label: {
+                    Text(gist).font(.small).lineHeight(.exact(points: 21)).lineLimit(9).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 19).padding(.top, 14).contentShape(.rect)
+                }.buttonStyle(Press()).accessibilityHint("Opens the conversation")
+            }
             if noting || !thought.isEmpty {
                 TextField("", text: $thought, prompt: Text("Your note").foregroundStyle(desk.look.paper.color.opacity(0.5)), axis: .vertical)
                     .font(.small).lineLimit(1...6).focused($writing).submitLabel(.done).tint(desk.look.paper.color).padding(.horizontal, 19).padding(.top, 14).padding(.bottom, 4).writes($writing)
@@ -77,6 +83,11 @@ struct MarkBar: View {
         .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
     }
     private var passage: Passage { held.mark.passage }
+    /// An answer as plain running words, without the lines it quotes from the page you're looking at.
+    private static func gist(_ answer: String) -> AttributedString {
+        let words = answer.split(separator: "\n").filter { !$0.hasPrefix(">") }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+        return (try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words)
+    }
     private func drop() { withAnimation(Motion.touch) { reader.held = nil } }
 }
 

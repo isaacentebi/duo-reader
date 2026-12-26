@@ -27,18 +27,21 @@ final class Stand: UIView {
         addSubview(page)
     }
     required init?(coder _: NSCoder) { nil }
-    private func fits(_ size: CGSize) -> Bool { abs(size.width - bounds.width) < 1 && abs(size.height - bounds.height) < 1 }
     override func layoutSubviews() {
         super.layoutSubviews()
         // Its new size at once too, or the page beside it shows at the edge while the phone is turning.
         if page.frame != bounds { UIView.performWithoutAnimation { page.frame = bounds; page.layoutIfNeeded() } }
-        if !fits(laid) { hide() }
+        look()
     }
-    /// At once, whatever else is being animated: turning the phone would have it fade.
-    func hide() { laid = .zero; page.layer.removeAllAnimations(); UIView.performWithoutAnimation { page.alpha = 0 } }
-    func show(on size: CGSize) {
-        guard fits(size) else { return }
-        laid = size
+    func show(on size: CGSize) { laid = size; look() }
+    func hide() { laid = .zero; look() }
+    /// Seen or not follows from the two sizes and nothing else. While you're away iOS tries the app on in other sizes for its
+    /// pictures and puts it back, and a page that had to be told to return would never hear of it.
+    private func look() {
+        let fits = abs(laid.width - bounds.width) < 1 && abs(laid.height - bounds.height) < 1
+        guard fits != (page.alpha > 0) else { return }
+        // Gone at once, whatever else is being animated: turning the phone would have it fade.
+        guard fits else { page.layer.removeAllAnimations(); return UIView.performWithoutAnimation { page.alpha = 0 } }
         UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) { self.page.alpha = 1 }
     }
 }
@@ -269,8 +272,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func pick(_ id: String, at spot: CGRect) {
         guard let mark = item.marks.first(where: { $0.id == id }) else { return }
-        // Words you asked about open what was said. Touch them again beside it, and there's everything else you can do.
-        if mark.talk, let said = companion.said(about: mark.passage), !talking || companion.showing != said.id { companion.show(said); return open(about: spot, mark.passage) }
         withAnimation(Motion.settle) { held = .init(mark: mark, at: spot) }
     }
     /// You've reached the end.
