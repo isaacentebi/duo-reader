@@ -1,5 +1,6 @@
 import PDFKit
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 
 nonisolated struct Item: Codable, Identifiable, Hashable {
@@ -88,7 +89,12 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? []
-        all = folders.compactMap { try? JSONDecoder().decode(Item.self, from: Data(contentsOf: $0.appending(path: "item.json"))) }
+        let books = Mutex(Array<Item?>(repeating: nil, count: folders.count))
+        DispatchQueue.concurrentPerform(iterations: folders.count) { i in
+            let item = try? JSONDecoder().decode(Item.self, from: Data(contentsOf: folders[i].appending(path: "item.json")))
+            books.withLock { $0[i] = item }
+        }
+        all = books.withLock { $0.compactMap { $0 } }
         arrange()
         Plates.shared.warm(items)
         measure()
@@ -111,8 +117,13 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     /// The same books, up to the last page turned. `all` hears about that only when a book is closed.
     @ObservationIgnored private var latest: [String: Item] = [:]
 
+    /// Opening a book and moving a bookmark leave the gallery alone.
+    @ObservationIgnored var marksChanged: (() -> Void)?
+
     func save(_ item: Item) {
-        if let i = all.firstIndex(where: { $0.id == item.id }) { all[i] = item } else { all.append(item) }
+        let i = all.firstIndex { $0.id == item.id }, old = i.map { all[$0] }
+        if let i { all[i] = item } else { all.append(item) }
+        if (old?.marks ?? []) != item.marks || (!item.marks.isEmpty && (old?.gone != item.gone || old?.contents != item.contents)) { marksChanged?() }
         arrange()
         keep(item)
     }
@@ -133,6 +144,10 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     func keep(_ item: Item) {
         latest[item.id] = item
         Self.disk.async { try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic) }
+    }
+
+    func index(_ text: [SectionText], for item: Item) {
+        Self.disk.async { try? JSONEncoder().encode(text).write(to: item.folder.appending(path: "text.json"), options: .atomic) }
     }
 
     /// Takes a book off the shelf. If you marked anything in it, the marks are kept.

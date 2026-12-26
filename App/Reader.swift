@@ -149,7 +149,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func indexed(_ sections: [String], contents: [Item.Heading]) {
         item.contents = contents
         text = sections.enumerated().map { i, s in SectionText(title: item.whereabouts(.init(section: i, offset: contents.first { $0.section == i }?.offset ?? 0)), text: s) }
-        try? JSONEncoder().encode(text).write(to: item.folder.appending(path: "text.json"), options: .atomic)
+        library.index(text, for: item)
         measure()
         library.save(record)
     }
