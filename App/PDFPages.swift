@@ -78,9 +78,12 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         turned = false
     }
 
+    private var picked: [PDFAnnotation] = []
     private var wait: Task<Void, Never>?
     @objc private func choosing() {
         wait?.cancel()
+        picked.forEach { $0.page?.removeAnnotation($0) }
+        picked = []
         withAnimation(Motion.touch) { reader?.chosen = nil }
         guard pdf.currentSelection?.string?.isEmpty == false, !flashing else { return }
         wait = Task {
@@ -111,7 +114,11 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         if chosen != nil { pdf.clearSelection() }
         defer {
             pdf.layoutIfNeeded()
-            if let chosen { pdf.setCurrentSelection(chosen, animate: false) }
+            if let chosen {
+                pdf.setCurrentSelection(chosen, animate: false)
+                // PDFKit restores the range without its handles. Show which words the bar acts on.
+                picked = draw(chosen, ink: look.select)
+            }
             Task { await reader?.settled(on: sheet.screen, holding: held) }
         }
         guard !placed || self.sheet.pages != sheet.pages, let doc = pdf.document, count > 0 else { return self.sheet = sheet }
@@ -152,10 +159,14 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         pdf.clearSelection(); flashing = false
     }
     private func draw(_ m: Item.Mark) -> [PDFAnnotation] {
-        guard let s = selection(m.section, m.start, m.end), let page = s.pages.first else { return [] }
-        return s.selectionsByLine().map { line in
-            let a = Stroke(bounds: line.bounds(for: page), forType: .stamp, withProperties: nil)
-            a.userName = m.id; a.line = m.shade == nil; a.ink = under(m.shade.map { look.marker($0) } ?? look.faint)
+        guard let s = selection(m.section, m.start, m.end) else { return [] }
+        return draw(s, ink: m.shade.map { look.marker($0) } ?? look.faint, id: m.id, line: m.shade == nil)
+    }
+    private func draw(_ s: PDFSelection, ink: Look.RGB, id: String? = nil, line: Bool = false) -> [PDFAnnotation] {
+        guard let page = s.pages.first else { return [] }
+        return s.selectionsByLine().map { part in
+            let a = Stroke(bounds: part.bounds(for: page), forType: .stamp, withProperties: nil)
+            a.userName = id; a.line = line; a.ink = under(ink)
             page.addAnnotation(a)
             return a
         }
