@@ -934,7 +934,7 @@ function linesOf(s, start, end) {
     r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
     for (const b of r.getClientRects()) {
       if (b.width < 1) continue
-      const y = b.top + b.height / 2 - f.top, k = `${Math.round((b.left - f.left) / wide - .3)}:${Math.round(y / 4)}`, had = lines.get(k)
+      const y = b.top + b.height / 2 - f.top, k = `${Math.floor((b.left - f.left + 2) / wide)}:${Math.round(y / 4)}`, had = lines.get(k)
       if (had) { had.l = Math.min(had.l, b.left - f.left); had.r = Math.max(had.r, b.right - f.left) } else lines.set(k, { y, l: b.left - f.left, r: b.right - f.left, h: b.height > L * 1.3 ? b.height : L })
     }
   }
@@ -1065,7 +1065,7 @@ document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return
   const m = marks.find(m => m.id === pressed), s = m && ready.get(m.section)
   if (s) {
-    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end).sort((a, b) => Math.round((a.l - b.l) / stride()) || a.y - b.y)
+    const f = s.flow.getBoundingClientRect(), l = linesOf(s, m.start, m.end)
     const near = (x, y) => Math.hypot(t.clientX - f.left - x, t.clientY - f.top - y) < 34
     const end = near(l.at(-1).r, l.at(-1).y), start = !end && near(l[0].l, l[0].y)
     // The end you didn't take stays where it is.

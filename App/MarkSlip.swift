@@ -12,13 +12,19 @@ struct MarkWords: View {
     @State private var tall = 200.0
     @FocusState private var writing: Bool
 
+    private var across: Bool { spread && held.at.minX < size.width / 2 && held.at.maxX > size.width / 2 }
+
     var body: some View {
         let half = size.width / 2, right = spread && held.at.midX < half
         // Closed, the words stand just under the passage, or just over it when it's near the foot.
         let under = held.at.maxY + 6, over = held.at.minY - 6 - tall, room = size.height - keyboard
         let top = under + tall < room - 12 ? under : over > 12 ? over : max(12, room - tall - 12)
         ZStack(alignment: .topLeading) {
-            if spread {
+            if across {
+                words.padding(.horizontal, sheet.left).padding(.vertical, Gap.near)
+                    .frame(width: half, alignment: .leading).background(desk.look.paper.color)
+                    .offset(y: sheet.top - Gap.near)
+            } else if spread {
                 desk.look.paper.color.opacity(0.94).frame(width: half).contentShape(.rect).onTapGesture(perform: drop).offset(x: right ? half : 0)
                 words.padding(.horizontal, sheet.left).frame(width: half, alignment: .leading).frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, max(sheet.top - 8, min(held.at.minY - 8, room - tall - 24))).offset(x: right ? half : 0)
@@ -46,7 +52,7 @@ struct MarkWords: View {
                     .onChange(of: writing) { withAnimation(Motion.touch) { noting = writing } }
             }
             if !noting {
-                let lay = spread ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(Wrapped(spacing: 26))
+                let lay = spread && !across ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(Wrapped(spacing: 26))
                 lay {
                     Say("Explain") { reader.act(.explain, on: passage) }
                     Say("Ask") { reader.act(.ask, on: passage) }
