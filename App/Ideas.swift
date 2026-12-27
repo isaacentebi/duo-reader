@@ -1,0 +1,162 @@
+import SwiftUI
+import UserNotifications
+
+/// One file per thought. Dictating another sentence never rewrites the rest of the notebook.
+nonisolated struct Idea: Codable, Identifiable {
+    var id = UUID().uuidString, date = Date.now
+    let paper, title: String, link: URL?, passage: Passage
+    var image: URL?
+    var words = "", insight = "", moves: [String] = [], plans: [String: String] = [:]
+    var ties: [String: String] = [:], reminder: Date?
+    var place: Item.Place { .init(section: passage.section, offset: passage.start) }
+    var source: String { "\(title)\n\(link?.absoluteString ?? "")\n\(passage.text)" }
+    var empty: Bool { words.allSatisfy(\.isWhitespace) }
+
+    static let folder = URL.applicationSupportDirectory.appending(path: "Ideas")
+    private static let disk = DispatchQueue(label: "ideas")
+    func keep() {
+        Self.disk.async {
+            let url = Self.folder.appending(path: id + ".json")
+            if empty { try? FileManager.default.removeItem(at: url); return }
+            do {
+                try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+                try JSONEncoder().encode(self).write(to: url, options: .atomic)
+            } catch { print("Could not keep idea: \(error.localizedDescription)") }
+        }
+    }
+}
+
+@Observable final class Notebook: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Notebook()
+    var entries: [Entry] = []
+    var reveal: String?
+
+    override init() {
+        super.init()
+        UNUserNotificationCenter.current().delegate = self
+        let files = (try? FileManager.default.contentsOfDirectory(at: Idea.folder, includingPropertiesForKeys: nil)) ?? []
+        entries = files.compactMap { url -> Idea? in
+            try? JSONDecoder().decode(Idea.self, from: Data(contentsOf: url))
+        }.sorted { $0.date > $1.date }.map { Entry($0) }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.identifier
+        await MainActor.run { self.reveal = id }
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list] }
+
+    func entry(_ id: String) -> Entry? { entries.first { $0.id == id } }
+}
+
+@Observable final class Entry: Identifiable {
+    let id: String
+    private(set) var idea: Idea
+    var move: String?
+    private(set) var writing = false
+    private(set) var failed = false
+    private(set) var draft = ""
+    private var work: Task<Void, Never>?
+
+    init(_ idea: Idea) { self.idea = idea; id = idea.id }
+
+    func write(_ words: String) {
+        guard words != idea.words else { return }
+        work?.cancel()
+        writing = false; failed = false; draft = ""
+        if idea.reminder != nil { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
+        let was = idea.empty
+        idea.words = words; idea.insight = ""; idea.moves = []; idea.ties = [:]; idea.plans = [:]; idea.reminder = nil
+        if was != idea.empty {
+            if was { Notebook.shared.entries.insert(self, at: 0) }
+            else { Notebook.shared.entries.removeAll { $0.id == id } }
+        }
+        idea.keep()
+    }
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    func think(in library: Library, plan: String? = nil) {
+        guard !idea.empty, !writing, plan.map({ idea.plans[$0] == nil }) ?? idea.insight.isEmpty else { return }
+        guard let brain = Accounts.shared.brain else { failed = true; return }
+        writing = true; failed = false; draft = ""
+        let others = Notebook.shared.entries.filter { $0.id != id }.map(\.idea)
+        let papers = library.items.filter { $0.shelf == .papers && $0.id != idea.paper }
+        work = Task {
+            let input = Self.context(idea, others, papers, plan)
+            var talk = [brain.you(input)]
+            do {
+                try await brain.answer(&talk, system: plan == nil ? Self.reply : Self.brief, tools: [], book: id) { piece in
+                    if !Task.isCancelled { self.draft += piece }
+                } doing: { _ in }
+                guard !Task.isCancelled else { return }
+                if let plan {
+                    if !draft.isEmpty { idea.plans[plan] = draft }
+                    failed = draft.isEmpty
+                } else {
+                    let answer = Answer(draft)
+                    idea.insight = answer.insight; idea.moves = answer.moves
+                    for (n, why) in answer.ties where others.indices.contains(n) {
+                        idea.ties[others[n].id] = why
+                    }
+                    failed = idea.insight.isEmpty || idea.moves.isEmpty
+                    if let date = Self.clock.date(from: answer.when), date > .now { await remind(date) }
+                }
+                guard !Task.isCancelled else { return }
+                idea.keep()
+            } catch { if Task.isCancelled { return }; failed = true }
+            writing = false
+        }
+    }
+
+    private func remind(_ date: Date) async {
+        let center = UNUserNotificationCenter.current()
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true, !Task.isCancelled else { return }
+        let note = UNMutableNotificationContent()
+        note.title = idea.title; note.body = idea.words; note.sound = .default
+        let at = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        do {
+            try await center.add(.init(identifier: id, content: note, trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: false)))
+            if !Task.isCancelled { idea.reminder = date }
+        } catch { return }
+    }
+
+    struct Answer {
+        var insight = "", when = "", moves: [String] = [], ties: [Int: String] = [:]
+        init(_ text: String) {
+            for row in text.split(whereSeparator: \.isNewline) {
+                let line = row.trimmingCharacters(in: .whitespaces), rest = line.dropFirst().trimmingCharacters(in: .whitespaces)
+                switch line.first {
+                case ">": if !rest.isEmpty { moves.append(rest) }
+                case "!": when = rest
+                case "@":
+                    let digits = rest.prefix(while: \.isNumber)
+                    if let n = Int(digits) { ties[n - 1] = String(rest.dropFirst(digits.count).drop(while: { $0 == ":" || $0.isWhitespace })) }
+                default: insight += (insight.isEmpty ? "" : " ") + line
+                }
+            }
+        }
+    }
+
+    private static func context(_ idea: Idea, _ others: [Idea], _ papers: [Item], _ plan: String?) -> String {
+        var text = "Paper: \(idea.title)\nSource: \(idea.passage.text)\nMy idea: \(idea.words)"
+        if let plan { return text + "\nObservation: \(idea.insight)\nTest: \(plan)" }
+        text += "\nLocal time: \(clock.string(from: .now))\nEarlier ideas:"
+        for (i, other) in others.enumerated() { text += "\n\(i + 1). \(other.title) — \(other.words)" }
+        text += "\nOther papers: " + papers.map(\.title).joined(separator: " • ")
+        return text
+    }
+
+    private static let reply = """
+    You are a research partner. Answer the reader’s idea in light of this paper. First a short insight, then one to three concrete things they can try today. Be specific about data, controls and what to measure. Use plain text, one line per thought. Start each action with >. If an earlier idea is useful, add a line beginning @ followed by its number and explain the connection. If a reminder was requested, finish with !YYYY-MM-DD HH:mm in local time, default 09:00.
+    """
+
+    private static let brief = """
+    Write a self-contained implementation brief for the selected test, ready for a coding agent to execute today.
+    Start with the smallest informative comparison. Specify data, splits, matched controls, steps, measurements, what would refute the idea, and what would still be unknown. End with a compact runnable starter or a precise procedure if code makes no sense. State dependencies, check shapes and units. Distinguish proposed choices from reported facts. Never invent results, costs, citations or access to files. Use concise Markdown, short headings and fenced code. Write in the reader’s language.
+    """
+}
