@@ -9,6 +9,7 @@ struct IdeaView: View {
     let close: () -> Void
     @FocusState private var pen: Bool
     @State private var full = false
+    @State private var at = ScrollPosition(edge: .top)
     @State private var copied = false
     @State private var related: Entry?
     private var idea: Idea { entry.idea }
@@ -37,7 +38,11 @@ struct IdeaView: View {
                         HStack(alignment: .top, spacing: 8) {
                             TextField("What if…", text: Binding { idea.words } set: { entry.write($0) }, axis: .vertical)
                                 .font(.ui(20, .medium)).lineSpacing(3).focused($pen).writes($pen).padding(.top, 8)
-                                .onAppear { if start && idea.empty { pen = true } }
+                                .task {
+                                    // A figure flying back to its page can hold the keyboard off for a moment. It's asked for until it's there.
+                                    guard start, idea.empty else { return }
+                                    for _ in 0..<12 where !pen { pen = true; try? await Task.sleep(for: .milliseconds(80)) }
+                                }
                             if idea.moves.isEmpty && !entry.writing && !entry.failed {
                                 Button(action: send) {
                                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44)
@@ -56,8 +61,11 @@ struct IdeaView: View {
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) { content() }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Gap.side).padding(.bottom, Gap.page)
-        }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Gap.side).padding(.bottom, pen ? Gap.near : Gap.page)
+        }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden).scrollPosition($at)
+            // The line you're writing stays above the keyboard, however tall what you're writing about is. It's the last thing there.
+            .onChange(of: idea.words) { if pen { at.scrollTo(edge: .bottom) } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if pen { withAnimation(Motion.touch) { at.scrollTo(edge: .bottom) } } }
     }
 
     private var source: some View {
