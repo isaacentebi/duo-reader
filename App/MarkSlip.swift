@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 /// The one small bar: dark, flat, and next to what it's about.
 private struct Bar: ViewModifier {
@@ -54,21 +55,61 @@ struct ChoiceBar: View {
 private struct WhoLines: View {
     @Environment(Desk.self) private var desk
     let reader: Reader, name: String
+    var ask: (() -> Void)?
     var body: some View {
+        let art = reader.whisper.illustration
+        HStack(spacing: 13) {
+            if let art { Portrait(reader: reader, art: art).id(art.image) }
+            if let ask {
+                Button(action: ask) { words(art != nil).contentShape(.rect) }
+                    .buttonStyle(Press()).accessibilityHint("Ask more in the conversation")
+            } else { words(art != nil) }
+        }
+    }
+    private func words(_ illustrated: Bool) -> some View {
         let said = reader.whisper.said
-        VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: 3) {
             Text(name).font(.ui(15, .semibold)).lineLimit(1)
-            Text(said).font(.small).lineHeight(.exact(points: 21)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 63, alignment: .topLeading)
-                .overlay(alignment: .topLeading) { if said.isEmpty { Dots(ink: desk.look.paper).frame(height: 21).transition(.opacity) } }
+            let text = Text(said).font(.small).lineHeight(.exact(points: 21)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .vertical) {
+                text
+                ScrollView { text }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: illustrated ? 84 : 63, alignment: .topLeading)
+            .overlay(alignment: .topLeading) { if said.isEmpty { Dots(ink: desk.look.paper).frame(height: 21).transition(.opacity) } }
         }
     }
 }
+
+private struct Portrait: View {
+    let reader: Reader, art: Illustration
+    @State private var image: UIImage?
+    var body: some View {
+        let key = SHA256.hash(data: Data(art.image.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        let file = reader.item.folder.appending(path: "portrait-\(key)")
+        GeometryReader { geometry in
+            if let image {
+                Button {
+                    reader.picture = .init(id: file, from: geometry.frame(in: .global), credit: art.credit)
+                } label: {
+                    Image(uiImage: image).resizable().scaledToFill().frame(width: 82, height: 104).clipped()
+                }.buttonStyle(Press()).accessibilityLabel("Enlarge picture from \(art.credit)")
+            }
+        }
+        .frame(width: 82, height: 104).background(.primary.opacity(0.07)).clipShape(.rect(cornerRadius: 10))
+        .task {
+            guard let data = try? await art.fetch(to: file), let picture = UIImage(data: data) else { return }
+            image = await picture.byPreparingForDisplay()
+        }
+    }
+}
+
 /// Touch a name and it's said beside it. Touch that to ask more.
 struct WhoBar: View {
     let reader: Reader, held: Reader.Held, name: Passage
     var body: some View {
-        Button { reader.act(.ask, on: held.mark.passage) } label: { WhoLines(reader: reader, name: name.text).padding(.horizontal, 19).padding(.vertical, 14).frame(width: 390).contentShape(.rect) }
-            .buttonStyle(Press()).modifier(Bar()).accessibilityHint("Ask more in the conversation")
+        WhoLines(reader: reader, name: name.text) { reader.act(.ask, on: held.mark.passage) }
+            .padding(.horizontal, 19).padding(.vertical, 14).frame(width: 390).modifier(Bar())
     }
 }
 
