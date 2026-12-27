@@ -374,7 +374,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func act(_ ask: Ask, on passage: Passage, at spot: CGRect? = nil) {
         switch ask {
-        case .idea: jot(passage, at: spot ?? held?.at)
+        case .idea: jot(passage, at: spot ?? held?.at, paragraph: paragraph(around: passage))
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
@@ -394,10 +394,24 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
     }
 
-    func jot(_ passage: Passage, at spot: CGRect?, image: URL? = nil) {
+    /// A few chosen words need their sentence. Keep just the paragraph they belong to,
+    /// with the exact selection marked, even if the paper is later taken off the shelf.
+    private func paragraph(around passage: Passage) -> String? {
+        guard text.indices.contains(passage.section), !passage.text.contains(where: \.isNewline) else { return nil }
+        let all = text[passage.section].text as NSString
+        guard passage.start >= 0, passage.start < passage.end, passage.end <= all.length else { return nil }
+        let range = NSRange(location: passage.start, length: passage.end - passage.start)
+        guard all.substring(with: range) == passage.text else { return nil }
+        let part = all.paragraphRange(for: range)
+        return all.substring(with: NSRange(location: part.location, length: passage.start - part.location))
+            + "<<" + passage.text + ">>"
+            + all.substring(with: NSRange(location: passage.end, length: NSMaxRange(part) - passage.end))
+    }
+
+    func jot(_ passage: Passage, at spot: CGRect?, image: URL? = nil, paragraph: String? = nil) {
         chrome = false; held = nil; chosen = nil; object = nil
         about = spot
-        idea = Entry(Idea(paper: item.id, title: item.title, link: item.link, passage: passage, image: image))
+        idea = Entry(Idea(paper: item.id, title: item.title, link: item.link, passage: passage, image: image, paragraph: paragraph))
     }
 
     func open(about spot: CGRect? = nil, _ words: Passage? = nil) {

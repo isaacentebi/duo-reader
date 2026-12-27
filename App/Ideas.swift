@@ -5,7 +5,7 @@ import UserNotifications
 nonisolated struct Idea: Codable, Identifiable {
     var id = UUID().uuidString, date = Date.now
     let paper, title: String, link: URL?, passage: Passage
-    var image: URL?
+    var image: URL?, paragraph: String?
     var words = "", insight = "", moves: [String] = [], plans: [String: String] = [:]
     var ties: [String: String] = [:], reminder: Date?
     var place: Item.Place { .init(section: passage.section, offset: passage.start) }
@@ -165,7 +165,7 @@ nonisolated struct Idea: Codable, Identifiable {
     }
 
     private static func context(_ idea: Idea, _ others: [Idea], _ papers: [Item], _ plan: String?) -> String {
-        var text = "Paper: \(idea.title)\nSource: \(idea.passage.text)\nMy idea: \(idea.words)"
+        var text = "Paper: \(idea.title)\nSource: \(idea.paragraph ?? idea.passage.text)\nMy idea: \(idea.words)"
         if let plan { return text + "\nObservation: \(idea.insight)\nTest: \(plan)" }
         text += "\nLocal time: \(clock.string(from: .now))\nEarlier ideas:"
         for (i, other) in others.enumerated() { text += "\n\(i + 1). \(other.title) — \(other.words)" }
