@@ -67,7 +67,13 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard let reader, pdf.currentSelection == nil else { return }
         let p = g.location(in: pdf), x = p.x / pdf.bounds.width
         if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.pick(id, at: pdf.convert(hit.bounds, from: page)) }
-        if !reader.chrome, reader.held == nil, let page = pdf.page(for: p, nearest: false), let word = page.selectionForWord(at: pdf.convert(p, to: page)), people.contains(word.string ?? ""), let who = passage(word) { return reader.meet(who, at: pdf.convert(word.bounds(for: page), from: page)) }
+        if let page = pdf.page(for: p, nearest: false), let doc = pdf.document {
+            let at = page.characterIndex(at: pdf.convert(p, to: page))
+            if at != NSNotFound, let name = reader.whisper.name(at: at, in: doc.index(for: page)), let s = selection(name.section, name.start, name.end) {
+                let spot = pdf.convert(s.bounds(for: page), from: page)
+                if spot.insetBy(dx: -3, dy: -2).contains(p) { return reader.meet(name, at: spot) }
+            }
+        }
         if reader.chrome || reader.held != nil || p.y < pdf.bounds.height * 0.15 { reader.touched() }
         else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
@@ -113,8 +119,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate {
         guard (0..<count).contains(i), r.location != NSNotFound, last.location != NSNotFound else { return nil }
         return Passage(section: i, start: r.location, end: last.upperBound, text: text)
     }
-    private var people: Set<String> = []
-    func greet(_ people: Set<String>) { self.people = people }
+    func greet(_: [[Names.Spot]]) {}
 
     func arrange(_ look: Look, _ sheet: Sheet) {
         tint.backgroundColor = UIColor((look.night ? look.ink : look.paper).color)

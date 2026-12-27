@@ -555,7 +555,9 @@ function pour({ p, lines, indent, em, drop, items }, r) {
   const boxes = []
   for (let k = lines.length - 1; k >= 0; k--) {
     const start = lines[k - 1], line = lines[k], box = document.createElement('span')
-    box.className = 'l' + (line.hyphen ? ' hy' : '') + (k === lines.length - 1 ? ' end' : '') + (k === 0 ? ' top' : '')
+    // A line with too little in it to reach the edge isn't pulled apart to get there. It ends where it ends.
+    const short = k < lines.length - 1 && line.ratio > 3
+    box.className = 'l' + (line.hyphen ? ' hy' : '') + (k === lines.length - 1 || short ? ' end' : '') + (k === 0 ? ' top' : '')
     if (!start) r.setStart(p, 0)
     else if (start.cut) r.setStart(items[start.next].node, start.cut)
     else { const t = items[start.next]; t.node.nodeType === 3 ? r.setStart(t.node, t.from) : r.setStartBefore(t.node) }
@@ -567,8 +569,8 @@ function pour({ p, lines, indent, em, drop, items }, r) {
     // Letters take a small share of the slack, never enough to see; word spaces take the rest.
     const most = em * (line.spare > 0 ? .006 : .003), share = k === lines.length - 1 && line.spare > 0 ? 0 : Math.max(-most, Math.min(most, line.spare * .3 / Math.max(1, letters)))
     if (share) box.style.letterSpacing = `${share.toFixed(3)}px`
-    const rest = k === lines.length - 1 && line.spare > 0 ? given : line.spare + given - share * letters
-    if (spaces && (rest < 0 || k === lines.length - 1)) box.style.wordSpacing = `${(rest / spaces - (rest < 0 ? .03 : 0)).toFixed(3)}px`
+    const rest = k === lines.length - 1 && line.spare > 0 ? given : line.spare * (short ? 1.4 / line.ratio : 1) + given - share * letters
+    if (spaces && (rest < 0 || short || k === lines.length - 1)) box.style.wordSpacing = `${(rest / spaces - (rest < 0 ? .03 : 0)).toFixed(3)}px`
     if (line.left) box.style.marginLeft = `${-line.left.toFixed(2)}px`
     if (line.b.hang) box.style.marginRight = `${-line.b.hang.toFixed(2)}px`
     if (k === 0 && indent) box.style.textIndent = `${indent}px`
@@ -830,7 +832,7 @@ const type = font => Promise.all([`400 18px ${font}`, `italic 400 18px ${font}`]
 
 F.open = async (b, place, look, m) => {
   await type(look.vars['--font'])
-  book = b; marks = m
+  book = b; marks = m; names = []
   stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear(); placed.clear()
   style(look)
   shape = mould(look)
@@ -1001,9 +1003,11 @@ function strokes(s, m) {
     const b = h.line.getClientRects()[0], l = b && lines.find(l => Math.abs(l.y - (b.top + b.height / 2 - f.top)) < l.h / 2 && l.r > b.left - f.left && l.l < b.right - f.left)
     if (l) l.r = Math.max(l.r, b.right - f.left)
   }
+  // When the lines stand far apart a marker is still only as broad as the words are tall.
+  const broad = parseFloat(root.style.getPropertyValue('--size')) * 1.35
   const began = drawn.get(key(m)), since = began === undefined ? SWEEP : performance.now() - began, each = SWEEP / lines.length
-  return lines.map(({ y, l, r, h }, n) => {
-    const left = Math.floor((l + 8) / wide) * wide, box = document.createElement('mark')
+  return lines.map(({ y, l, r, h: line }, n) => {
+    const h = Math.abs(line - parseFloat(root.style.getPropertyValue('--line'))) < 1 ? Math.min(line, broad) : line, left = Math.floor((l + 8) / wide) * wide, box = document.createElement('mark')
     if (justify && Math.abs(l - left) < 9) l = left
     if (justify && Math.abs(r - left - w) < 9) r = left + w + 3
     box.style.cssText = `left:${l - 2}px;width:${r - l + 4}px;top:${y - h / 2 + 1 + low}px;height:${h - 2}px;background:var(--${m.hue})`
@@ -1142,6 +1146,9 @@ document.addEventListener('selectionchange', () => {
   if (on) choosing = setTimeout(() => {
     const s = ready.get(here.section), m = s && picked(s), at = m && box(s, m)
     if (!at) return
+    // iOS stops at a hyphen. A name is taken whole.
+    const all = names[s.i] ?? [], k = all.findIndex((_, k) => !(k % 2) && all[k] <= m.start && all[k + 1] >= m.end)
+    if (k >= 0 && all[k + 1] - all[k] > m.end - m.start) return choose({ start: all[k], end: all[k + 1] })
     const now = sel.getRangeAt(0), seen = r => r.right > 0 && r.left < innerWidth
     if ([...now.getClientRects()].some(b => b.width && !seen(b))) { const r = range(s, m.start, m.end); sel.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset) }
     post('chosen', { ...at, ...m, section: s.i })
@@ -1153,23 +1160,18 @@ document.addEventListener('copy', async e => {
   post('copy', { text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
 })
 
-// The name under a finger, all of it: Katerina Ivanovna is one person.
-let people = new Set()
-F.greet = names => { people = new Set(names) }
+// Where the names are that answer when they're touched: for each chapter, beginning and end by turns.
+let names = []
+F.greet = places => { names = JSON.parse(places) }
 function whose(s, x, y) {
-  const at = people.size && document.caretRangeFromPoint(x, y)
-  if (!at || at.startContainer.nodeType !== 3 || !s.flow.contains(at.startContainer)) return null
-  const text = words(s), letter = i => /\p{L}/u.test(text[i] ?? '')
-  let start = offsetOf(s, at.startContainer, at.startOffset)
-  if (!letter(start)) start--
-  if (!letter(start)) return null
-  const word = i => { let a = i, b = i; while (letter(a - 1)) a--; while (letter(b)) b++; return people.has(text.slice(a, b)) ? [a, b] : null }
-  let [a, b] = word(start) ?? [], more
-  if (a === undefined) return null
-  while (text[a - 1] === ' ' && letter(a - 2) && (more = word(a - 2))) a = more[0]
-  while (text[b] === ' ' && letter(b + 1) && (more = word(b + 1))) b = more[1]
+  const all = names[s.i], at = all?.length && document.caretRangeFromPoint(x, y)
+  if (!at || !s.flow.contains(at.startContainer)) return null
+  const o = offsetOf(s, at.startContainer, at.startOffset)
+  let lo = 0, hi = all.length / 2
+  while (lo < hi) { const mid = (lo + hi) >> 1; all[mid * 2 + 1] < o ? lo = mid + 1 : hi = mid }
+  const start = all[lo * 2], end = all[lo * 2 + 1]
   // On the name itself. Beside it, the page still turns.
-  return [...range(s, a, b).getClientRects()].some(r => x > r.left - 3 && x < r.right + 3 && y > r.top && y < r.bottom) ? { start: a, end: b, text: text.slice(a, b) } : null
+  return start <= o && [...range(s, start, end).getClientRects()].some(r => x > r.left - 3 && x < r.right + 3 && y > r.top && y < r.bottom) ? { start, end, text: words(s).slice(start, end) } : null
 }
 
 // What a link points at, without setting the pages it's on. The part it was in last is kept, since references mostly share one.
@@ -1214,7 +1216,7 @@ document.addEventListener('click', async e => {
     const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
     if (m) return post('mark', { id: m.id, ...box(s, m) })
   }
-  const who = !held && whose(s, e.clientX, e.clientY)
+  const who = whose(s, e.clientX, e.clientY)
   if (who) return post('name', { ...who, section: s.i, ...box(s, who) })
   // Kindle's map: the top opens the controls, the left edge goes back, everywhere else goes on.
   if (held || e.clientY / innerHeight < .15) return post('tap')

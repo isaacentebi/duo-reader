@@ -4,7 +4,6 @@ import SwiftUI
 struct LookPanel: View {
     @Environment(Desk.self) private var desk
     let close: () -> Void
-    private static let start = Look()
 
     var body: some View {
         @Bindable var desk = desk
@@ -13,6 +12,7 @@ struct LookPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Gap.step) {
                     HStack(spacing: 10) { ForEach(Look.Stock.allCases, id: \.self) { Swatch(stock: $0) } }
+                    // The shape of the page, all in one place, and in sight on the closed phone too.
                     group {
                         HStack(spacing: Gap.step) {
                             step("Smaller", "textformat.size.smaller", -1)
@@ -20,21 +20,21 @@ struct LookPanel: View {
                             step("Larger", "textformat.size.larger", 1)
                         }.frame(height: 48)
                         Rule()
+                        Steps(name: "Line spacing", steps: Look.leads, at: $desk.look.lead) { Lines(gap: 2.2 + Double($0) * 1.15) }
+                        Rule()
+                        Steps(name: "Margins", steps: Look.margins, at: $desk.look.margin) { Page(side: 2.5 + Double($0) * 2.6) }
+                    }
+                    faces
+                    group {
                         HStack(spacing: Gap.step) {
                             face("sun.min")
                             Slider(value: Binding { desk.look.light ?? UIScreen.main.brightness } set: { desk.look.light = $0 }, in: 0.05...1).accessibilityLabel("Brightness")
                             face("sun.max")
                         }.frame(height: 48)
-                    }
-                    faces
-                    group {
-                        line("Warmth", desk.look.warmth, 0) { Slider(value: $desk.look.warmth, in: 0...1) }
                         Rule()
-                        if desk.look.face.light != nil { line("Weight", desk.look.boldness, Self.start.boldness) { Slider(value: $desk.look.boldness, in: 0...1, step: 0.25) }; Rule() }
-                        line("Line spacing", desk.look.lead, Self.start.lead) { Slider(value: $desk.look.lead, in: 1.2...1.9, step: 0.05) }
+                        line("Warmth") { Slider(value: $desk.look.warmth, in: 0...1) }
                         Rule()
-                        line("Margins", desk.look.margin, Self.start.margin) { Slider(value: $desk.look.margin, in: 0.5...2.5, step: 0.25) }
-                        Rule()
+                        if desk.look.face.light != nil { line("Weight") { Slider(value: $desk.look.boldness, in: 0...1, step: 0.25) }; Rule() }
                         Toggle("Even right edge", isOn: $desk.look.justify).font(.text).tint(desk.look.ink.color).frame(height: 48)
                         if desk.look.light != nil { Rule(); Toggle("Follow the iPhone’s brightness", isOn: Binding { desk.look.light == nil } set: { if $0 { desk.look.light = nil } }).font(.text).tint(desk.look.ink.color).frame(height: 48) }
                     }
@@ -53,7 +53,7 @@ struct LookPanel: View {
     private func step(_ name: String, _ symbol: String, _ by: Double) -> some View {
         Button { let to = min(34, max(13, desk.look.size + by)); if to != desk.look.size { desk.look.size = to; Feel.notch() } } label: { face(symbol).frame(height: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityLabel(name)
     }
-    private func line(_ name: String, _ value: Double, _ home: Double, @ViewBuilder _ what: () -> some View) -> some View {
+    private func line(_ name: String, @ViewBuilder _ what: () -> some View) -> some View {
         HStack(spacing: Gap.step) { Text(name).font(.text).frame(width: 106, alignment: .leading); what() }.frame(height: 48)
     }
 
@@ -74,6 +74,38 @@ struct LookPanel: View {
             .scrollIndicators(.hidden).padding(.horizontal, -Gap.side).onAppear { scroll.scrollTo(desk.look.face, anchor: .center) }
         }
     }
+}
+
+/// A few ways to set something, each drawn as it will look. The one with a point under it is best for most eyes.
+private struct Steps<Drawing: View>: View {
+    @Environment(Desk.self) private var desk
+    let name: String, steps: [Double]
+    @Binding var at: Double
+    @ViewBuilder let drawing: (Int) -> Drawing
+    var body: some View {
+        let now = steps.indices.min { abs(steps[$0] - at) < abs(steps[$1] - at) }
+        HStack(spacing: 0) {
+            Text(name).font(.text).frame(width: 106, alignment: .leading)
+            ForEach(steps.indices, id: \.self) { n in
+                Button { if now != n { Feel.notch(); at = steps[n] } } label: {
+                    drawing(n).foregroundStyle(now == n ? desk.look.ink.color : desk.look.faint.color.opacity(0.75)).frame(maxWidth: .infinity).frame(height: 36)
+                        .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(desk.look.sheet.color).shadow(color: .black.opacity(0.12), radius: 3, y: 1).opacity(now == n ? 1 : 0) }
+                        .overlay(alignment: .bottom) { Circle().fill(desk.look.ink.color).frame(width: 3.5, height: 3.5).offset(y: 5.5).opacity(n == steps.count / 2 ? 0.55 : 0) }
+                        .frame(height: 52).contentShape(.rect)
+                }
+                .buttonStyle(Press()).accessibilityLabel("\(name), \(n + 1) of \(steps.count)\(n == steps.count / 2 ? ", best for most" : "")").accessibilityAddTraits(now == n ? .isSelected : [])
+            }
+        }
+        .animation(Motion.touch, value: now)
+    }
+}
+private struct Lines: View {
+    let gap: Double
+    var body: some View { VStack(spacing: gap) { ForEach(0..<4, id: \.self) { _ in Capsule().frame(width: 20, height: 1.5) } } }
+}
+private struct Page: View {
+    let side: Double
+    var body: some View { VStack(spacing: 2.5) { ForEach(0..<4, id: \.self) { _ in Capsule().frame(height: 1.5) } }.padding(.horizontal, side).frame(width: 20, height: 25).overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(lineWidth: 1.2) } }
 }
 
 /// Goes round the one you've chosen.

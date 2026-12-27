@@ -42,6 +42,8 @@ nonisolated struct Look: Codable, Equatable {
     var lead = 1.4
     var margin = 1.0
     var justify = true
+    /// Steps to choose from, the best for most eyes in the middle.
+    static let leads = [1.25, 1.4, 1.55, 1.7, 1.9], margins = [0.7, 1, 1.5]
 
     struct RGB: Equatable { var r, g, b: Double
         var color: Color { Color(red: r / 255, green: g / 255, blue: b / 255) }

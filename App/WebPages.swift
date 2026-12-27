@@ -291,7 +291,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
             "place": ["section": item.place.section, "offset": item.place.offset], "look": style, "marks": encode(item.marks),
         ])
         if (look, sheet) == (self.look, self.sheet) { await reader.settled(on: sheet.screen) }
-        greet(reader.whisper.people)
+        greet(reader.whisper.spots)
         await reader.loaded()
         await number()
     }
@@ -349,7 +349,11 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         let r = await js("return await F.visible()") as? [String: Any] ?? [:]
         return ((r["section"] as? NSNumber)?.intValue ?? 0, (r["offset"] as? NSNumber)?.intValue ?? 0, r["text"] as? String ?? "")
     }
-    func greet(_ people: Set<String>) { if opened, !people.isEmpty { Task { await js("F.greet(n)", ["n": Array(people)]) } } }
+    func greet(_ names: [[Names.Spot]]) {
+        guard opened, !names.isEmpty else { return }
+        let places = "[\(names.map { "[\($0.map { "\($0.start),\($0.end)" }.joined(separator: ","))]" }.joined(separator: ","))]"
+        Task { await js("F.greet(n)", ["n": places]) }
+    }
     func box(_ p: Passage) async -> CGRect? {
         guard let r = await js("return F.box(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) as? [String: Any] else { return nil }
         func d(_ k: String) -> Double { (r[k] as? NSNumber)?.doubleValue ?? 0 }

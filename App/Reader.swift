@@ -13,7 +13,7 @@ protocol Pages: AnyObject {
     func take(as hue: Hue?) async -> Passage?       // the words you've chosen, letting go of them, and highlighted if you say in what
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func box(_ passage: Passage) async -> CGRect?   // where these words are on the screen, if they're on it
-    func greet(_ people: Set<String>)   // names that answer when they're touched
+    func greet(_ names: [[Names.Spot]])   // where the names are that answer when they're touched
 }
 
 /// What the page stands on. A page is only ever seen set for the screen it's on. The moment the screen changes it's gone, not a
@@ -92,7 +92,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// You've turned past the last page.
     var done = false
     var chosen: CGRect?             // where the words you're choosing are
-    private(set) var name: String?  // the name in them
+    private(set) var name: Passage?  // the name in them
     var term: Term?
     struct Term: Identifiable { let id: String }
     /// Where you were before you jumped somewhere else, until you turn a page there.
@@ -114,7 +114,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     struct Picture: Identifiable { let id: URL; var from: CGRect? }
     /// A highlight you've touched, and where it is on the screen.
     struct Held: Equatable { var mark: Item.Mark, at: CGRect
-        var name: String?       // whose name it is
+        var name: Passage?      // whose name it is
         var passing = false     // you've only asked who it is, and nothing of it stays on the page
     }
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
@@ -329,8 +329,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func pick(_ id: String, at spot: CGRect) {
         guard let mark = item.marks.first(where: { $0.id == id }) else { return }
         // A name you've highlighted still says whose it is, unless you've had the words explained.
-        let name = companion.said(about: mark.passage) == nil ? whisper.name(in: mark.text) : nil
-        if let name { whisper.who(name, at: mark.passage) }
+        let name = companion.said(about: mark.passage) == nil ? whisper.name(in: mark.passage) : nil
+        name.map(whisper.who)
         withAnimation(Motion.settle) { held = .init(mark: mark, at: spot, name: name) }
     }
     /// You've reached the end.
@@ -381,14 +381,15 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     // MARK: Marks
 
-    /// You've touched a name.
+    /// You've touched a name. Touch it again, and it's put away.
     func meet(_ p: Passage, at spot: CGRect) {
-        whisper.who(p.text, at: p)
-        withAnimation(Motion.settle) { held = .init(mark: .init(section: p.section, start: p.start, end: p.end, text: p.text, talk: true), at: spot, name: p.text, passing: true) }
+        if chrome || held?.name == p { return touched() }
+        whisper.who(p)
+        withAnimation(Motion.settle) { held = .init(mark: .init(section: p.section, start: p.start, end: p.end, text: p.text, talk: true), at: spot, name: p, passing: true) }
     }
     func choose(_ p: Passage, at spot: CGRect) {
-        name = whisper.name(in: p.text)
-        if let name { whisper.who(name, at: p) }
+        name = whisper.name(in: p)
+        name.map(whisper.who)
         withAnimation(Motion.touch) { held = nil; chrome = false; chosen = spot }
     }
     func act(_ ask: Ask) {

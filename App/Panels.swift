@@ -30,7 +30,7 @@ struct Panels: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .over($panel, rest: panel == .look ? [.height(322), .large] : [.fraction(0.72), .large]) { which, _, close in
+            .over($panel, rest: panel == .look ? [.height(392), .large] : [.fraction(0.72), .large]) { which, _, close in
                 switch which {
                 case .look: LookPanel(close: close)
                 case .contents: ContentsPanel(reader: reader, search: search, close: close)
