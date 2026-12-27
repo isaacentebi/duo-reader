@@ -38,11 +38,7 @@ struct IdeaView: View {
                         HStack(alignment: .top, spacing: 8) {
                             TextField("What if…", text: Binding { idea.words } set: { entry.write($0) }, axis: .vertical)
                                 .font(.ui(20, .medium)).lineSpacing(3).focused($pen).writes($pen).padding(.top, 8)
-                                .task {
-                                    // A figure flying back to its page can hold the keyboard off for a moment. It's asked for until it's there.
-                                    guard start, idea.empty else { return }
-                                    for _ in 0..<12 where !pen { pen = true; try? await Task.sleep(for: .milliseconds(80)) }
-                                }
+                                .ready($pen, if: start && idea.empty)
                             if idea.moves.isEmpty && !entry.writing && !entry.failed {
                                 Button(action: send) {
                                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44)

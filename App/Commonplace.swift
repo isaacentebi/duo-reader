@@ -121,6 +121,10 @@ import SwiftUI
         let thought = thought.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let now = byID[p.id], thought != now.mark.thought ?? "" else { return }
         change(p) { marks in for i in marks.indices where marks[i].covers(p.mark) { marks[i].thought = thought.isEmpty ? nil : thought } }
+        Task {
+            guard let clean = await Tidy.up(thought, beside: p.plain), byID[p.id]?.mark.thought == thought else { return }
+            change(p) { marks in for i in marks.indices where marks[i].covers(p.mark) { marks[i].thought = clean } }
+        }
         saved.woven.remove(p.id); keep()        // the threads should hear what you think
     }
     func remove(_ p: Passage) {

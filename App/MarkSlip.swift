@@ -26,28 +26,43 @@ private struct Markers: View {
     }
 }
 
+/// The same two rows whether you've chosen words or touched a highlight: its colours and the way to take it off, and under them
+/// what else you can do.
+private struct Rows<Words: View>: View {
+    @Environment(Desk.self) private var desk
+    var on: Hue?
+    let pick: (Hue) -> Void, remove: (() -> Void)?
+    @ViewBuilder let words: Words
+    var body: some View {
+        HStack(spacing: 0) {
+            Markers(on: on, pick: pick)
+            Spacer(minLength: 0)
+            if let remove { BarWord("Remove", go: remove) }
+        }
+        .padding(.leading, 13).padding(.trailing, 8)
+        Rectangle().fill(desk.look.paper.color.opacity(0.16)).frame(height: 0.5)
+        HStack(spacing: 0) { words }.padding(.horizontal, 8)
+    }
+}
+
 /// What you can do with the words you've chosen.
 struct ChoiceBar: View {
     let reader: Reader
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Hold a name, and there's who it is.
-            if let name = reader.name { WhoLines(reader: reader, name: name.text).padding(.horizontal, 11).padding(.top, 14).frame(width: 382) }
-            row
+            if let name = reader.name { WhoLines(reader: reader, name: name.text).padding(.horizontal, 19).padding(.top, 14).frame(width: 398) }
+            Rows(on: reader.under.first?.shade, pick: { reader.act(.mark($0)) }, remove: reader.under.isEmpty ? nil : { reader.act(.remove) }) {
+                BarWord("Explain") { reader.act(.explain) }
+                BarWord("Ask") { reader.act(.ask) }
+                BarWord("Note") { reader.act(.note) }
+                if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea) } }
+                BarWord("Copy") { reader.act(.copy) }
+                // A dictionary knows nothing of the people in a book.
+                if reader.name == nil { BarWord("Look up") { reader.act(.look) } }
+            }
         }
-        .padding(.horizontal, 8).modifier(Bar())
-    }
-    private var row: some View {
-        let pad = reader.item.shelf == .papers ? 5.0 : 10.0
-        return HStack(spacing: 0) {
-            Markers { reader.act(.mark($0)) }.padding(.trailing, 4)
-            BarWord("Explain", pad: pad) { reader.act(.explain) }
-            BarWord("Ask", pad: pad) { reader.act(.ask) }
-            BarWord("Copy", pad: pad) { reader.act(.copy) }
-            if reader.item.shelf == .papers { BarWord("Idea", pad: pad) { reader.act(.idea) } }
-            // A dictionary knows nothing of the people in a book.
-            if reader.name == nil { BarWord("Look up", pad: pad) { reader.act(.look) } }
-        }
+        .fixedSize(horizontal: true, vertical: true).modifier(Bar())
     }
 }
 
@@ -135,31 +150,35 @@ struct MarkBar: View {
             if noting || !thought.isEmpty {
                 TextField("", text: $thought, prompt: Text("Your note").foregroundStyle(desk.look.paper.color.opacity(0.5)), axis: .vertical)
                     .font(.small).lineLimit(1...6).focused($writing).submitLabel(.done).tint(desk.look.paper.color).padding(.horizontal, 19).padding(.top, 14).padding(.bottom, 4).writes($writing)
+                    .ready($writing, if: noting && thought.isEmpty)
+                    .opacity(reader.tidying == mark.id ? 0.55 : 1).animation(Motion.settle, value: reader.tidying)
                     .onChange(of: thought) { if thought.contains("\n") { thought = thought.replacing("\n", with: ""); writing = false } }
+                    .onChange(of: writing) { if !writing { keep() } }
             }
-            HStack(spacing: 0) {
-                Markers(on: held.mark.shade) { hue in drop(); reader.act(.mark(hue), on: passage) }
-                Spacer(minLength: 0)
-                if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea, on: passage) } }
-                Button { let id = held.mark.id; drop(); reader.unmark(id) } label: { Image(systemName: "trash").font(.system(size: 16)).accessibilityHidden(true).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityLabel("Remove")
-            }
-            .padding(.leading, 13).padding(.trailing, 6)
-            Rectangle().fill(desk.look.paper.color.opacity(0.16)).frame(height: 0.5)
-            HStack(spacing: 0) {
+            Rows(on: mark.shade, pick: { hue in drop(); reader.act(.mark(hue), on: passage) }, remove: { drop(); reader.unmark(mark.id) }) {
                 BarWord("Explain") { reader.act(.explain, on: passage) }
                 BarWord("Ask") { reader.act(.ask, on: passage) }
-                if !noting, thought.isEmpty { BarWord("Note") { withAnimation(Motion.touch) { noting = true }; writing = true } }
+                // Astra has been over your note. What you wrote is a touch away.
+                if let rough = reader.rough, rough.id == mark.id, !writing { BarWord("Undo") { withAnimation(Motion.touch) { reader.untidy() } } }
+                else if !noting, thought.isEmpty { BarWord("Note") { withAnimation(Motion.touch) { noting = true } } }
+                if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea, on: passage) } }
                 if Painter.able { BarWord("Picture") { reader.act(.show, on: passage) } }
-                BarWord("Copy") { UIPasteboard.general.string = held.mark.text; Feel.keep(); drop() }
-                BarWord("Share") { let mark = held.mark; drop(); withAnimation(Motion.carry) { reader.sharing = .init(mark: mark, item: reader.item, place: reader.item.whereabouts(.init(section: mark.section, offset: mark.start))) } }
+                BarWord("Copy") { UIPasteboard.general.string = mark.text; Feel.keep(); drop() }
+                BarWord("Share") { let mark = mark; drop(); withAnimation(Motion.carry) { reader.sharing = .init(mark: mark, item: reader.item, place: reader.item.whereabouts(.init(section: mark.section, offset: mark.start))) } }
             }
-            .padding(.horizontal, 8)
         }
         .frame(maxWidth: 418, alignment: .leading).fixedSize(horizontal: !wide, vertical: true).modifier(Bar())
-        .onAppear { thought = held.mark.thought ?? "" }
-        .onDisappear { if thought != held.mark.thought ?? "" { reader.think(thought.trimmingCharacters(in: .whitespacesAndNewlines), on: held.mark.id) } }
+        .onAppear { thought = held.mark.thought ?? ""; noting = held.noting }
+        .onChange(of: mark.thought) { if !writing { thought = mark.thought ?? "" } }
+        .onDisappear(perform: keep)
     }
-    private var passage: Passage { held.mark.passage }
+    /// As it is now. The one you touched was a copy.
+    private var mark: Item.Mark { reader.item.marks.first { $0.id == held.mark.id } ?? held.mark }
+    private var passage: Passage { mark.passage }
+    private func keep() {
+        let words = thought.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words != mark.thought ?? "" { reader.think(words, on: held.mark.id) }
+    }
     /// An answer as plain running words, without the lines it quotes from the page you're looking at.
     private static func gist(_ answer: String) -> AttributedString {
         let words = answer.split(separator: "\n").filter { !$0.hasPrefix(">") }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")

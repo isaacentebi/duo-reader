@@ -62,7 +62,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case idea, explain, ask, copy, look, show, mark(Hue) }
+    enum Ask { case idea, explain, ask, note, copy, look, show, remove, mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -93,6 +93,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var done = false
     var chosen: CGRect?             // where the words you're choosing are
     private(set) var name: Passage?  // the name in them
+    private(set) var under: [Item.Mark] = []    // and what's already marked there
     /// The thought you're writing down.
     var idea: Entry?
     var term: Term?
@@ -119,6 +120,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     struct Held: Equatable { var mark: Item.Mark, at: CGRect
         var name: Passage?      // whose name it is
         var passing = false     // you've only asked who it is, and nothing of it stays on the page
+        var noting = false      // you're about to write beside it
     }
     /// Where the words you're talking about are. The answer goes to the other side of the fold, so it never covers them.
     private(set) var about: CGRect?
@@ -265,7 +267,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
 
     /// The book goes back on the shelf, with its place marked.
-    func close() { companion.voice.stop(); library.save(record); whisper.farewell(); closed?() }
+    func close() { companion.voice.stop(); library.save(record); away = true; whisper.farewell(); closed?() }
+    @ObservationIgnored private var away = false
     @ObservationIgnored var closed: (() -> Void)?
 
     // MARK: Page numbers
@@ -341,10 +344,30 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         if item.finished == nil { item.finished = .now; library.keep(record) }
         withAnimation(Motion.carry) { done = true }
     }
+    /// What you write beside a passage is kept as you wrote it, there and then. A moment later it's tidied.
     func think(_ words: String, on id: String) {
-        guard let i = item.marks.firstIndex(where: { $0.id == id }) else { return }
-        item.marks[i].thought = words.isEmpty ? nil : words
-        pages.paint(item.marks); library.save(record)
+        guard let mark = item.marks.first(where: { $0.id == id }), put(words, on: id, from: mark.thought) else { return }
+        rough = nil
+        guard !words.isEmpty else { return }
+        tidying = id
+        Task {
+            let clean = await Tidy.up(words, beside: mark.text)
+            if tidying == id { tidying = nil }
+            if let clean, put(clean, on: id, from: words) { rough = (id, words) }
+        }
+    }
+    /// Puts back what you wrote, as you wrote it.
+    func untidy() { if let rough, let now = item.marks.first(where: { $0.id == rough.id })?.thought { _ = put(rough.words, on: rough.id, from: now) }; rough = nil }
+    /// The note being tidied, and how the last one read before it was.
+    private(set) var tidying: String?
+    private(set) var rough: (id: String, words: String)?
+    /// Only if what's there is still what was there: you may have written on meanwhile. The book may have been put down, and then
+    /// this is an old copy of it.
+    private func put(_ words: String, on id: String, from was: String?) -> Bool {
+        guard var now = away ? library.item(item.id) : item, let i = now.marks.firstIndex(where: { $0.id == id && $0.thought == was }) else { return false }
+        now.marks[i].thought = words.isEmpty ? nil : words
+        if away { library.save(now) } else { item = now; pages.paint(item.marks); library.save(record) }
+        return true
     }
 
     var chapter: String { item.chapter(at: item.place) }
@@ -393,6 +416,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func choose(_ p: Passage, at spot: CGRect) {
         name = whisper.name(in: p)
         name.map(whisper.who)
+        under = marks(under: p)
         withAnimation(Motion.touch) { held = nil; chrome = false; chosen = spot }
     }
     func act(_ ask: Ask) {
@@ -410,6 +434,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
+        case .remove: for m in marks(under: passage) { unmark(m.id) }
+        case .note: note(beside: passage, at: spot ?? held?.at ?? .zero)
         case .show: open(about: spot ?? held?.at, passage); companion.ask(Companion.show, about: passage)
         case .ask: open(about: spot ?? held?.at, passage); companion.attached = passage
         case .explain:
@@ -461,11 +487,17 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// Puts the conversation away. An answer still being written goes on, and says so at the foot of the page.
     func shut() { companion.voice.stop(); companion.attached = nil; companion.showing = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
 
-    /// Marking the same words twice adds to the mark that's there, so a note or a tie to another book is never lost.
-    /// Without a colour, it's a passage you've asked about.
+    /// What's marked in these words already, the one with most of them first.
+    private func marks(under p: Passage) -> [Item.Mark] {
+        func shared(_ m: Item.Mark) -> Int { min(m.end, p.end) - max(m.start, p.start) }
+        return item.marks.filter { $0.section == p.section && shared($0) > 0 }.sorted { shared($0) > shared($1) }
+    }
+    /// Marking the same words again, or a few more round them, adds to the mark that's there, so a note or a tie to another book is
+    /// never lost. Without a colour, it's a passage you've asked about.
     func mark(_ p: Passage, hue: Hue? = nil) {
-        if let i = item.marks.firstIndex(where: { $0.section == p.section && $0.start == p.start && $0.end == p.end }) {
-            if let hue { item.marks[i].hue = hue; item.marks[i].talk = false } else { item.marks[i].asked = true }
+        let same = marks(under: p).first { $0.passage.near(p) || hue != nil && p.start <= $0.start && p.end >= $0.end }
+        if let i = item.marks.firstIndex(where: { $0.id == same?.id }) {
+            if let hue { (item.marks[i].hue, item.marks[i].talk) = (hue, false); (item.marks[i].start, item.marks[i].end, item.marks[i].text) = (p.start, p.end, p.text) } else { item.marks[i].asked = true }
         } else {
             var mark = Item.Mark(section: p.section, start: p.start, end: p.end, text: p.text, talk: hue == nil)
             if hue == nil { mark.asked = true }
@@ -473,6 +505,13 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             item.marks.append(mark)
         }
         pages.paint(item.marks); library.save(record)
+    }
+    /// A note hangs on a highlight. If there isn't one there yet, it's made, in the colour you used last.
+    private func note(beside p: Passage, at spot: CGRect) {
+        func inside(_ m: Item.Mark) -> Bool { m.shade != nil && (min(m.end, p.end) - max(m.start, p.start)) * 2 >= p.end - p.start }
+        if marks(under: p).first(where: inside) == nil { mark(p, hue: item.marks.last { $0.hue != nil }?.hue ?? .yellow) }
+        guard let mark = marks(under: p).first(where: inside) else { return }
+        withAnimation(Motion.settle) { held = .init(mark: mark, at: spot, noting: true) }
     }
     /// The conversation starts over. What you wrote beside a passage stays, as an ordinary highlight.
     func hushMarks() {

@@ -151,9 +151,8 @@ function loadMath() {
   const loaded = el => new Promise((resolve, reject) => {
     el.onload = resolve; el.onerror = reject; document.head.append(el)
   })
-  return maths = Promise.all([loaded(script), loaded(css).then(() => {
-    for (const face of document.fonts) if (face.family.startsWith('KaTeX')) face.load().catch(() => {})
-  })]).then(() => {
+  // Nothing is measured until its faces are here, or every line with a formula in it comes out too long.
+  return maths = Promise.all([loaded(script), loaded(css).then(() => Promise.all([...document.fonts].filter(f => f.family.includes('KaTeX')).map(f => f.load().catch(() => {}))))]).then(() => {
     const sheet = new CSSStyleSheet()
     sheet.replaceSync([...css.sheet.cssRules].filter(r => r.type !== CSSRule.FONT_FACE_RULE).map(r => r.cssText).join('\n') + `
       .katex { font-size: 1em; }
@@ -234,6 +233,14 @@ async function compose(was) {
         gap.append(left.splitText(left.data.trimEnd().length))
       }
     }
+    // A command arXiv didn't know, printed in front of the words it was for. Hidden, so every place in the text stays what it was.
+    for (const { node } of walk(flow).nodes) {
+      const command = node.parentElement.closest('td, th') && node.data.match(/^\\[a-z]{4,}/i)?.[0]
+      if (!command) continue
+      const gone = document.createElement('span')
+      gone.hidden = true
+      node.before(gone); node.splitText(command.length); gone.append(node)
+    }
     if (flow.querySelector('math')) await equations(flow)
   }
   s.el.append(flow)
@@ -258,6 +265,7 @@ async function compose(was) {
   await breathe()
   flow.classList.add('measuring')
   shrink(s)
+  if (book.paper) squeeze(s)
   if (justify) await typeset(s)
   if (!book.paper) {
     await breathe()
@@ -378,10 +386,10 @@ function shrink(s) {
   }
   for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) {
     if (el.classList.contains('laid') || el.parentElement.closest('table:not(.laid), svg')) continue
-    if (book.paper && el.closest('.tex')) continue
+    if (book.paper && (el.closest('.tex') || el.matches('.ltx_eqn_table'))) continue       // squeeze() sees to those
     const data = book.paper && el.localName === 'table' && !el.matches('.ltx_eqn_table')
     if (data) for (const c of el.querySelectorAll('td, th')) if (c.textContent.trim().length < 13) c.style.whiteSpace = 'nowrap'
-    fit(el, data ? .55 : book.paper && el.matches('.ltx_eqn_table, math') ? .88 : .4, data)
+    fit(el, data ? .42 : book.paper && el.matches('.ltx_eqn_table, math') ? .88 : .4, data)
     // A long table is read down its columns. It keeps its size and goes on over the page.
     if (data && el.getBoundingClientRect().height > page * .8) for (let up = el; up !== s.flow; up = up.parentElement) up.classList.add('long')
   }
@@ -393,6 +401,28 @@ function shrink(s) {
     else if (z < 1) el.style.fontSize = `${.84 * z * .99}em`
   }
   for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure') && !el.classList.contains('long') && !(book.paper && el.querySelector('.ltx_flex_cell table, .ltx_float_algorithm'))) fit(el, .5)
+}
+
+// A formula breaks where TeX would let it, but the longest piece of it may still be wider than the page. One on a line of its own
+// is made smaller until that fits. One in a sentence runs on to the next line like the words round it.
+function squeeze(s) {
+  const rooms = new Map(), wide = []
+  const room = el => {
+    let box = el.parentElement
+    while (box !== s.flow && !boxes.test(getComputedStyle(box).display)) box = box.parentElement
+    if (!rooms.has(box)) { const c = getComputedStyle(box); rooms.set(box, box.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 2) }
+    return rooms.get(box)
+  }
+  for (const el of s.flow.querySelectorAll('.tex')) {
+    if (el.closest('table:not(.ltx_eqn_table)')) continue       // a table is made to fit whole
+    const pieces = [...el.shadowRoot.querySelectorAll('.base')].map(b => b.getBoundingClientRect().width), most = Math.max(0, ...pieces), width = room(el)
+    const runs = !el.classList.contains('display') && pieces.reduce((a, b) => a + b, 0) > width
+    if (runs || most > width) wide.push([el, runs, width / most])
+  }
+  for (const [el, runs, fit] of wide) {
+    if (runs) el.classList.add('runs')
+    if (fit < 1) el.style.fontSize = `${.91 * fit}em`
+  }
 }
 
 // Every line in the book sits on one grid, so lines on facing pages (and through the paper) meet, as in a printed book.
@@ -519,7 +549,7 @@ async function typeset(s) {
   const ruler = new Ruler(), jobs = [], breathe = breather(s.i)
   for (const p of paragraphs) {
     await breathe()
-    if (p.closest('table:not(.laid), .tag, .ruled, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
+    if (p.closest('table:not(.laid), .tag, .ruled, pre, math, svg, h1, h2, h3, h4, h5, h6, .ltx_note_outer') || p.querySelector('br, ruby, .runs') || /[\u0590-\u08ff\u0e00-\u0eff\u2e80-\u9fff\uac00-\ud7af]/.test(p.textContent)) continue
     const c = getComputedStyle(p)
     if (c.textAlign !== 'justify' || [...p.querySelectorAll('*')].some(e => { if (e.closest('math, svg') || e.className === 'drop') return false; const k = getComputedStyle(e); return k.float !== 'none' || (!k.display.startsWith('inline') && k.display !== 'none' && k.display !== 'contents') })) continue
     // A paragraph the book runs on in the line stays in it once the lines come between the two.
@@ -963,7 +993,7 @@ function style({ vars, night, pages, even, complete }) {
 
 let shape = ''
 // Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
-const mould = ({ vars, even }) => [book?.paper ? 5 : 4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
+const mould = ({ vars, even }) => [book?.paper ? 6 : 4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async (look, focus) => {
   const now = mould(look), was = ready.get(here.section), kept = was && picked(was)
   // Go straight to the words under the bar, without first showing the old page's opening line.

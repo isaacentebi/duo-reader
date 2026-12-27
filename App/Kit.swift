@@ -103,6 +103,14 @@ struct InkButton: View {
 extension View {
     /// All of a box you write in takes the touch, not only its line of words.
     func writes(_ pen: FocusState<Bool>.Binding) -> some View { contentShape(.rect).onTapGesture { pen.wrappedValue = true } }
+    /// The keyboard is there from the start. Something still on its way off the screen can hold it back for a moment, so it's asked
+    /// for until it comes.
+    func ready(_ pen: FocusState<Bool>.Binding, if so: Bool) -> some View {
+        task(id: so) {
+            guard so else { return }
+            for _ in 0..<12 where !pen.wrappedValue { pen.wrappedValue = true; try? await Task.sleep(for: .milliseconds(80)) }
+        }
+    }
 }
 
 /// A printed rule.
