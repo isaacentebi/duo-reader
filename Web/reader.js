@@ -67,6 +67,7 @@ async function parse(i) {
     })
     before = node.data.at(-1) ?? before
   }
+  if (book.paper) for (const a of body.querySelectorAll('math:not([alttext]) annotation[encoding="application/x-tex"]')) a.closest('math').setAttribute('alttext', a.textContent)
   for (const el of body.querySelectorAll('script, style, link, iframe, object, embed, form, input, button, noscript, annotation, annotation-xml')) el.remove()
   for (const el of body.querySelectorAll('*')) {
     for (const a of [...el.attributes]) {
@@ -140,6 +141,71 @@ async function section(i, calm = false) {
   return made
 }
 
+// Only papers need the extra faces. Share one style sheet between all the formulas.
+let maths
+function loadMath() {
+  if (maths) return maths
+  const script = document.createElement('script'), css = document.createElement('link')
+  script.src = '/katex/katex.min.js'
+  css.rel = 'stylesheet'; css.href = '/katex/katex.min.css'
+  const loaded = el => new Promise((resolve, reject) => {
+    el.onload = resolve; el.onerror = reject; document.head.append(el)
+  })
+  return maths = Promise.all([loaded(script), loaded(css).then(() => {
+    for (const face of document.fonts) if (face.family.startsWith('KaTeX')) face.load().catch(() => {})
+  })]).then(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync([...css.sheet.cssRules].filter(r => r.type !== CSSRule.FONT_FACE_RULE).map(r => r.cssText).join('\n') + `
+      .katex { font-size: 1em; }
+      .katex-display, .katex-display > .katex, .katex-display > .katex > .katex-html { display: inline; white-space: normal; margin: 0; }
+      .katex .base { white-space: nowrap; }
+    `)
+    return sheet
+  }).catch(() => null)
+}
+
+// The ink lives in a shadow tree. The original letters stay exactly where search, notes and the page map expect.
+async function equations(flow) {
+  const sheet = await loadMath(), made = new Map()
+  if (!sheet) return
+  for (const math of flow.querySelectorAll('math[alttext]')) {
+    const tex = math.getAttribute('alttext').trim()
+    if (!tex) continue
+    const displayMode = math.getAttribute('display') === 'block' || !!math.closest('.ltx_eqn_table')
+    const host = document.createElement('span'), key = displayMode + tex
+    let face = made.get(key)?.cloneNode(true)
+    if (!face) {
+      face = document.createElement('span')
+      try { katex.render(tex, face, { displayMode, output: 'html', strict: 'ignore' }) }
+      catch { continue }
+      made.set(key, face)
+    }
+    host.className = displayMode ? 'tex display' : 'tex'
+    host.setAttribute('aria-label', tex)
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.adoptedStyleSheets = [sheet]
+    shadow.append(face)
+    math.before(host); host.append(math)
+  }
+}
+
+function reading(s, start, end) {
+  const raw = words(s)
+  if (!book.paper) return raw.slice(start, end)
+  let text = '', from = start
+  for (let i = nodeIndex(s, start); i < s.nodes.length; i++) {
+    const { node, at } = s.nodes[i]
+    if (at >= end) break
+    if (at + node.length <= from) continue
+    const math = node.parentElement.closest('math[alttext]')
+    if (!math) continue
+    const a = s.starts.get(walk(math).nodes[0].node)
+    text += raw.slice(from, Math.max(from, a)) + math.getAttribute('alttext')
+    from = a + math.textContent.length
+  }
+  return text + raw.slice(from, end)
+}
+
 // Everything is worked out on a hidden copy and swapped in whole, so a half-set page is never seen.
 async function compose(was) {
   const flow = was.flow.cloneNode(false), s = { ...was, flow }
@@ -147,24 +213,49 @@ async function compose(was) {
   flow.classList.remove('whole')
   flow.classList.add('draft')
   flow.append(s.clean.cloneNode(true))
+  const pictures = () => Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {})))
+  const decoding = book.paper && pictures()
+  if (book.paper) {
+    flow.classList.add('paper')
+    for (const cite of flow.querySelectorAll('.ltx_cite')) {
+      if (!/^[\d\s,;–‒−—[\]-]+$/.test(cite.textContent)) continue
+      cite.classList.add('numbers')
+      if (!/^\s*\d+\s*$/.test(cite.textContent)) continue
+      cite.classList.add('single')
+      const left = cite.previousSibling
+      if (left?.nodeType === 3 && /\s$/.test(left.data)) {
+        const gap = document.createElement('span')
+        gap.hidden = true
+        cite.before(gap)
+        gap.append(left.splitText(left.data.trimEnd().length))
+      }
+    }
+    if (flow.querySelector('math')) await equations(flow)
+  }
   s.el.append(flow)
   const breathe = breather(s.i)
   open(s)
-  Object.assign(s, walk(flow))
-  unroll(s)
-  await breathe()
-  fit(s)
+  if (book.paper) flow.classList.add('measuring')
+  else {
+    Object.assign(s, walk(flow))
+    unroll(s)
+    await breathe()
+    fit(s)
+  }
   // Pictures change the layout when they arrive; wait for them so page counts are true.
-  await Promise.race([Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {}))), new Promise(r => setTimeout(r, 1200))])
+  await Promise.race([decoding || pictures(), new Promise(r => setTimeout(r, 1200))])
+  if (book.paper) await document.fonts.ready
   overhang(s)
   await breathe()
   flow.classList.add('measuring')
   shrink(s)
-  if (justify) await typeset(s)
-  await breathe()
-  grid(s)
-  await breathe()
-  paginate(s)
+  if (!book.paper) {
+    if (justify) await typeset(s)
+    await breathe()
+    grid(s)
+    await breathe()
+    paginate(s)
+  }
   await breathe()
   flow.classList.remove('measuring')
   Object.assign(s, walk(flow))
@@ -276,7 +367,7 @@ function shrink(s) {
       el.style.zoom = zoom = Math.max(limit, zoom * z)
     }
   }
-  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.classList.contains('laid') && !el.parentElement.closest('table:not(.laid), svg')) fit(el, .4)
+  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.classList.contains('laid') && !el.parentElement.closest(book.paper ? 'table:not(.laid), svg, .tex' : 'table:not(.laid), svg')) fit(el, book.paper && el.matches('.ltx_eqn_table, math') ? .8 : .4)
   // Verse and code keep their own lines if the type can shrink a little to fit them.
   for (const el of s.flow.querySelectorAll('pre')) {
     el.style.whiteSpace = 'pre'
@@ -284,7 +375,7 @@ function shrink(s) {
     if (z < .66) el.style.whiteSpace = ''
     else if (z < 1) el.style.fontSize = `${.84 * z * .99}em`
   }
-  for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure')) fit(el, .5)
+  for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure') && !(book.paper && el.querySelector('.ltx_flex_cell table, .ltx_float_algorithm'))) fit(el, .5)
 }
 
 // Every line in the book sits on one grid, so lines on facing pages (and through the paper) meet, as in a printed book.
@@ -599,13 +690,18 @@ function range(s, start, end) {
   // It ends after its last letter, not before the next one: WebKit would colour the whole of a line it only touched.
   const [last, at] = find(s, Math.max(start, end - 1))
   r.setStart(...find(s, start)); r.setEnd(last, end > start ? Math.min(at + 1, last.length ?? at) : at)
+  if (book.paper) {
+    const a = r.startContainer.parentElement.closest('.tex'), b = last.parentElement.closest('.tex')
+    if (a) r.setStartBefore(a)
+    if (b) r.setEndAfter(b)
+  }
   return r
 }
 
 function columnOf(s, node, at) {
   const r = document.createRange()
   r.setStart(node, at); r.setEnd(node, Math.min(at + 1, node.length))
-  const box = r.getClientRects()[0]
+  const box = (book.paper && node.parentElement.closest('.tex') || r).getClientRects()[0]
   if (!box || (!box.width && !box.height)) return null
   const col = Math.floor((box.left - corner(s).left + 2) / stride())
   return col < 0 ? null : col       // some headings are hidden far off the page
@@ -829,6 +925,7 @@ F.take = b => { book = b }
 const type = font => Promise.all([`400 18px ${font}`, `italic 400 18px ${font}`].map(f => document.fonts.load(f)))
 
 F.open = async (b, place, look, m) => {
+  if (b.paper) loadMath()
   await type(look.vars['--font'])
   book = b; marks = m
   stage.replaceChildren(); live.clear(); ready.clear(); hurry.clear(); placed.clear()
@@ -847,7 +944,7 @@ function style({ vars, night, pages, even, complete }) {
 
 let shape = ''
 // Everything the page numbers depend on. The first is this engine's own: raise it when books start to break differently.
-const mould = ({ vars, even }) => [4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
+const mould = ({ vars, even }) => [book?.paper ? 5 : 4, even, ...['--size', '--line', '--font', '--weight', '--w', '--h', '--optical', '--stroke'].map(k => vars[k])].join()
 F.look = async (look, focus) => {
   const now = mould(look), was = ready.get(here.section), kept = was && picked(was)
   // Go straight to the words under the bar, without first showing the old page's opening line.
@@ -1020,7 +1117,9 @@ function linesOf(s, start, end) {
     if (at >= end) break
     if (at + node.length <= start || !node.data.trim()) continue
     r.setStart(node, Math.max(0, start - at)); r.setEnd(node, Math.min(node.length, end - at))
-    for (const b of r.getClientRects()) {
+    const face = book.paper && node.parentElement.closest('.tex')
+    if (face && at > start && i && face.contains(s.nodes[i - 1].node)) continue
+    for (const b of (face || r).getClientRects()) {
       if (b.width < 1) continue
       const y = b.top + b.height / 2 - f.top, l = b.left - f.left, h = b.height > L * 1.3 ? b.height : L, k = Math.floor((l + 2) / wide), had = lines.at(-1)
       // Raised figures and other small letters belong to the line they're in.
@@ -1071,10 +1170,11 @@ function picked(s) {
   const start = Math.max(from, s.flow.contains(r.startContainer) ? offsetOf(s, r.startContainer, r.startOffset) : 0), end = Math.min(to, s.flow.contains(r.endContainer) ? offsetOf(s, r.endContainer, r.endOffset) : s.length)
   // Only words, and only those you can see: under the last line of a page WebKit reaches for the first of the next.
   const text = words(s).slice(start, end), lead = text.length - text.trimStart().length
-  return text.trim() ? { start: start + lead, end: start + text.trimEnd().length, text: text.trim() } : null
+  return text.trim() ? { start: start + lead, end: start + text.trimEnd().length, text: book.paper ? reading(s, start, end).trim() : text.trim() } : null
 }
 F.selection = hue => {
-  const s = ready.get(here.section), out = s && picked(s)
+  const s = ready.get(here.section), out = excerpt ?? (s && picked(s))
+  excerpt = null
   if (!out) return null
   // The marker starts in the same frame as the selection is lifted.
   if (hue) F.marks([...marks.filter(m => key(m) !== key({ section: s.i, ...out })), { id: '', section: s.i, start: out.start, end: out.end, hue }])
@@ -1084,7 +1184,7 @@ F.selection = hue => {
 
 F.visible = async () => {
   const s = await section(here.section), start = firstIn(s, here.col), end = firstIn(s, here.col + up)
-  return { section: here.section, offset: start, text: words(s).slice(start, end).trim() }
+  return { section: here.section, offset: start, text: reading(s, start, end).trim() }
 }
 
 // The whole book as text: for search, for the companion, and for knowing how far along you are. `anchors` is, for each
@@ -1150,7 +1250,7 @@ document.addEventListener('selectionchange', () => {
 
 document.addEventListener('copy', async e => {
   const s = await section(here.section), r = getSelection().getRangeAt(0)
-  post('copy', { text: words(s).slice(offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
+  post('copy', { text: reading(s, offsetOf(s, r.startContainer, r.startOffset), offsetOf(s, r.endContainer, r.endOffset)).trim() })
 })
 
 // The name under a finger, all of it: Katerina Ivanovna is one person.
@@ -1176,7 +1276,49 @@ function whose(s, x, y) {
 let aimed = null
 async function target(i, hash) {
   if (aimed?.i !== i || aimed.book !== book) aimed = { i, book, body: (await parse(i)).body }
-  return aimed.body.querySelector(`[data-id="${CSS.escape(decodeURIComponent(hash.slice(1)))}"]`)
+  const el = aimed.body.querySelector(`[data-id="${CSS.escape(decodeURIComponent(hash.slice(1)))}"]`)
+  // Older divided papers can leave the section's id on a blank line at the end of the previous part.
+  if (book.paper && el?.matches('section') && !el.textContent.trim() && i + 1 < book.spine.length) {
+    const next = (await parse(i + 1)).body.querySelector('h1, h2, h3, h4, h5, h6')
+    if (next) return next.closest('section') ?? next
+  }
+  return el
+}
+
+// A closer look never turns a page. The excerpt has its own scroll area for a wide table or a long derivation.
+let excerpt
+async function inspect(el, s) {
+  const panel = document.createElement('dialog'), page = document.createElement('div'), bar = document.createElement('div')
+  panel.className = 'lens'
+  page.className = 'flow web paper'
+  const copy = document.importNode(el, true)
+  for (const face of copy.querySelectorAll('.tex')) face.replaceWith(...face.childNodes)
+  for (const item of [copy, ...copy.querySelectorAll('[style], .laid')]) {
+    item.style.zoom = ''
+    item.classList.remove('laid', 'ruled')
+  }
+  if (copy.matches('section, article, div')) page.classList.add('prose')
+  page.append(copy)
+  if (page.querySelector('math')) await equations(page)
+  const button = (name, action) => {
+    const b = document.createElement('button')
+    b.textContent = name
+    b.onclick = () => { panel.close(); action?.() }
+    bar.append(b)
+  }
+  if (s && el.textContent.trim()) button('Select', () => {
+    const start = offsetOf(s, el, 0), end = offsetOf(s, el, el.childNodes.length)
+    excerpt = { start, end, text: reading(s, start, end).trim() }
+    const { x, y, width: w, height: h } = (el.closest('.tex') || el).getBoundingClientRect()
+    post('chosen', { section: s.i, ...excerpt, x, y, w, h })
+  })
+  button('Done')
+  panel.append(bar, page)
+  panel.onclick = e => { e.stopPropagation(); e.preventDefault(); if (e.target === panel) panel.close() }
+  panel.onclose = () => panel.remove()
+  document.body.append(panel)
+  panel.showModal()
+  document.activeElement?.blur()
 }
 
 // Touching away from chosen words only lets go of them. (By the time a click arrives they're already let go.)
@@ -1184,6 +1326,7 @@ let chosen = false
 document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
 
 document.addEventListener('click', async e => {
+  excerpt = null
   if (chosen || !getSelection().isCollapsed) { chosen = false; return }
   const s = ready.get(here.section)
   if (!s) return
@@ -1206,6 +1349,10 @@ document.addEventListener('click', async e => {
     // "Figure 2" shows you the figure, and leaves you where you were.
     const shown = url.hash && await target(i, url.hash), pic = shown?.closest('figure')?.querySelectorAll('img')
     if (pic?.length === 1) return post('image', { url: pic[0].src, x: e.clientX, y: e.clientY, w: 0, h: 0 })
+    if (book.paper && shown) {
+      const piece = shown.closest('figure, table, .ltx_theorem, .ltx_equation') ?? shown
+      return inspect(piece)
+    }
     return post('jump', { href: a.href })
   }
   if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
@@ -1213,6 +1360,10 @@ document.addEventListener('click', async e => {
     const from = firstIn(s, here.col), to = firstIn(s, here.col + up), f = corner(s), x = e.clientX - f.left, y = e.clientY - f.top
     const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
     if (m) return post('mark', { id: m.id, ...box(s, m) })
+  }
+  if (book.paper && !held) {
+    const piece = e.target.closest('table') || e.target.closest('.tex')?.querySelector('math') || e.target.closest('math')
+    if (piece) return inspect(piece, s)
   }
   const who = !held && whose(s, e.clientX, e.clientY)
   if (who) return post('name', { ...who, section: s.i, ...box(s, who) })
