@@ -8,17 +8,14 @@ private final class PaperPDF: PDFView {
     }
 }
 
-/// A marker drawn behind the words, or a line beneath them.
+/// The line beneath words you've asked about.
 private final class Stroke: PDFAnnotation {
-    var line = false, ink = CGColor(gray: 0, alpha: 1)
+    var ink = CGColor(gray: 0, alpha: 1)
     override func draw(with kind: PDFDisplayBox, in cg: CGContext) {
         cg.saveGState()
         // PDFKit counts from the corner of what it shows, and the margins are cut off.
         if let corner = page?.bounds(for: kind).origin { cg.translateBy(x: -corner.x, y: -corner.y) }
-        let box = line ? CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8) : bounds
-        cg.clip(to: box); cg.setFillColor(ink); cg.fill(box)
-        // An annotation lies on top of its page, so the words under it are printed again.
-        if !line, let words = page?.pageRef { cg.setBlendMode(.multiply); cg.drawPDFPage(words) }
+        cg.setFillColor(ink); cg.fill(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 0.8))
         cg.restoreGState()
     }
 }
@@ -364,8 +361,18 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
         }
         let tall = (rows.map(\.height).min() ?? 11).clamped(9, 13)
         return rows.map { row in
-            let a = Stroke(bounds: row.height > tall * 1.5 ? row.insetBy(dx: -1, dy: 0) : CGRect(x: row.minX - 1, y: row.midY - tall / 2 - 0.5, width: row.width + 2, height: tall + 1), forType: .stamp, withProperties: nil)
-            a.userName = id; a.line = line; a.ink = under(ink)
+            let box = row.height > tall * 1.5 ? row.insetBy(dx: -1, dy: 0) : CGRect(x: row.minX - 1, y: row.midY - tall / 2 - 0.5, width: row.width + 2, height: tall + 1)
+            let a: PDFAnnotation
+            if line {
+                let under = Stroke(bounds: box, forType: .stamp, withProperties: nil)
+                under.ink = self.under(ink); a = under
+            } else {
+                // PDFKit's own marker, which it draws into the page and not over it, so the words stay as sharp as they were.
+                a = PDFAnnotation(bounds: box, forType: .highlight, withProperties: nil)
+                a.color = UIColor(cgColor: self.under(ink))
+                a.quadrilateralPoints = [CGPoint(x: 0, y: box.height), CGPoint(x: box.width, y: box.height), .zero, CGPoint(x: box.width, y: 0)].map { NSValue(cgPoint: $0) }
+            }
+            a.userName = id
             page.addAnnotation(a)
             return a
         }
