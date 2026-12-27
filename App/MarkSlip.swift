@@ -75,7 +75,7 @@ private struct WhoLines: View {
                 text
                 ScrollView { text }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: illustrated ? 84 : 63, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: illustrated ? 105 : 63, alignment: .topLeading)
             .overlay(alignment: .topLeading) { if said.isEmpty { Dots(ink: desk.look.paper).frame(height: 21).transition(.opacity) } }
         }
     }
@@ -92,11 +92,11 @@ private struct Portrait: View {
                 Button {
                     reader.picture = .init(id: file, from: geometry.frame(in: .global), credit: art.credit)
                 } label: {
-                    Image(uiImage: image).resizable().scaledToFill().frame(width: 82, height: 104).clipped()
+                    Image(uiImage: image).resizable().scaledToFill().frame(width: 88, height: 126).clipped()
                 }.buttonStyle(Press()).accessibilityLabel("Enlarge picture from \(art.credit)")
             }
         }
-        .frame(width: 82, height: 104).background(.primary.opacity(0.07)).clipShape(.rect(cornerRadius: 10))
+        .frame(width: 88, height: 126).background(.primary.opacity(0.07)).clipShape(.rect(cornerRadius: 10))
         .task {
             guard let data = try? await art.fetch(to: file), let picture = UIImage(data: data) else { return }
             image = await picture.byPreparingForDisplay()
