@@ -310,6 +310,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         item.kind == .pdf || original ? col + 1 : numbers.map { $0.cols.prefix(section).reduce(0, +) + col + 1 }
     }
     /// Which of the authors' pages a place in the text is on.
+    func page(of p: Guide.Point) -> Int? { original ? leaf(of: .init(section: p.section, offset: p.offset)) : nil }
     private func leaf(of place: Item.Place) -> Int? { (pages as? PaperPages)?.page(of: place).map { $0 + 1 } }
     var number: Int? { number(section: item.place.section, col: col) }
     var last: Int? { item.kind == .pdf || original ? cols : numbers.map { $0.cols.reduce(0, +) } }

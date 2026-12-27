@@ -68,7 +68,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
         pdf.addGestureRecognizer(hold)
         tap.require(toFail: hold)
         tap.delegate = self
-        pdf.addGestureRecognizer(tap)
+        // All of the screen, not only as much of it as the pages take up.
+        view.page.addGestureRecognizer(tap)
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .PDFViewPageChanged, object: pdf)
     }
@@ -98,6 +99,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         guard let reader, pdf.currentSelection == nil else { return }
         let p = g.location(in: pdf), x = p.x / pdf.bounds.width
+        // The very top is for the controls, whatever is printed there.
+        if p.y + pdf.frame.minY < 50 { return reader.touched() }
         if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.pick(id, at: pdf.convert(hit.bounds, from: page)) }
         if paired, !reader.chrome, reader.held == nil, let page = pdf.page(for: p, nearest: false), let link = link(at: pdf.convert(p, to: page), on: page) { return open(link, on: page, at: p) }
         if let page = pdf.page(for: p, nearest: false), let doc = pdf.document {
@@ -160,7 +163,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
                 // An equation has its line to itself, from one side of the column to the other.
                 let across = words.filter { $0.flows }.compactMap { page.selection(for: NSRange(location: Int($0.at), length: Int($0.to - $0.at)))?.bounds(for: page) }.count { $0.minX < crop.midX - 3 && $0.maxX > crop.midX + 3 }
                 let column = across > 4 ? crop.insetBy(dx: 10, dy: 0) : CGRect(x: area.midX < crop.midX ? crop.minX + 10 : crop.midX + 2, y: 0, width: crop.width / 2 - 12, height: 1)
-                area = CGRect(x: column.minX, y: area.minY - 6, width: column.width, height: area.height + 12).intersection(crop)
+                area = CGRect(x: column.minX, y: area.minY - 2, width: column.width, height: area.height + 4).intersection(crop)
             } else { area = area.insetBy(dx: -6, dy: -5).intersection(crop) }
             if area.contains(p) { return (t, area) }
         }

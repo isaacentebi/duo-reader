@@ -5,8 +5,10 @@ extension ReadingGuide {
 }
 
 extension Reader {
+    /// To the page it's on, and for a moment the place itself stands out.
     func visit(_ stop: Guide.Stop) {
-        leap { await self.pages.go(stop.point.section, stop.point.offset) }
+        let p = stop.point
+        leap { await self.pages.flash(.init(section: p.section, start: p.offset, end: min(p.end, p.offset + (p.heading ? p.title.utf16.count : 160)), text: p.title)) }
     }
 }
 
@@ -47,8 +49,9 @@ struct Itinerary: View {
                                 Text(stop.pace.rawValue.capitalized).font(.ui(14, .medium)).frame(width: 46, alignment: .leading)
                                     .foregroundStyle(stop.pace == .read ? desk.look.rubric.color : desk.look.faint.color)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(stop.point.title).font(.book(21, .medium))
-                                    Text(stop.why).font(.small).foregroundStyle(desk.look.ink.color.opacity(0.8))
+                                    // Why you'd go there, and then where it is.
+                                    Text(stop.why).font(.book(20))
+                                    Text(stop.point.title + (reader.page(of: stop.point).map { ", page \($0)" } ?? "")).font(.small).foregroundStyle(desk.look.faint.color).lineLimit(1)
                                 }
                             }
                             .opacity(stop.pace == .read ? 1 : stop.pace == .skim ? 0.88 : 0.75)
