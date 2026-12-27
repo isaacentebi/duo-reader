@@ -24,6 +24,7 @@ struct Card<What: View>: View {
 
 /// Everything you can call up over the page: contents, text, a note, a picture, something to share.
 struct Panels: ViewModifier {
+    @Environment(Desk.self) private var desk
     @Bindable var reader: Reader
     @Binding var panel: ReaderScreen.Panel?
     @State private var search: Search?
@@ -49,7 +50,10 @@ struct Panels: ViewModifier {
                     PictureView(url: picture.id, from: picture.from) { reader.picture = nil }
                         // While you're looking at a figure is when the thought comes.
                         .overlay(alignment: .bottom) {
-                            if let words = picture.words {
+                            if let credit = picture.credit {
+                                Text(credit).font(.ui(13)).foregroundStyle(desk.look.ink.color).padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(desk.look.paper.color.opacity(0.9), in: .capsule).padding(.bottom, 24).allowsHitTesting(false)
+                            } else if let words = picture.words {
                                 HStack(spacing: Gap.step) {
                                     thought("Idea") { reader.jot(words, at: picture.from, image: picture.source) }
                                     thought("Explain") { reader.act(.explain, on: words, at: picture.from) }

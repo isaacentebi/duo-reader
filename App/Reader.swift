@@ -114,7 +114,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// `ours` when it's Folio speaking, and not the book. `paper` when it's a reference to one.
     struct Note: Identifiable { let text, href: String; var at: CGPoint?, paper: Citation?, ours = false; var id: String { text } }
     /// `words` are what's printed with it, in a paper: what an idea about it hangs on.
-    struct Picture: Identifiable { let id: URL; var from: CGRect?, words: Passage?, source: URL? }
+    struct Picture: Identifiable { let id: URL; var from: CGRect?, words: Passage?, source: URL?, credit: String? }
     /// A highlight you've touched, and where it is on the screen.
     struct Held: Equatable { var mark: Item.Mark, at: CGRect
         var name: Passage?      // whose name it is
