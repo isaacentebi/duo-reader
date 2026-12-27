@@ -1381,6 +1381,67 @@ async function inspect(el, s) {
 let chosen = false
 document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
 
+// `seen`: this page is the one in front of you, and can show a closer look of its own.
+async function follow(a, x, y, seen) {
+  const url = new URL(a.href), bare = url.href.split('#')[0]
+  const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
+  if (i < 0) return post('link', { url: a.href })
+  if (a.hasAttribute('data-note') || a.hasAttribute('data-cite')) {
+    const el = await target(i, url.hash)
+    const text = said(el?.closest('li, aside, p, dd, div') ?? el).replace(/↩.*$/s, '').trim()
+    const ref = el?.closest('.ltx_bibitem')
+    const title = said(ref?.querySelectorAll('.ltx_bibblock')[1]).replace(/,?\s+\d{4}[a-z]?\.$/, '').replace(/\.$/, '')
+    const link = ref?.querySelector('a[href^="http"]')?.href
+    if (text) return post('note', { text, title, link, href: a.href, x, y })
+  }
+  // "Figure 2" shows you the figure, and leaves you where you were.
+  const shown = url.hash && await target(i, url.hash), pic = shown?.closest('figure')?.querySelectorAll('img')
+  if (pic?.length === 1) return post('image', { url: pic[0].src, x, y, w: 0, h: 0 })
+  if (book.paper && shown && seen) return inspect(shown.closest('figure, table, .ltx_theorem, .ltx_equation') ?? shown)
+  return post('jump', { href: a.href })
+}
+// The words are here even when the page isn't: a link touched on the authors' own, and where one leads.
+F.touch = async (b, i, start, end, x, y) => {
+  book ??= b
+  if (aimed?.i !== i || aimed.book !== book) aimed = { i, book, body: (await parse(i)).body }
+  const starts = new Map(walk(aimed.body).nodes.map(n => [n.node, n.at])), middle = (start + end) / 2
+  let best = null, near = 14
+  for (const a of aimed.body.querySelectorAll('a[href]')) {
+    const all = walk(a).nodes
+    if (!all.length) continue
+    const from = starts.get(all[0].node), to = starts.get(all.at(-1).node) + all.at(-1).node.length
+    const off = middle >= from && middle <= to ? 0 : Math.min(Math.abs(from - middle), Math.abs(to - middle))
+    if (off < near) { best = a; near = off }
+  }
+  if (!best) return false
+  await follow(best, x, y, false)
+  return true
+}
+F.whereis = async (b, href) => {
+  book ??= b
+  const url = new URL(href, new URL(book.base, location.href)), bare = url.href.split('#')[0]
+  const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
+  if (i < 0) return null
+  const el = url.hash && await target(i, url.hash)
+  if (!el) return [i, 0]
+  const first = walk(el).nodes.find(n => n.node.data.trim())?.node, all = walk(aimed.body).nodes
+  return [i, all.find(n => n.node === first)?.at ?? 0]
+}
+// The figures, tables and equations of one part, each as a place in the text, for finding them on the authors' page.
+F.things = async (b, i) => {
+  book ??= b
+  const body = (await parse(i)).body, s = { i, flow: body, ...walk(body) }
+  s.starts = new Map(s.nodes.map(n => [n.node, n.at]))
+  const all = [...body.querySelectorAll('figure, .ltx_equation, .ltx_eqn_table, math[display="block"]')].filter(e => !e.querySelector('figure') && !e.parentElement.closest('.ltx_equation, .ltx_eqn_table') && !(e.localName !== 'figure' && e.closest('figure')))
+  return all.map(e => {
+    const it = excerptOf(e, s), caption = e.localName === 'figure' && e.querySelector('figcaption, caption'), words = caption && walk(caption).nodes.filter(n => n.node.data.trim())
+    const from = words?.length ? s.starts.get(words[0].node) : -1
+    return { ...it, figure: e.localName === 'figure', picture: !!e.querySelector('img, svg') && !e.querySelector('table'), from, to: from < 0 ? -1 : s.starts.get(words.at(-1).node) + words.at(-1).node.length }
+  })
+}
+// You read on elsewhere, and this page takes it up from there.
+F.stand = (section, offset) => { if (here.section !== section || here.offset !== offset) here = { section, col: 0, offset } }
+
 document.addEventListener('click', async e => {
   if (chosen || !getSelection().isCollapsed) { chosen = false; return }
   const s = ready.get(here.section)
@@ -1388,28 +1449,7 @@ document.addEventListener('click', async e => {
   const note = e.target.closest('.ltx_note_mark')
   if (note) return post('note', { text: said(note.parentElement.querySelector('.ltx_note_content')), href: '', x: e.clientX, y: e.clientY })
   const a = e.target.closest('a[href]')
-  if (a) {
-    e.preventDefault()
-    const url = new URL(a.href), bare = url.href.split('#')[0]
-    const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
-    if (i < 0) return post('link', { url: a.href })
-    if (a.hasAttribute('data-note') || a.hasAttribute('data-cite')) {
-      const el = await target(i, url.hash)
-      const text = said(el?.closest('li, aside, p, dd, div') ?? el).replace(/↩.*$/s, '').trim()
-      const ref = el?.closest('.ltx_bibitem')
-      const title = said(ref?.querySelectorAll('.ltx_bibblock')[1]).replace(/,?\s+\d{4}[a-z]?\.$/, '').replace(/\.$/, '')
-      const link = ref?.querySelector('a[href^="http"]')?.href
-      if (text) return post('note', { text, title, link, href: a.href, x: e.clientX, y: e.clientY })
-    }
-    // "Figure 2" shows you the figure, and leaves you where you were.
-    const shown = url.hash && await target(i, url.hash), pic = shown?.closest('figure')?.querySelectorAll('img')
-    if (pic?.length === 1) return post('image', { url: pic[0].src, x: e.clientX, y: e.clientY, w: 0, h: 0 })
-    if (book.paper && shown) {
-      const piece = shown.closest('figure, table, .ltx_theorem, .ltx_equation') ?? shown
-      return inspect(piece)
-    }
-    return post('jump', { href: a.href })
-  }
+  if (a) { e.preventDefault(); return follow(a, e.clientX, e.clientY, true) }
   if (e.target.localName === 'img' && !e.target.classList.contains('formula')) {
     const b = e.target.getBoundingClientRect(), figure = book.paper && e.target.closest('figure')
     return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height, ...figure && excerptOf(figure, s) })

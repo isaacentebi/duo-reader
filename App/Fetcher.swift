@@ -30,7 +30,7 @@ enum Fetcher {
         }
     }
 
-    static func arxivID(_ url: URL) -> String? {
+    nonisolated static func arxivID(_ url: URL) -> String? {
         guard let host = url.host(), host.hasSuffix("arxiv.org") else { return nil }
         return url.path().firstMatch(of: /\/(?:abs|pdf|html)\/([a-z\-.]*\/?\d[\d.]*\d(?:v\d+)?)/).map { String($0.1) }
     }
@@ -46,7 +46,7 @@ enum Fetcher {
         }
     }
 
-    static func request(_ url: URL) -> URLRequest {
+    nonisolated static func request(_ url: URL) -> URLRequest {
         var r = URLRequest(url: url)
         r.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         return r
@@ -71,7 +71,9 @@ enum Fetcher {
                   var page = try? await capture(url), page.paper == true, page.lost ?? 0 < 0.3 else { continue }
             page.url = abs.absoluteString; page.site = "arXiv"
             if let known = await told { page.title = known.title; page.byline = known.author }
-            return try await article(page)
+            let item = try await article(page)
+            await Original.complete(item)
+            return item
         }
         let (file, _) = try await URLSession.shared.download(for: request(URL(string: "https://arxiv.org/pdf/\(id)")!))
         let known = await told

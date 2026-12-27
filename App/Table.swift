@@ -37,7 +37,8 @@ import SwiftUI
         next = (item, item.place == last.place ? nil : last.place); put()
     }
 
-    init(_ library: Library, _ commonplace: Commonplace) { self.library = library; self.commonplace = commonplace }
+    private let desk: Desk
+    init(_ library: Library, _ commonplace: Commonplace, _ desk: Desk) { self.library = library; self.commonplace = commonplace; self.desk = desk }
 
     /// `spot` is for looking something up: the bookmark stays where it was. `still` is for when there's nothing to come from.
     func open(_ item: Item, at spot: Item.Place? = nil, from cover: CGRect? = nil, still: Bool = false, then act: (Reader) -> Void = { _ in }) {
@@ -48,6 +49,7 @@ import SwiftUI
         }
         guard let item = library.item(item.id) else { return }
         library.reading = true
+        desk.turn(to: item.shelf == .papers)
         lift = still ? nil : cover.map { (item, $0) }
         let book = Reader(item, library: library, at: spot)
         book.closed = { [weak self] in self?.put() }
@@ -65,6 +67,7 @@ import SwiftUI
         library.reading = false
         withAnimation(Motion.settle) { reader = nil } completion: { [weak self] in
             guard let self, reader == nil else { return }
+            desk.turn(to: false)
             WebPages.rest(); commonplace.weaveIfNeeded()
             if let (item, place) = next { open(item, at: place); next = nil }
         }

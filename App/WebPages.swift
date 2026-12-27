@@ -205,11 +205,12 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "strip":
             let from = d("from"), to = d("to")
             if from.isFinite, to.isFinite, from <= to { strip = from...to }
-        case "page": reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false, reflow: m["reflow"] as? Bool ?? false)
+        case "page": if resting { return }
+            reader.arrived(section: n("section"), offset: n("offset"), end: n("end"), length: n("length"), col: n("col"), cols: n("cols"), up: n("up"), opens: m["opens"] as? Bool ?? false, turned: m["turned"] as? Bool ?? false, reflow: m["reflow"] as? Bool ?? false)
         case "tap": reader.touched()
         case "end": reader.finished()
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")), paper: Citation(s("title"), s("text"), s("link")))
-        case "jump": let to = s("href"); reader.leap { await self.follow(to) }
+        case "jump": let to = s("href"); reader.leap { await reader.pages.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
         case "object":
             // From the closer look at a formula or a table.
@@ -296,8 +297,46 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         ].merging(Hue.allCases.map { ("--\($0.rawValue)", look.marker($0).css) }) { $1 }]
     }
 
+    /// Something else is showing the pages. This has the words.
+    private var resting = false
+    func rest() { resting = true; stopTurn(); study?.end(); study = nil }
+    func wake() {
+        resting = false; sheet = Sheet()
+        guard opened, let place = reader?.item.place else { return }
+        Task { await js("F.stand(s, o)", ["s": place.section, "o": place.offset]) }
+    }
+    /// The words alone, for when the page isn't shown.
+    func read() async {
+        for _ in 0..<200 where !ear.loaded { try? await Task.sleep(for: .milliseconds(25)) }
+        guard resting, let reader else { await reader?.known(); return }
+        await divide()
+        await reader.loaded()
+        guard reader.text.isEmpty else { return }
+        await js("F.take(book)", ["book": volume])
+        await index { await self.js($0, $1) }
+    }
+    /// A link on the authors' page, which is the same link here.
+    func touch(_ section: Int, _ start: Int, _ end: Int, _ at: CGPoint) async -> Bool {
+        await js("return await F.touch(b, s, a, e, x, y)", ["b": volume, "s": section, "a": start, "e": end, "x": at.x, "y": at.y]) as? Bool ?? false
+    }
+    /// A figure, a table or an equation, and where it stands in the text. `picture` if it has no words of its own but its caption.
+    struct Thing { let words: Passage, about: String, caption: Range<Int>?, figure, picture: Bool }
+    func things(in section: Int) async -> [Thing] {
+        guard let all = await js("return await F.things(b, s)", ["b": volume, "s": section]) as? [[String: Any]] else { return [] }
+        return all.compactMap { t in
+            func n(_ k: String) -> Int { (t[k] as? NSNumber)?.intValue ?? 0 }
+            guard n("end") > n("start") else { return nil }
+            return Thing(words: .init(section: section, start: n("start"), end: n("end"), text: t["text"] as? String ?? ""), about: t["about"] as? String ?? "",
+                         caption: n("from") >= 0 && n("to") > n("from") ? n("from")..<n("to") : nil, figure: t["figure"] as? Bool ?? false, picture: t["picture"] as? Bool ?? false)
+        }
+    }
+    func place(of href: String) async -> Item.Place? {
+        guard let found = await js("return await F.whereis(b, h)", ["b": volume, "h": href]) as? [Int], found.count == 2 else { return nil }
+        return .init(section: found[0], offset: found[1])
+    }
+
     private func openIfReady() async {
-        guard let reader, ear.loaded, ear.pages === self, !opened, view.bounds.width > 0 else { return }
+        guard let reader, ear.loaded, ear.pages === self, !opened, !resting, view.bounds.width > 0 else { return }
         opened = true
         await divide()
         let item = reader.item, (look, sheet) = (look, sheet)

@@ -2,16 +2,17 @@ import AppIntents
 import SwiftUI
 
 @main struct FolioApp: App {
-    @State private var desk = Desk()
+    @State private var desk: Desk
     @State private var library: Library
     @State private var commonplace: Commonplace
     @State private var table: Table
     init() {
         _ = Notebook.shared
-        let l = Library(), c = Commonplace(l)
+        let l = Library(), c = Commonplace(l), d = Desk()
+        _desk = State(initialValue: d)
         _library = State(initialValue: l)
         _commonplace = State(initialValue: c)
-        _table = State(initialValue: Table(l, c))
+        _table = State(initialValue: Table(l, c, d))
     }
     @Environment(\.scenePhase) private var phase
 

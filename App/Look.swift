@@ -90,10 +90,9 @@ nonisolated struct Look: Codable, Equatable {
     /// Words you're still choosing.
     var pick: RGB { night ? RGB(0x6FA8E6) : RGB(0x2D6CB3) }
 
-    static var saved: Look {
-        get { UserDefaults.standard.data(forKey: "look").flatMap { try? JSONDecoder().decode(Look.self, from: $0) } ?? Look() }
-        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "look") }
-    }
+    /// A paper isn't read like a novel. White, a face made for text with numbers in it, smaller and closer set, so that more of an
+    /// argument is in sight at once.
+    static let paper = Look(stock: .white, face: .source, size: 16, boldness: 0.25, lead: 1.4, margin: 0.7)
 }
 
 typealias Hue = Item.Hue
@@ -105,9 +104,33 @@ nonisolated extension Hue {
 }
 
 @Observable final class Desk {
-    var look = Look.saved { didSet { Look.saved = look } }
+    /// Books and articles are set one way and papers another, each as you last left it. This is whichever is in front of you.
+    var look: Look { didSet { Self.keep(look, papers); follow() } }
+    private(set) var papers = false
+    private var other: Look
+    func turn(to papers: Bool) {
+        guard papers != self.papers else { return }
+        (self.papers, look, other) = (papers, other, look)
+    }
+    /// The hour and the lamp are the same for both: what you do about them in one is done in the other.
+    private func follow() {
+        guard other.light != look.light || other.warmth != look.warmth || other.night != look.night else { return }
+        (other.light, other.warmth) = (look.light, look.warmth)
+        if other.night != look.night { other.stock = look.night ? look.stock : papers ? .book : .white }
+        Self.keep(other, !papers)
+    }
+    private static func key(_ papers: Bool) -> String { papers ? "paper look" : "look" }
+    private static func keep(_ look: Look, _ papers: Bool) { UserDefaults.standard.set(try? JSONEncoder().encode(look), forKey: key(papers)) }
+    private static func kept(_ papers: Bool) -> Look? { UserDefaults.standard.data(forKey: key(papers)).flatMap { try? JSONDecoder().decode(Look.self, from: $0) } }
     /// Once the app is running, and not a moment before: a web view made any earlier has touches that don't work, and crashes.
-    init() { Task { WebPages.warm() } }
+    init() {
+        let books = Self.kept(false) ?? Look()
+        var papers = Self.kept(true) ?? .paper
+        (papers.light, papers.warmth) = (books.light, books.warmth)
+        if papers.night != books.night { papers.stock = books.night ? books.stock : .white }
+        look = books; other = papers
+        Task { WebPages.warm() }
+    }
 }
 
 /// What everything stands on: one flat colour, edge to edge.

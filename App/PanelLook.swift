@@ -3,17 +3,19 @@ import SwiftUI
 /// How the page looks: its colour, how large, how bright, and what it's set in.
 struct LookPanel: View {
     @Environment(Desk.self) private var desk
+    /// The pages are the authors' own. How they're set isn't yours to change, only the paper they're on and the light.
+    let original: Bool
     let close: () -> Void
 
     var body: some View {
         @Bindable var desk = desk
         VStack(spacing: 0) {
-            Head("Text", close: close)
+            Head(original ? "Page" : "Text", close: close)
             ScrollView {
                 VStack(alignment: .leading, spacing: Gap.step) {
                     HStack(spacing: 10) { ForEach(Look.Stock.allCases, id: \.self) { Swatch(stock: $0) } }
                     // The shape of the page, all in one place, and in sight on the closed phone too.
-                    group {
+                    if !original { group {
                         HStack(spacing: Gap.step) {
                             step("Smaller", "textformat.size.smaller", -1)
                             Slider(value: $desk.look.size, in: 13...34, step: 1).accessibilityLabel("Size").accessibilityValue("\(Int(desk.look.size)) points")
@@ -24,7 +26,7 @@ struct LookPanel: View {
                         Rule()
                         Steps(name: "Margins", steps: Look.margins, at: $desk.look.margin) { Page(side: 2.5 + Double($0) * 2.6) }
                     }
-                    faces
+                    faces }
                     group {
                         HStack(spacing: Gap.step) {
                             face("sun.min")
@@ -33,9 +35,9 @@ struct LookPanel: View {
                         }.frame(height: 48)
                         Rule()
                         line("Warmth") { Slider(value: $desk.look.warmth, in: 0...1) }
-                        Rule()
+                        if !original { Rule()
                         if desk.look.face.light != nil { line("Weight") { Slider(value: $desk.look.boldness, in: 0...1, step: 0.25) }; Rule() }
-                        Toggle("Even right edge", isOn: $desk.look.justify).font(.text).tint(desk.look.ink.color).frame(height: 48)
+                        Toggle("Even right edge", isOn: $desk.look.justify).font(.text).tint(desk.look.ink.color).frame(height: 48) }
                         if desk.look.light != nil { Rule(); Toggle("Follow the iPhone’s brightness", isOn: Binding { desk.look.light == nil } set: { if $0 { desk.look.light = nil } }).font(.text).tint(desk.look.ink.color).frame(height: 48) }
                     }
                 }

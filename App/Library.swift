@@ -43,6 +43,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var turned: Date?               // when you last turned a page
     var finished: Date?
     var place = Place()
+    var leaf: Int?                  // the page that's on, if the pages were the authors' own
     var progress = 0.0
     var marks: [Mark] = []
     var writer: String?
@@ -202,6 +203,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     func collect() async {
         Task { await catchUp() }
+        // Papers have the pages their authors set. The ones that came before that get theirs now, one after another.
+        Task { for item in all { await Original.complete(item) } }
         // A paper that came without so much as a title didn't come through. It's fetched again.
         for item in all where item.kind == .paper && item.title.isEmpty && item.gone != true { remove(item); Task { await add(link: item.link!) } }
         let notes = Inbox.all()

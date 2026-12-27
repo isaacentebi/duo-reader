@@ -31,16 +31,16 @@ struct Panels: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .over($panel, rest: panel == .look ? [.height(392), .large] : [.fraction(0.72), .large]) { which, _, close in
+            .over($panel, rest: panel == .look ? [.height(392), .large] : [.fraction(0.72), .large], low: panel == .look && reader.original ? 330 : nil) { which, _, close in
                 switch which {
-                case .look: LookPanel(close: close)
+                case .look: LookPanel(original: reader.original, close: close)
                 case .contents: ContentsPanel(reader: reader, search: search, close: close)
                 }
             }
             .overlay {
                 GeometryReader { geo in
                     if let note = reader.note {
-                        NoteView(note: note, at: note.at, spread: geo.size.width > 700 && geo.size.width > geo.size.height, close: { reader.note = nil }) { reader.note = nil; if let web = reader.pages as? WebPages { reader.leap { await web.follow(note.href) } } }.id(note.id)
+                        NoteView(note: note, at: note.at, spread: geo.size.width > 700 && geo.size.width > geo.size.height, close: { reader.note = nil }) { reader.note = nil; reader.leap { await reader.pages.follow(note.href) } }.id(note.id)
                     }
                 }
                 .ignoresSafeArea().animation(Motion.settle, value: reader.note?.id)
@@ -55,7 +55,7 @@ struct Panels: ViewModifier {
                                     .background(desk.look.paper.color.opacity(0.9), in: .capsule).padding(.bottom, 24).allowsHitTesting(false)
                             } else if let words = picture.words {
                                 HStack(spacing: Gap.step) {
-                                    thought("Idea") { reader.jot(words, at: picture.from, image: picture.source) }
+                                    thought("Idea") { reader.jot(words, at: picture.from, image: picture.source, paragraph: picture.about) }
                                     thought("Explain") { reader.act(.explain, on: words, at: picture.from) }
                                 }.padding(.bottom, 26)
                             }

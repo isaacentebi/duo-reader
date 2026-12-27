@@ -3,6 +3,8 @@ import SwiftUI
 /// Whatever is drawing the pages: the text engine, or a PDF.
 protocol Pages: AnyObject {
     var view: Stand { get }
+    var host: UIView { get }            // what holds it on the screen
+    func follow(_ href: String) async
     func arrange(_ look: Look, _ sheet: Sheet)
     func turn(_ forward: Bool) async
     func go(_ section: Int, _ offset: Int) async
@@ -14,6 +16,11 @@ protocol Pages: AnyObject {
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func box(_ passage: Passage) async -> CGRect?   // where these words are on the screen, if they're on it
     func greet(_ names: [[Names.Spot]])   // where the names are that answer when they're touched
+}
+
+extension Pages {
+    var host: UIView { view }
+    func follow(_: String) async {}
 }
 
 /// What the page stands on. A page is only ever seen set for the screen it's on. The moment the screen changes it's gone, not a
@@ -54,6 +61,7 @@ nonisolated struct Sheet: Equatable {
     var top = 40.0, height = 600.0
     var bottom = 44.0
     var clear = 0.0                                    // room for the camera at the end of the top line
+    var open = false                                   // the inner screen, all of it
 }
 nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, end: Int, text: String
     /// The same words, give or take one at either end. Nobody chooses a passage twice to the letter.
@@ -79,6 +87,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var up = 1
     private(set) var opens = false      // the page you're on begins a chapter
     private(set) var numbers: Numbers?
+    /// The pages in front of you are the authors' own, and so are their numbers.
+    var original = false
+    private(set) var moved = false      // you've turned a page since you opened it
     /// The screen the page has been set for. Until that's the one in your hand the page isn't shown, or you'd see it in the
     /// wrong place and then see it move.
     private(set) var laid = CGSize.zero
@@ -115,7 +126,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// `ours` when it's Folio speaking, and not the book. `paper` when it's a reference to one.
     struct Note: Identifiable { let text, href: String; var at: CGPoint?, paper: Citation?, ours = false; var id: String { text } }
     /// `words` are what's printed with it, in a paper: what an idea about it hangs on.
-    struct Picture: Identifiable { let id: URL; var from: CGRect?, words: Passage?, source: URL?, credit: String? }
+    struct Picture: Identifiable { let id: URL; var from: CGRect?, words: Passage?, about: String?, source: URL?, credit: String? }
     /// A highlight you've touched, and where it is on the screen.
     struct Held: Equatable { var mark: Item.Mark, at: CGRect
         var name: Passage?      // whose name it is
@@ -142,7 +153,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         if let spot { self.item.place = spot }
         self.item.opened = .now
         self.item.begun = item.begun ?? .now
-        pages = item.kind == .pdf ? PDFPages(self) : WebPages(self)
+        pages = switch item.kind { case .pdf: PDFPages(self); case .paper: PaperPages(self); default: WebPages(self) }
         companion = Companion(self)
         whisper = Whisper(self)
         whisper.welcome(since: item.turned)
@@ -215,7 +226,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     // MARK: Where you are
 
-    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false, reflow: Bool = false) {
+    func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false, reflow: Bool = false, leaf: Int? = nil) {
         if byHand, back != nil { withAnimation(Motion.touch) { back = nil } }
         if !reflow { if (section, offset) != (item.place.section, item.place.offset) { whisper.forget() }; item.turned = .now }
         if let turned, section == item.place.section, offset == turned.end {
@@ -227,7 +238,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
         self.opens = opens && col == 0
         if !reflow, held != nil { held = nil }
-        item.place = .init(section: section, offset: offset)
+        if !reflow { moved = true }
+        item.place = .init(section: section, offset: offset); item.leaf = leaf
         measure()
         library.keep(record)
     }
@@ -290,12 +302,15 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     /// The number printed on a page. A PDF brings its own.
     func number(section: Int, col: Int) -> Int? {
-        item.kind == .pdf ? col + 1 : numbers.map { $0.cols.prefix(section).reduce(0, +) + col + 1 }
+        item.kind == .pdf || original ? col + 1 : numbers.map { $0.cols.prefix(section).reduce(0, +) + col + 1 }
     }
+    /// Which of the authors' pages a place in the text is on.
+    private func leaf(of place: Item.Place) -> Int? { (pages as? PaperPages)?.page(of: place).map { $0 + 1 } }
     var number: Int? { number(section: item.place.section, col: col) }
-    var last: Int? { item.kind == .pdf ? cols : numbers.map { $0.cols.reduce(0, +) } }
+    var last: Int? { item.kind == .pdf || original ? cols : numbers.map { $0.cols.reduce(0, +) } }
     func number(of heading: Item.Heading) -> Int? {
         if item.kind == .pdf { return heading.section + 1 }
+        if original { return leaf(of: .init(section: heading.section, offset: heading.offset)) }
         guard let numbers, let i = item.contents.filter({ $0.section == heading.section }).firstIndex(of: heading), numbers.places.indices.contains(heading.section), numbers.places[heading.section].indices.contains(i) else { return nil }
         return number(section: heading.section, col: numbers.places[heading.section][i])
     }
@@ -318,7 +333,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             let n = s.text.utf16.count
             if left < n || i == text.count - 1 {
                 let page = fraction == 1 ? last : numbers.flatMap { $0.cols.indices.contains(i) ? number(section: i, col: Int(Double($0.cols[i]) * Double(left) / Double(max(1, n)))) : nil }
-                return (item.chapter(at: .init(section: i, offset: left)), item.kind == .pdf ? i + 1 : page)
+                return (item.chapter(at: .init(section: i, offset: left)), item.kind == .pdf ? i + 1 : original ? leaf(of: .init(section: i, offset: left)) : page)
             }
             left -= n
         }

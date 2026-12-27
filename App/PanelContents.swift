@@ -155,7 +155,7 @@ private struct Printed: View {
         let item = reader.item, all = item.contents
         // Which page each one is on, once they've been counted.
         var pages: [Int?] = Array(repeating: nil, count: all.count)
-        if item.kind == .pdf { pages = all.map { $0.section + 1 } }
+        if item.kind == .pdf || reader.original { pages = all.map(reader.number(of:)) }
         else if let numbers = reader.numbers {
             var before = [0], seen: [Int: Int] = [:]
             for c in numbers.cols { before.append(before.last! + c) }

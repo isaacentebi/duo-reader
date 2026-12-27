@@ -111,7 +111,7 @@ struct ReaderScreen: View {
         // A line much past 34 ems is hard to follow back, so extra width becomes margin.
         let side = max(35.25 * max(desk.look.margin, 0.7) + (wide ? 4.75 : inner ? 14.75 : 0), (across - desk.look.size * 34) / 2)
         let top = (inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 48).rounded(.up), bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
-        return Sheet(screen: page, pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66)
+        return Sheet(screen: page, pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66, open: inner && !stacked)
     }
 }
 
@@ -155,6 +155,6 @@ private struct Shade: View {
 
 private struct PageHost: UIViewRepresentable {
     let pages: any Pages, look: Look, sheet: Sheet?         // no sheet until the screen is known
-    func makeUIView(context _: Context) -> UIView { pages.view }
+    func makeUIView(context _: Context) -> UIView { pages.host }
     func updateUIView(_: UIView, context _: Context) { if let sheet { Task { pages.arrange(look, sheet) } } }
 }
