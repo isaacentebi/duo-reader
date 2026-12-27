@@ -23,7 +23,7 @@ import SwiftUI
     @ObservationIgnored private static var reading: [String: Task<[Names.Entry]?, Never>] = [:]
 
     func learn() async {
-        guard let reader, reader.item.shelf == .books, cast.isEmpty else { return }
+        guard let reader, reader.item.shelf == .books, reader.item.comic != true, cast.isEmpty else { return }
         await reader.known()
         let all = reader.text.map(\.text), lines = reader.item.kind == .pdf
         guard !all.isEmpty else { return }

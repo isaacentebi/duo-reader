@@ -208,7 +208,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
                 wireBrain = brain.id; given = [:]
             }
             let (scene, now) = await scene(question, reader)
-            var draft = wire + [brain.you(scene + question.text)]
+            var draft = wire + [brain.you(scene + question.text, seeing: await reader.pages.sight())]
             try await brain.answer(&draft, system: system(reader), tools: tools(reader), book: reader.item.id) { piece in
                 pour(piece)
                 if doing != nil { doing = nil }
@@ -219,6 +219,8 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             }
             empty()
             update { $0.text = writing }
+            // It has looked. The words are enough to go on with.
+            if draft.indices.contains(wire.count) { draft[wire.count] = brain.you(scene + question.text) }
             wire = draft; given.merge(now) { max($0, $1) }
         } catch {
             // Keep what was said. If it was cut short, the provider's transcript gets the plain version so nothing is lost.
@@ -302,7 +304,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         If an example would do more than an explanation, give only the example, and make it ordinary.
         Say so when the author is joking, being unfair, or probably wrong, and when careful readers disagree. If the reader has it wrong, tell them kindly and straight.
         Now and then, when there's a real one, leave them with a question worth taking back to the page. Not as a habit.
-        \(item.shelf == .papers ? "This is a paper. When asked to check a passage, look up the comparison or proof step it rests on in the paper. Cite the exact location and values or assumptions, then say what it fails to establish. If you cannot find the evidence, say so. Keep apart what they showed, what they assumed and what they only suggest, and say plainly where it's weak. Say what a term or a symbol means here before leaning on it, and put an equation or a figure into words: what goes in, what comes out, why it's shaped that way." : item.shelf == .articles ? "This is an article. Take its argument at its strongest, then say where a fair critic would push." : "")
+        \(item.comic == true ? "This is a comic, and you're shown the pages in front of them as they're drawn. Read the drawing as closely as the lettering: what a panel shows, how one leads to the next, what the picture says that the words don't. The lettering you're given as text was read off the page by a machine, so where it looks wrong, trust the picture. Say which panel you mean by where it is." : item.shelf == .papers ? "This is a paper. When asked to check a passage, look up the comparison or proof step it rests on in the paper. Cite the exact location and values or assumptions, then say what it fails to establish. If you cannot find the evidence, say so. Keep apart what they showed, what they assumed and what they only suggest, and say plainly where it's weak. Say what a term or a symbol means here before leaning on it, and put an equation or a figure into words: what goes in, what comes out, why it's shaped that way." : item.shelf == .articles ? "This is an article. Take its argument at its strongest, then say where a fair critic would push." : "")
 
         Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to go there.
 

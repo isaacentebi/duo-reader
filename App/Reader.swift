@@ -15,12 +15,14 @@ protocol Pages: AnyObject {
     func take(as hue: Hue?) async -> Passage?       // the words you've chosen, letting go of them, and highlighted if you say in what
     func hold(_ on: Bool)               // taps go to the controls, not the page
     func box(_ passage: Passage) async -> CGRect?   // where these words are on the screen, if they're on it
+    func sight() async -> Data?         // what's on the screen, for the brain to look at, if there's more to it than words
     func greet(_ names: [[Names.Spot]])   // where the names are that answer when they're touched
 }
 
 extension Pages {
     var host: UIView { view }
     func follow(_: String) async {}
+    func sight() async -> Data? { nil }
 }
 
 /// What the page stands on. A page is only ever seen set for the screen it's on. The moment the screen changes it's gone, not a

@@ -121,7 +121,7 @@ struct LibraryView: View {
                         Group { if a.trouble == nil { ProgressView() } else { Image(systemName: "exclamationmark.circle").font(.system(size: 20)).foregroundStyle(desk.look.rubric.color) } }.frame(width: 24, height: 22)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(a.name).font(.ui(15, .semibold)).lineLimit(2)
-                            Text(a.trouble ?? "Adding").font(.fine).foregroundStyle(desk.look.faint.color)
+                            Text(a.trouble ?? a.doing ?? "Adding").font(.fine).monospacedDigit().foregroundStyle(desk.look.faint.color)
                             if a.trouble != nil {
                                 HStack(spacing: Gap.room) {
                                     if let link = a.link { Act("Try again") { Task { await library.add(link: link, note: a.note) } } }

@@ -51,6 +51,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var gone: Bool?
     /// How many characters each part holds (a page, in a PDF), so a book can say how long it is before it's been opened.
     var lengths: [Int]?
+    /// Its pages are drawn. They're shown in their own black and white or colour, and the brain is given them to look at.
+    var comic: Bool?
 
     var folder: URL { Library.root.appending(path: id) }
     var files: URL { folder.appending(path: "files") }
@@ -64,7 +66,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     }
     enum Shelf { case books, papers, articles }
     /// Where it stands in the library. A PDF is a paper, unless it's as long as a book.
-    var shelf: Shelf { switch kind { case .book: .books; case .article: .articles; case .paper: .papers; case .pdf: (lengths?.count ?? 0) > 80 ? .books : .papers } }
+    var shelf: Shelf { switch kind { case .book: .books; case .article: .articles; case .paper: .papers; case .pdf: comic == true || (lengths?.count ?? 0) > 80 ? .books : .papers } }
 
     func chapter(at place: Place) -> String { headings(at: place).first { $0.title != title }?.title ?? title }
     func whereabouts(_ place: Place) -> String { let p = headings(at: place).filter { $0.title != title }; return p.isEmpty ? title : p.map(\.title).joined(separator: ", ") }
@@ -73,7 +75,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
 nonisolated struct SectionText: Codable, Hashable { var title: String, text: String }
 
 /// Something on its way in. It holds its place in the library until it's ready to read.
-struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?, note: String?; var trouble: String? }
+struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: String, link: URL?, note: String?; var trouble, doing: String? }
 
 @Observable final class Library {
     nonisolated static let root = URL.applicationSupportDirectory.appending(path: "Books")
@@ -111,6 +113,11 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         if folders.isEmpty, !UserDefaults.standard.bool(forKey: "gift"), let gift = Bundle.main.url(forResource: "beyond-good-and-evil", withExtension: "epub") {
             UserDefaults.standard.set(true, forKey: "gift")
             Task { await add(file: gift) }
+        }
+        // Reza Negarestani and Keith Tilford's comic, from its publisher. It's tried again next time if it didn't come through.
+        let comic = URL(string: "https://viewer.antikythera.org/api/pdf/j57afwf4dt8ch4zb1222qp6dyd8m50ax.pdf")!
+        if !UserDefaults.standard.bool(forKey: "comic") {
+            Task { if all.contains(where: { $0.link == comic }) { UserDefaults.standard.set(true, forKey: "comic") } else if await add(link: comic) != nil { UserDefaults.standard.set(true, forKey: "comic") } }
         }
     }
 
@@ -253,6 +260,10 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         }
     }
 
+    /// How it's getting on, for the line that holds its place. Something big takes a while.
+    @TaskLocal nonisolated static var teller: (@Sendable (String) -> Void)?
+    nonisolated static func say(_ words: String) { teller?(words) }
+
     @discardableResult private func bring(_ name: String, _ link: URL?, _ note: String? = nil, _ make: () async throws -> Item) async -> Item? {
         if let link, coming.contains(where: { $0.link == link && $0.trouble == nil }) { note.map(Inbox.done); return nil }
         let arrival = Arrival(name: name, link: link, note: note)
@@ -260,7 +271,9 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         coming.insert(arrival, at: 0)
         withAnimation(Motion.settle) { arrange() }
         do {
-            var item = try await make()
+            var item = try await Self.$teller.withValue({ words in
+                Task { @MainActor in if let i = self.coming.firstIndex(where: { $0.id == arrival.id }), self.coming[i].doing != words { self.coming[i].doing = words; self.arrange() } }
+            }) { try await make() }
             if let link = item.link, let shelved = all.first(where: { $0.link == link && $0.kind == item.kind && $0.gone != true }) {
                 let old = latest[shelved.id] ?? shelved
                 // It's already here. If you've ever opened it, that's the one to keep; otherwise the fresh copy takes over.
@@ -326,8 +339,10 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     }
 
     @concurrent nonisolated static func pdf(_ file: URL, title: String? = nil, author: String = "", link: URL? = nil) async throws -> Item {
-        guard let doc = PDFDocument(url: file), doc.pageCount > 0 else { throw Zip.Problem() }
-        let info = doc.documentAttributes ?? [:]
+        let lettered = try Lettering.add(to: file)
+        defer { lettered.map { try? FileManager.default.removeItem(at: $0) } }
+        guard let first = PDFDocument(url: file), first.pageCount > 0, let doc = lettered.map(PDFDocument.init(url:)) ?? first else { throw Zip.Problem() }
+        let info = first.documentAttributes ?? [:]
         func said(_ key: PDFDocumentAttribute) -> String { (info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         // A paper from arXiv says so down the side of its first page, which is enough to know exactly what it is.
         var title = title, author = author, link = link
@@ -341,18 +356,19 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         // One word in the author's place is nearly always whoever's computer it was.
         item.author = author.isEmpty ? (said(.authorAttribute).contains(" ") ? said(.authorAttribute) : "") : author
         try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: file, to: item.files.appending(path: "document.pdf"))
+        if let lettered { try FileManager.default.moveItem(at: lettered, to: item.files.appending(path: "document.pdf")) } else { try FileManager.default.copyItem(at: file, to: item.files.appending(path: "document.pdf")) }
+        item.comic = Lettering.drawn(first) ? true : nil
         let pages = (0..<doc.pageCount).map { SectionText(title: "Page \($0 + 1)", text: doc.page(at: $0)?.string ?? "") }
         try JSONEncoder().encode(pages).write(to: item.folder.appending(path: "text.json"))
         item.lengths = pages.map(\.text.count)
         func visit(_ node: PDFOutline, _ depth: Int) {
             for i in 0..<node.numberOfChildren {
                 guard let child = node.child(at: i) else { continue }
-                if let page = child.destination?.page, doc.index(for: page) < doc.pageCount, let label = child.label { item.contents.append(.init(title: label, section: doc.index(for: page), anchor: nil, depth: depth)) }
+                if let page = child.destination?.page, first.index(for: page) < first.pageCount, let label = child.label { item.contents.append(.init(title: label, section: first.index(for: page), anchor: nil, depth: depth)) }
                 visit(child, depth + 1)
             }
         }
-        doc.outlineRoot.map { visit($0, 0) }
+        first.outlineRoot.map { visit($0, 0) }
         return item
     }
 

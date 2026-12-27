@@ -37,6 +37,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
     private var placed = false, sheet = Sheet(), flashing = false
     /// The same paper as text. Everything the rest of Folio knows about it, it knows by its place there.
     private let paired: Bool
+    /// A comic is a picture. It keeps its own white and black, is never turned into a negative, and has nothing pale around it at night.
+    private let comic: Bool
     private var twin: Twin?, parts: [String] = []
     private var asked: (Look, Sheet)?, goal: Int?
     var follow: ((Int, Int, Int, CGPoint) async -> Bool)?
@@ -44,7 +46,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
     let count: Int
 
     init(_ reader: Reader, twin: Bool = false) {
-        self.reader = reader; paired = twin
+        self.reader = reader; paired = twin; comic = reader.item.comic == true
         let document = PDFDocument(url: Original.file(reader.item))
         count = document?.pageCount ?? 0
         super.init()
@@ -67,6 +69,11 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
         tap.delegate = self
         // All of the screen, not only as much of it as the pages take up.
         view.page.addGestureRecognizer(tap)
+        if comic {
+            pdf.interpolationQuality = .high
+            let twice = UITapGestureRecognizer(target: self, action: #selector(closer)); twice.numberOfTapsRequired = 2; twice.delegate = self
+            view.page.addGestureRecognizer(twice); tap.require(toFail: twice)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(choosing), name: .PDFViewSelectionChanged, object: pdf)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .PDFViewPageChanged, object: pdf)
     }
@@ -91,13 +98,32 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
     func come() { if let place = reader?.item.place { goal = twin?.page(of: place) } }
     func page(of place: Item.Place) -> Int? { twin?.page(of: place) }
 
-    func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+    private func twice(_ g: UIGestureRecognizer) -> Bool { (g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }
+    // PDFKit has a double touch of its own, which would put a comic straight back.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(twice(g) && twice(other)) }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { twice(g) && twice(other) }
+
+    /// Closer to a panel, and back to the page. PDFKit's own scale is undone by its page controller, so it's done as a pinch does it.
+    @objc private func closer(_ g: UITapGestureRecognizer) {
+        guard let lens else { return }
+        if close { return lens.setZoomScale(pdf.scaleFactorForSizeToFit, animated: true) }
+        let at = g.location(in: lens.delegate?.viewForZooming?(in: lens) ?? lens), k = pdf.scaleFactorForSizeToFit * 2.4, w = lens.bounds.width / k, h = lens.bounds.height / k
+        lens.zoom(to: CGRect(x: at.x - w / 2, y: at.y - h / 2, width: w, height: h), animated: true)
+    }
+    private var lens: UIScrollView? {
+        var view = pdf.hitTest(CGPoint(x: pdf.bounds.midX, y: pdf.bounds.midY), with: nil)
+        while let v = view, v !== pdf { if let s = v as? UIScrollView, s.maximumZoomScale > s.minimumZoomScale { return s }; view = v.superview }
+        return nil
+    }
+    private var close: Bool { lens.map { $0.zoomScale > pdf.scaleFactorForSizeToFit * 1.05 } ?? false }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         guard let reader, pdf.currentSelection == nil else { return }
         let p = g.location(in: pdf), x = p.x / pdf.bounds.width
         // The very top is for the controls, whatever is printed there.
         if p.y + pdf.frame.minY < 50 { return reader.touched() }
+        // Close to a panel, a touch isn't a turn of the page.
+        let close = comic && self.close
         if let page = pdf.page(for: p, nearest: false), let hit = page.annotation(at: pdf.convert(p, to: page)), let id = hit.userName, reader.item.marks.contains(where: { $0.id == id }) { return reader.pick(id, at: pdf.convert(hit.bounds, from: page)) }
         if paired, !reader.chrome, reader.held == nil, let page = pdf.page(for: p, nearest: false), let link = link(at: pdf.convert(p, to: page), on: page) { return open(link, on: page, at: p) }
         if let page = pdf.page(for: p, nearest: false), let doc = pdf.document {
@@ -108,7 +134,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
             }
         }
         if paired, !reader.chrome, reader.held == nil, let page = pdf.page(for: p, nearest: false), let (thing, area) = thing(at: pdf.convert(p, to: page), on: page) { return show(thing, area, on: page) }
-        if reader.chrome || reader.held != nil || p.y < pdf.bounds.height * 0.15 { reader.touched() }
+        if close || reader.chrome || reader.held != nil || p.y < pdf.bounds.height * 0.15 { reader.touched() }
         else if x > 0.27, !pdf.canGoToNextPage { reader.finished() }
         else { Task { await turn(x > (sheet.pages == 2 ? 0.2 : 0.27)) } }
     }
@@ -266,14 +292,16 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
         asked = (look, sheet)
         // Opened somewhere in the middle, it can't know its page before it's tied to its text. A moment later it can.
         if paired, !placed, twin == nil, reader?.item.leaf == nil, reader?.item.place != .init() { return }
-        view.page.backgroundColor = .white
+        let new = (self.look.stock, self.look.warmth) != (look.stock, look.warmth) || !placed
+        self.look = look
+        view.page.backgroundColor = desk(look)
         pdf.frame = trimmed ? CGRect(x: 0, y: 24, width: sheet.screen.width, height: sheet.screen.height - 24 - max(sheet.bottom - 10, 24)) : view.page.bounds
         pdf.tintColor = UIColor(look.pick.color)
-        tint.backgroundColor = UIColor((look.night ? look.ink : look.paper).color)
+        tint.backgroundColor = UIColor((comic ? own.paper : look.night ? look.ink : look.paper).color)
         lift.backgroundColor = UIColor(look.paper.color)
-        negative.isHidden = !look.night; lift.isHidden = !look.night
+        negative.isHidden = !look.night || comic; lift.isHidden = !look.night || comic
         pdf.overrideUserInterfaceStyle = .light
-        if (self.look.stock, self.look.warmth) != (look.stock, look.warmth) || !placed { self.look = look; reader.map { paint($0.item.marks) } }
+        if new { blank(pdf); reader.map { paint($0.item.marks) } }
         if let goal, placed, self.sheet.screen == sheet.screen, let page = pdf.document?.page(at: goal) { self.goal = nil; pdf.go(to: page) }
         guard !placed || self.sheet.screen != sheet.screen || self.sheet.pages != sheet.pages else {
             // Folded and opened again, nothing about it has changed but that it's seen.
@@ -315,10 +343,17 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
         placed = true
         moved(reflow: true)
     }
+    private func desk(_ look: Look) -> UIColor { comic && look.night ? .black : .white }
+    /// The light a comic is seen in: its own white under your lamp, and less of it at night.
+    private var own: (paper: Look.RGB, look: Look) {
+        var day = look
+        if day.night { day.stock = .white }
+        return (Look.RGB(look.night ? 0xC4C4C4 : 0xFFFFFF).lit(look.warmth), day)
+    }
     /// PDFKit puts a grey desk under its pages each time it lays them out anew.
     private func blank(_ view: UIView) {
-        pdf.backgroundColor = .white
-        for v in view.subviews where !(String(describing: type(of: v)).contains("PDFPageView")) { if v is UIScrollView || v.backgroundColor != nil { v.backgroundColor = .white }; blank(v) }
+        pdf.backgroundColor = desk(look)
+        for v in view.subviews where !(String(describing: type(of: v)).contains("PDFPageView")) { if v is UIScrollView || v.backgroundColor != nil { v.backgroundColor = desk(look) }; blank(v) }
     }
     private func selection(_ section: Int, _ start: Int, _ end: Int) -> PDFSelection? {
         guard paired else { return words(section, start, end) }
@@ -350,7 +385,7 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
     }
     private func draw(_ m: Item.Mark) -> [PDFAnnotation] {
         guard let s = selection(m.section, m.start, m.end) else { return [] }
-        return draw(s, ink: m.shade.map { look.marker($0) } ?? look.faint, id: m.id, line: m.shade == nil)
+        return draw(s, ink: m.shade.map { comic ? own.look.marker($0, on: own.paper) : look.marker($0) } ?? (comic ? own.look : look).faint, id: m.id, line: m.shade == nil)
     }
     private func draw(_ s: PDFSelection, ink: Look.RGB, id: String? = nil, line: Bool = false) -> [PDFAnnotation] {
         guard let page = s.pages.first else { return [] }
@@ -379,8 +414,8 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
     }
     /// The colour that will look like this one, once the sheets of light above the page have had their say.
     private func under(_ c: Look.RGB) -> CGColor {
-        let over = look.night ? look.ink : look.paper, under = look.night ? look.paper : .init(r: 0, g: 0, b: 0)
-        func ink(_ want: Double, _ tint: Double, _ base: Double) -> Double { let v = min(1, max(0, (want - base) / (255 - base) * 255 / tint)); return look.night ? 1 - v : v }
+        let night = look.night && !comic, over = comic ? own.paper : night ? look.ink : look.paper, under = night ? look.paper : .init(r: 0, g: 0, b: 0)
+        func ink(_ want: Double, _ tint: Double, _ base: Double) -> Double { let v = min(1, max(0, (want - base) / (255 - base) * 255 / tint)); return night ? 1 - v : v }
         return CGColor(red: ink(c.r, over.r, under.r), green: ink(c.g, over.g, under.g), blue: ink(c.b, over.b, under.b), alpha: 1)
     }
     func hold(_: Bool) {}
@@ -397,6 +432,25 @@ final class PDFPages: NSObject, Pages, UIGestureRecognizerDelegate, PDFDocumentD
         }
         let pages = pdf.visiblePages
         return (pages.first.flatMap { pdf.document?.index(for: $0) } ?? 0, 0, pages.compactMap(\.string).joined(separator: "\n"))
+    }
+    func sight() async -> Data? {
+        guard comic, let doc = pdf.document, let page = pdf.currentPage else { return nil }
+        let i = doc.index(for: page), first = i - i % sheet.pages, pages = (first..<min(count, first + sheet.pages)).compactMap(doc.page)
+        guard !pages.isEmpty else { return nil }
+        // Big enough for the smallest lettering.
+        let tall = 1500.0
+        let sizes = pages.map { let b = $0.bounds(for: .cropBox); return CGSize(width: b.width / b.height * tall, height: tall) }, how = UIGraphicsImageRendererFormat()
+        how.scale = 1; how.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: sizes.reduce(0) { $0 + $1.width }, height: tall), format: how).jpegData(withCompressionQuality: 0.5) { c in
+            UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 9999, height: tall))
+            var x = 0.0
+            for (page, size) in zip(pages, sizes) {
+                let box = page.bounds(for: .cropBox), k = tall / box.height
+                c.cgContext.saveGState(); c.cgContext.translateBy(x: x, y: tall); c.cgContext.scaleBy(x: k, y: -k); c.cgContext.translateBy(x: -box.minX, y: -box.minY)
+                page.pageRef.map(c.cgContext.drawPDFPage); c.cgContext.restoreGState()
+                x += size.width
+            }
+        }
     }
     func box(_ p: Passage) async -> CGRect? {
         guard let s = selection(p.section, p.start, p.end), let page = s.pages.first, pdf.visiblePages.contains(page) else { return nil }

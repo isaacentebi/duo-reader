@@ -49,7 +49,7 @@ import SwiftUI
         }
         guard let item = library.item(item.id) else { return }
         library.reading = true
-        desk.turn(to: item.shelf == .papers)
+        desk.turn(to: item.shelf == .papers || item.comic == true)
         lift = still ? nil : cover.map { (item, $0) }
         let book = Reader(item, library: library, at: spot)
         book.closed = { [weak self] in self?.put() }

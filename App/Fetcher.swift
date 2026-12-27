@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 import WebKit
 
 /// What capture.js found on a page.
@@ -11,6 +12,45 @@ nonisolated struct Capture: Codable {
     /// The site says there's nothing at this address.
     var missing: Bool?
     var images: [String]?
+}
+
+/// Brings in something big. iOS carries on with it when Folio isn't on the screen.
+nonisolated final class Haul: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let shared = Haul()
+    private struct Load { let done: CheckedContinuation<(URL, URLResponse), Error>, tell: (@Sendable (String) -> Void)?; var file: URL? }
+    private let loads = Mutex([Int: Load]())
+    private var session: URLSession!
+    private override init() {
+        super.init()
+        let how = URLSessionConfiguration.background(withIdentifier: "folio.haul")
+        how.isDiscretionary = false
+        session = URLSession(configuration: how, delegate: self, delegateQueue: nil)
+    }
+
+    func fetch(_ request: URLRequest) async throws -> (URL, URLResponse) {
+        // Whatever was on its way when Folio was last closed for good has nobody waiting for it.
+        for old in await session.allTasks where loads.withLock({ $0[old.taskIdentifier] == nil }) { old.cancel() }
+        let task = session.downloadTask(with: request), tell = Library.teller
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { done in
+                loads.withLock { $0[task.taskIdentifier] = Load(done: done, tell: tell) }
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
+    }
+    func urlSession(_: URLSession, downloadTask task: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten so: Int64, totalBytesExpectedToWrite all: Int64) {
+        guard all > 8_000_000 else { return }
+        loads.withLock { $0[task.taskIdentifier]?.tell }?("Downloading, \(so * 100 / all)% of \(all / 1_000_000) MB")
+    }
+    func urlSession(_: URLSession, downloadTask task: URLSessionDownloadTask, didFinishDownloadingTo file: URL) {
+        let kept = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        guard (try? FileManager.default.moveItem(at: file, to: kept)) != nil else { return }
+        loads.withLock { $0[task.taskIdentifier]?.file = kept }
+    }
+    func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let load = loads.withLock({ $0.removeValue(forKey: task.taskIdentifier) }) else { return }
+        if let file = load.file, let response = task.response { load.done.resume(returning: (file, response)) } else { load.done.resume(throwing: error ?? URLError(.cannotCreateFile)) }
+    }
 }
 
 /// Turns a link into something to read.
@@ -44,7 +84,8 @@ enum Fetcher {
             item.link = url
             return item
         }
-        let (file, response) = try await URLSession.shared.download(for: request(url))
+        // A PDF can be very big. It keeps coming while you're somewhere else, and says how far it is.
+        let (file, response) = url.pathExtension.lowercased() == "pdf" ? try await Haul.shared.fetch(request(url)) : try await URLSession.shared.download(for: request(url))
         if let code = (response as? HTTPURLResponse)?.statusCode, code == 404 || code == 410 { throw URLError(.fileDoesNotExist) }
         switch response.mimeType {
         case "application/pdf": return try await pdf(file, link: url, name: response.suggestedFilename)

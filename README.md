@@ -10,6 +10,7 @@ A reader for iPhone Duo. Books, papers, Substacks and blogs, set like a printed 
 
 - `Web/reader.js` lays out the pages: Knuth-Plass line breaking, hanging punctuation, a shared line grid, its own page breaks.
 - A paper is there twice. `App/PDFPages.swift` shows the authors' own pages on the open phone, their margins cut away by `App/Original.swift`. The page engine shows the same words as text on the closed one, divided at the headings, with formulas drawn by KaTeX. `App/Twin.swift` ties the two word by word, and `App/PaperPages.swift` goes from one to the other. Everything kept about a paper is kept by its place in the text.
+- A comic is a PDF that is mostly drawing. `App/Lettering.swift` spots one, reads its lettering once and lays it invisibly over the untouched pictures, so it can be highlighted and searched. The page keeps its own black and white, two touches go close to a panel, and the companion is shown the pages you're looking at.
 - `App/Guide.swift` has the brain read a paper once and say where to go in it; `App/Itinerary.swift` shows the way.
 - `App/` is the app. `Companion.swift` is the conversation, `Brains.swift` connects ChatGPT and Claude.
 - `App/Kit.swift` holds the two voices: `Font.book` for the book's own words, `Font.ui` for everything the app says. What isn't the book lies over it on white (`Look.sheet`).
