@@ -6,12 +6,17 @@ nonisolated struct Guide: Codable {
         let heading: Bool
     }
     struct Map {
-        let points: [Point], paper: String
+        let points: [Point], paper: String, notation: String
         init(_ text: [SectionText], _ contents: [Item.Heading], source: URL) {
-            // A list item can look just like an equation number in the extracted text.
             let html = (try? String(contentsOf: source, encoding: .utf8)) ?? ""
+            let markup = html as NSString
+            // Flattening MathML can turn √5 into 5. Give a second attempt the original notation.
+            let math = try! NSRegularExpression(pattern: #"<math\b[^>]*\balttext="([^"]+)""#)
+            notation = math.matches(in: html, range: NSRange(html.startIndex..., in: html))
+                .map { markup.substring(with: $0.range(at: 1)) }.joined(separator: "\n")
+            // A list item can look just like an equation number in the extracted text.
             let tags = try! NSRegularExpression(pattern: #"ltx_tag_equation[^>]*>\s*(\([\d.]+[a-z]?\))"#)
-            let equations = Set(tags.matches(in: html, range: NSRange(html.startIndex..., in: html)).map { (html as NSString).substring(with: $0.range(at: 1)) })
+            let equations = Set(tags.matches(in: html, range: NSRange(html.startIndex..., in: html)).map { markup.substring(with: $0.range(at: 1)) })
             var points: [Point] = [], pages: [String] = []
             // Number the authors' actual headings and captions. Older papers printed headings as ordinary lines.
             let labels = try! NSRegularExpression(pattern: #"(?m)^[ \t]*(Abstract[ \t]*$|(?:Figure|Table|Algorithm)\s+[A-Z]?\d+(?:\.\d+)*[a-z]?(?=[:.：])|(?:Theorem|Lemma|Proposition)\s+\d+(?:\.\d+)*(?=[. (]|$)|\(\d+(?:\.\d+)*[a-z]?\)[ \t]*$|\d+(?:\.\d+)*\. +\p{Lu}[^\n]*$)"#)
@@ -143,8 +148,9 @@ nonisolated struct Guide: Codable {
             }
             history += ideas.map { "\($0.title) · \($0.date.formatted(date: .abbreviated, time: .omitted)) · Idea: \($0.words)" }
             let input = map.paper + "\nReader history: " + (history.isEmpty ? "None." : history.joined(separator: "\n"))
-            for _ in 0..<2 {
-                var talk = [brain.you(input)], answer = ""
+            for attempt in 0..<2 {
+                let appendix = attempt == 0 || map.notation.isEmpty ? "" : "\nOriginal formulas in order, where the plain text lost notation:\n" + map.notation
+                var talk = [brain.you(input + appendix)], answer = ""
                 do {
                     try await brain.answer(&talk, system: Guide.prompt, tools: [], book: item.id) { piece in
                         answer += piece
