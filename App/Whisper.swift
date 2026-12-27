@@ -27,7 +27,8 @@ import SwiftUI
         await reader.known()
         let all = reader.text.map(\.text), lines = reader.item.kind == .pdf
         guard !all.isEmpty else { return }
-        if let old: [Names.Entry] = read("cast.json") { cast = old }
+        // Nobody at all isn't an answer. The brain was asked at a bad moment, and is asked again.
+        if let old: [Names.Entry] = read("cast.json"), !old.isEmpty { cast = old }
         else {
             guard let brain = Accounts.shared.brain else { return }
             let item = reader.item, work = Self.reading[item.id] ?? Task { await Self.cast(of: all, lines: lines, item, brain) }
@@ -103,7 +104,8 @@ import SwiftUI
             try? await Task.sleep(for: .seconds(wait))
             var talk = [brain.you(list.map { "\($0.name) ×\($0.times): \($0.place)" }.joined(separator: "\n"))], text = ""
             guard (try? await brain.answer(&talk, system: casting(item), tools: [], book: item.id, say: { text += $0 }, doing: { _ in })) != nil else { continue }
-            return Names.entries(text, from: list)
+            let found = Names.entries(text, from: list)
+            if !found.isEmpty { return found }
         }
         return nil
     }
