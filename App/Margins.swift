@@ -4,9 +4,23 @@ import SwiftUI
 struct Foot: View {
     @Environment(Desk.self) private var desk
     @Environment(Table.self) private var table
-    let reader: Reader, sheet: Sheet
+    let reader: Reader, sheet: Sheet, route: () -> Void
     var body: some View {
         HStack(spacing: 0) { number(0); if sheet.pages == 2 { number(1) } }
+            .overlay(alignment: .leading) {
+                if let guide = reader.guide.route {
+                    Group {
+                        if let next = guide.next(in: reader) {
+                            word("Skip to " + next.short, "arrow.right") { reader.visit(next) }
+                        } else if guide.finished(in: reader) {
+                            word("Takeaway", "lightbulb", route)
+                        } else if reader.item.place.section == 0 && reader.item.place.offset == 0 {
+                            word("Route", "arrow.triangle.turn.up.right.diamond", route)
+                        }
+                    }
+                    .lineLimit(1).frame(maxWidth: sheet.screen.width / (sheet.pages == 2 ? 4 : 2) - 35, alignment: .leading).padding(.leading, 14)
+                }
+            }
             // After a jump, the way back, until you turn the page. Or an answer that finished while you were reading on. Or, after
             // some days away, where you were.
             .overlay(alignment: .trailing) {
@@ -38,7 +52,7 @@ struct Tools: View {
         VStack(spacing: 12) {
             Rail([("Library", "chevron.left", close)])
             Rail([("Contents", "list.bullet", { panel = .contents }), ("Text", "textformat.size", { panel = .look }),
-                  ("Chat", "bubble.left", { reader.open() })] + (reader.item.shelf == .papers ? [("Idea about this page", "square.and.pencil", reader.pageIdea)] : []))
+                  ("Chat", "bubble.left", { reader.open() })] + (reader.item.shelf == .papers ? [("Idea about this page", "square.and.pencil", { reader.pageIdea() })] : []))
         }
     }
 }

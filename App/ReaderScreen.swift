@@ -39,7 +39,7 @@ struct ReaderScreen: View {
                 PageHost(pages: reader.pages, look: desk.look, sheet: sure ? sheet : nil)
                     .frame(width: page.width, height: page.height)
                     .opacity(reader.done ? 0 : 1)
-                Foot(reader: reader, sheet: sheet).frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
+                Foot(reader: reader, sheet: sheet) { panel = .contents }.frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
                 if reader.chrome {
                     Group {
                         // The lines at the very top and bottom make way for what's laid over them.
@@ -80,7 +80,7 @@ struct ReaderScreen: View {
         .preferredColorScheme(desk.look.night ? .dark : .light)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
-        .onChange(of: Accounts.shared.using) { Task { await reader.whisper.learn() } }
+        .onChange(of: Accounts.shared.using) { reader.guide.start(reader); Task { await reader.whisper.learn() } }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { was, now in
             now == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off()

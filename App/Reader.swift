@@ -70,7 +70,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case idea, explain, ask, note, copy, look, show, remove, mark(Hue) }
+    enum Ask { case idea, check, explain, ask, note, copy, look, show, remove, mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -141,6 +141,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
 
+    let guide = ReadingGuide()
+    var routeTime: String? { guide.route?.time(at: pace) }
     private var pace = UserDefaults.standard.object(forKey: "reading pace") as? Double ?? 1100   // characters a minute
     private var turned: (at: Date, end: Int)?
     /// The book as it was, if you only came to look something up, and what you came for.
@@ -181,6 +183,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             // The library draws the same line, so it goes by the same count.
             let sizes = found.map { $0.text.utf16.count }
             if !sizes.isEmpty, item.lengths != sizes { item.lengths = sizes }
+            if laid != .zero { guide.start(self) }
         }
     }
     /// The same, for a book so new it's still being read through.
@@ -259,6 +262,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         if talking || idea != nil { about = topic }
         laid = screen
         pages.view.show(on: screen)
+        guide.start(self)
     }
     func unsettled() { setting += 1; laid = .zero; chosen = nil; pages.view.hide() }
 
@@ -274,6 +278,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         text = sections.enumerated().map { i, s in SectionText(title: item.whereabouts(.init(section: i, offset: contents.first { $0.section == i }?.offset ?? 0)), text: s) }
         item.lengths = sections.map(\.utf16.count)
         library.index(text, for: item)
+        if laid != .zero { guide.start(self) }
         measure()
         library.save(record)
     }
@@ -453,6 +458,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         case .note: note(beside: passage, at: spot ?? held?.at ?? .zero)
         case .show: open(about: spot ?? held?.at, passage); companion.ask(Companion.show, about: passage)
         case .ask: open(about: spot ?? held?.at, passage); companion.attached = passage
+        case .check:
+            open(about: spot ?? held?.at, passage)
+            companion.ask("Check this against the paper.", about: passage)
         case .explain:
             open(about: spot ?? held?.at, passage)
             // Once is enough. What it said is still there.
@@ -460,10 +468,11 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
     }
 
-    func pageIdea() {
+    func pageIdea(_ suggestion: String = "") {
         Task {
             let page = await pages.visible()
             jot(.init(section: page.section, start: page.offset, end: page.offset + page.text.utf16.count, text: page.text), at: nil)
+            idea?.write(suggestion)
         }
     }
 

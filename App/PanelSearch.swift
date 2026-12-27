@@ -113,7 +113,7 @@ nonisolated extension Item.Heading {
 
 /// What you're looking for in this book. It outlives the panel, so you can look at one place and come back for the next.
 @Observable final class Search {
-    enum Tab: String, CaseIterable { case contents = "Chapters", highlights = "Highlights", find = "Search" }
+    enum Tab: String, CaseIterable { case route = "Route", contents = "Chapters", highlights = "Highlights", find = "Search" }
     // The sheet becomes a new card when the phone opens; keep its place with the search.
     var tab = Tab.contents
     var words = "" { didSet { if words != oldValue { look() } } }
@@ -123,7 +123,10 @@ nonisolated extension Item.Heading {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var left: Date?
 
-    init(_ reader: Reader) { self.reader = reader }
+    init(_ reader: Reader) {
+        self.reader = reader
+        if reader.guide.available { tab = .route }
+    }
 
     var asking: Bool { words.contains { $0.isLetter || $0.isNumber } }
     private func look() {
@@ -137,5 +140,8 @@ nonisolated extension Item.Heading {
     }
     func leave() { left = .now }
     /// Come back soon and your results are still there. Come back later and it's a fresh page.
-    func come() { if let left, Date.now.timeIntervalSince(left) > 300 { words = ""; tab = .contents } }
+    func come() {
+        if let left, Date.now.timeIntervalSince(left) > 300 { words = ""; tab = reader.guide.available ? .route : .contents }
+        left = nil
+    }
 }

@@ -54,12 +54,13 @@ struct ChoiceBar: View {
             if let name = reader.name { WhoLines(reader: reader, name: name.text).padding(.horizontal, 19).padding(.top, 14).frame(width: 398) }
             Rows(on: reader.under.first?.shade, pick: { reader.act(.mark($0)) }, remove: reader.under.isEmpty ? nil : { reader.act(.remove) }) {
                 BarWord("Explain") { reader.act(.explain) }
+                if reader.item.shelf == .papers { BarWord("Check") { reader.act(.check) } }
                 BarWord("Ask") { reader.act(.ask) }
                 BarWord("Note") { reader.act(.note) }
                 if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea) } }
                 BarWord("Copy") { reader.act(.copy) }
                 // A dictionary knows nothing of the people in a book.
-                if reader.name == nil { BarWord("Look up") { reader.act(.look) } }
+                if reader.name == nil && reader.item.shelf != .papers { BarWord("Look up") { reader.act(.look) } }
             }
         }
         .fixedSize(horizontal: true, vertical: true).modifier(Bar())
