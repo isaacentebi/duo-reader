@@ -267,7 +267,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     }
     private var volume: [String: Any] {
         guard let item = reader?.item else { return [:] }
-        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "lang": item.language]
+        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "paper": item.kind == .paper, "lang": item.language]
     }
 
     private var style: [String: Any] {
