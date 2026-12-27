@@ -176,7 +176,9 @@ async function equations(flow) {
     let face = made.get(key)?.cloneNode(true)
     if (!face) {
       face = document.createElement('span')
-      try { katex.render(tex, face, { displayMode, output: 'html', strict: 'ignore' }) }
+      // Plain TeX turns up in older papers. These names have modern equivalents.
+      const macros = { '\\mbox': '\\text', '\\tenrm': '\\rm', '\\eqalign': '\\begin{aligned}#1\\end{aligned}' }
+      try { katex.render(tex.replaceAll('\\lx@sectionsign', '\\S'), face, { displayMode, macros, output: 'html', strict: 'ignore' }) }
       catch { continue }
       made.set(key, face)
     }
@@ -212,11 +214,14 @@ async function compose(was) {
   flow.style.cssText = ''
   flow.classList.remove('whole')
   flow.classList.add('draft')
-  flow.append(s.clean.cloneNode(true))
+  // A paper can have thousands of MathML nodes. Keep only one copy while reading.
+  if (!book.paper) flow.append(s.clean.cloneNode(true))
+  else if (s.clean.hasChildNodes()) flow.append(s.clean)
+  else flow.append(...(await parse(s.i)).body.childNodes)
   const pictures = () => Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {})))
   const decoding = book.paper && pictures()
   if (book.paper) {
-    flow.classList.add('paper')
+    flow.setAttribute('data-paper', '')
     for (const cite of flow.querySelectorAll('.ltx_cite')) {
       if (!/^[\d\s,;–‒−—[\]-]+$/.test(cite.textContent)) continue
       cite.classList.add('numbers')
@@ -274,7 +279,7 @@ async function compose(was) {
 function printed(s) {
   const left = s.flow.getBoundingClientRect().left, r = document.createRange(), ends = []
   for (const { node } of s.nodes.filter(n => n.node.data.trim()).slice(-4)) { r.selectNodeContents(node); ends.push(...r.getClientRects()) }
-  for (const el of [...s.flow.querySelectorAll('img, svg, hr, table, figure, math')].slice(-4)) ends.push(...el.getClientRects())
+  for (const el of [...s.flow.querySelectorAll('img, svg, hr, table, figure, math')].slice(-4)) ends.push(...(book.paper && el.closest('.tex') || el).getClientRects())
   return 1 + Math.max(0, ...ends.filter(b => b.width && b.height).map(b => Math.floor((b.left - left + 2) / stride())))
 }
 
@@ -367,7 +372,11 @@ function shrink(s) {
       el.style.zoom = zoom = Math.max(limit, zoom * z)
     }
   }
-  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) if (!el.classList.contains('laid') && !el.parentElement.closest(book.paper ? 'table:not(.laid), svg, .tex' : 'table:not(.laid), svg')) fit(el, book.paper && el.matches('.ltx_eqn_table, math') ? .8 : .4)
+  for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) {
+    if (el.classList.contains('laid') || el.parentElement.closest('table:not(.laid), svg')) continue
+    if (book.paper && el.closest('.tex')) continue
+    fit(el, book.paper && el.matches('.ltx_eqn_table, math') ? .88 : .4)
+  }
   // Verse and code keep their own lines if the type can shrink a little to fit them.
   for (const el of s.flow.querySelectorAll('pre')) {
     el.style.whiteSpace = 'pre'
@@ -691,7 +700,7 @@ function range(s, start, end) {
   const [last, at] = find(s, Math.max(start, end - 1))
   r.setStart(...find(s, start)); r.setEnd(last, end > start ? Math.min(at + 1, last.length ?? at) : at)
   if (book.paper) {
-    const a = r.startContainer.parentElement.closest('.tex'), b = last.parentElement.closest('.tex')
+    const a = r.startContainer.parentElement?.closest('.tex'), b = last.parentElement?.closest('.tex')
     if (a) r.setStartBefore(a)
     if (b) r.setEndAfter(b)
   }
@@ -1237,6 +1246,7 @@ const box = (s, m) => {
 let choosing = 0
 document.addEventListener('selectionchange', () => {
   const sel = getSelection(), on = !sel.isCollapsed && !!sel.toString().trim()
+  if (book?.paper && on) excerpt = null
   clearTimeout(choosing)
   post('selecting', { on })
   if (on) choosing = setTimeout(() => {
@@ -1290,7 +1300,8 @@ let excerpt
 async function inspect(el, s) {
   const panel = document.createElement('dialog'), page = document.createElement('div'), bar = document.createElement('div')
   panel.className = 'lens'
-  page.className = 'flow web paper'
+  page.className = 'flow web'
+  page.setAttribute('data-paper', '')
   const copy = document.importNode(el, true)
   for (const face of copy.querySelectorAll('.tex')) face.replaceWith(...face.childNodes)
   for (const item of [copy, ...copy.querySelectorAll('[style], .laid')]) {
