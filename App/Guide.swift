@@ -69,12 +69,13 @@ nonisolated struct Guide: Codable {
         let id: Int, point: Point, pace: Pace, why: String
         var short: String {
             let label = point.title, first = label.split(separator: " ").first
-            return first?.first?.isNumber == true ? String(first!) : label
+            if let first, first.first?.isNumber == true { return String(first).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            return label
         }
     }
     let claim, caveat, experiment: String
     let stops: [Stop]
-    let lengths: [Int]
+    let lengths, exhibits: [Int]
 
     init?(_ answer: String, map: Map, lengths: [Int]) {
         let lines = answer.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -91,6 +92,7 @@ nonisolated struct Guide: Codable {
         }
         guard stops.contains(where: { $0.pace == .read }), !caveat.isEmpty, !experiment.isEmpty else { return nil }
         self.stops = stops; self.lengths = lengths
+        exhibits = map.points.filter { !$0.heading }.map { lengths.prefix($0.section).reduce(0, +) + $0.offset }
         claim = first; self.caveat = caveat; self.experiment = experiment
     }
 
@@ -103,8 +105,12 @@ nonisolated struct Guide: Codable {
             if stop.pace == .read { read.insert(integersIn: span) }
             if stop.pace == .skim { skim.insert(integersIn: span) }
         }
-        let minutes = Double(read.count) + Double(skim.subtracting(read).count) / 3
-        return "\(max(1, Int(ceil(minutes / pace)))) min of \(max(1, Int(ceil(Double(lengths.reduce(0, +)) / pace))))"
+        // A short formula or a graph still takes a pause to inspect.
+        let pause = pace / 2
+        var minutes = Double(read.count) + Double(skim.subtracting(read).count) / 3
+        for at in exhibits { minutes += read.contains(at) ? pause : skim.contains(at) ? pause / 3 : 0 }
+        let whole = Double(lengths.reduce(0, +)) + pause * Double(exhibits.count)
+        return "\(max(1, Int(ceil(minutes / pace)))) min of \(max(1, Int(ceil(whole / pace))))"
     }
 }
 
@@ -112,19 +118,20 @@ nonisolated struct Guide: Codable {
     private(set) var route: Guide?
     private(set) var opening = ""
     private(set) var writing = false
+    private var attempted = false
     private static var underway: [String: Task<Guide?, Never>] = [:]
 
     func start(_ reader: Reader) {
         let item = reader.item, text = reader.text
-        guard item.shelf == .papers, route == nil, !writing, !text.isEmpty else { return }
+        guard item.shelf == .papers, route == nil, !attempted, !text.isEmpty else { return }
         let file = item.folder.appending(path: "guide.json"), lengths = text.map { $0.text.utf16.count }
         if let data = try? Data(contentsOf: file), let old = try? JSONDecoder().decode(Guide.self, from: data), old.lengths == lengths {
             route = old; return
         }
         guard let brain = Accounts.shared.brain else { return }
-        writing = true
+        attempted = true; writing = true
         let papers = reader.library.all.filter { $0.shelf == .papers && $0.id != item.id && $0.gone != true && ($0.progress > 0 || !$0.marks.isEmpty) }
-        let ideas = Notebook.shared.entries.map(\.idea).filter { !$0.empty && $0.paper != item.id }
+        let ideas = Notebook.shared.entries.map(\.idea).filter { !$0.empty }
         let task = Self.underway[item.id] ?? Task { () -> Guide? in
             let pass = UIApplication.shared.beginBackgroundTask()
             defer { UIApplication.shared.endBackgroundTask(pass); Self.underway[item.id] = nil }

@@ -39,7 +39,7 @@ struct ReaderScreen: View {
                 PageHost(pages: reader.pages, look: desk.look, sheet: sure ? sheet : nil)
                     .frame(width: page.width, height: page.height)
                     .opacity(reader.done ? 0 : 1)
-                Foot(reader: reader, sheet: sheet).frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
+                Foot(reader: reader, sheet: sheet) { panel = .contents }.frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
                 if reader.chrome {
                     Group {
                         // The lines at the very top and bottom make way for what's laid over them.

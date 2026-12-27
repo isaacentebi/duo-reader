@@ -445,7 +445,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         case .ask: open(about: spot ?? held?.at, passage); companion.attached = passage
         case .check:
             open(about: spot ?? held?.at, passage)
-            companion.ask("Check this against the paper. Find the actual comparison or proof step it rests on. Cite the exact location and values or assumptions, then tell me what it fails to establish. If you can't find the evidence, say so.", about: passage)
+            companion.ask("Check this against the paper.", about: passage)
         case .explain:
             open(about: spot ?? held?.at, passage)
             // Once is enough. What it said is still there.
@@ -453,10 +453,11 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
     }
 
-    func pageIdea() {
+    func pageIdea(_ suggestion: String = "") {
         Task {
             let page = await pages.visible()
             jot(.init(section: page.section, start: page.offset, end: page.offset + page.text.utf16.count, text: page.text), at: nil)
+            idea?.write(suggestion)
         }
     }
 

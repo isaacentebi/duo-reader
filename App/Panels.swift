@@ -67,6 +67,7 @@ struct Panels: ViewModifier {
                 guard panel != nil else { return }
                 withAnimation(Motion.touch) { reader.chrome = false; reader.held = nil }
                 if search == nil { search = Search(reader) }
+                if panel == .contents && reader.guide.available { search?.tab = .route }
             }
     }
 }

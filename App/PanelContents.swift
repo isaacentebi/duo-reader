@@ -20,7 +20,7 @@ struct ContentsPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             Head("Contents", close: shut)
-            Picker("Show", selection: Binding { search.tab } set: { search.tab = $0; typing = $0 == .find }) { ForEach(Search.Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+            Picker("Show", selection: Binding { search.tab } set: { search.tab = $0; typing = $0 == .find }) { ForEach(Search.Tab.allCases.filter { $0 != .route || reader.guide.available }, id: \.self) { Text($0.rawValue).tag($0) } }
                 .pickerStyle(.segmented).labelsHidden().padding(.horizontal, side).padding(.bottom, Gap.step)
             if search.tab == .find {
                 HStack(spacing: Gap.near) {
@@ -38,13 +38,15 @@ struct ContentsPanel: View {
             }
             ZStack {
                 switch search.tab {
-                case .contents: Printed(reader: reader, side: side) { h in go { await reader.pages.go(h) } }.transition(.opacity)
+                case .route where reader.guide.available: Itinerary(reader: reader, close: shut)
+                case .route, .contents: Printed(reader: reader, side: side) { h in go { await reader.pages.go(h) } }.transition(.opacity)
                 case .highlights: Marked(reader: reader, side: side, go: go).transition(.opacity)
                 case .find: Places(search: search, side: side) { hit in go { await reader.pages.flash(hit) } }.transition(.opacity)
                 }
             }
             .frame(maxHeight: .infinity)
         }
+        .onChange(of: reader.guide.available) { if !$1 && search.tab == .route { search.tab = .contents } }
         .animation(Motion.touch, value: search.tab)
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
     }
