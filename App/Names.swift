@@ -3,7 +3,7 @@ import Foundation
 /// Finding names in a book's text. It only looks at letters; which of them are someone or something is for the brain to say.
 nonisolated enum Names {
     /// Someone, somewhere or something in a book, by every name the book gives it.
-    struct Entry: Codable { var kind: Kind, names: [String] }
+    struct Entry: Codable { var kind: Kind, names: [String], article: String? }
     enum Kind: String, Codable { case person, place, thing }
     struct Spot { var start, end, who: Int }
     struct Candidate { var name: String, times: Int, place: String }
@@ -96,8 +96,9 @@ nonisolated enum Names {
         var left = Set(list.map(\.name))
         return answer.split(separator: "\n").compactMap { line in
             guard let colon = line.firstIndex(of: ":"), let kind = Kind(rawValue: line[..<colon].trimmingCharacters(in: .whitespaces)) else { return nil }
-            let names = line[line.index(after: colon)...].split(separator: "|").map { plain($0.trimmingCharacters(in: .whitespaces)) }.filter { left.remove($0) != nil }
-            return names.isEmpty ? nil : .init(kind: kind, names: names)
+            let parts = line[line.index(after: colon)...].components(separatedBy: " @ ")
+            let names = parts[0].split(separator: "|").map { plain($0.trimmingCharacters(in: .whitespaces)) }.filter { left.remove($0) != nil }
+            return names.isEmpty ? nil : .init(kind: kind, names: names, article: parts.count == 2 ? parts[1] : "")
         }
     }
 
