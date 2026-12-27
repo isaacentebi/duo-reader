@@ -123,6 +123,8 @@ nonisolated enum Finds {
         let mine = Set(Locale.preferredLanguages.compactMap { Locale(identifier: "en").localizedString(forLanguageCode: String($0.prefix(2))) })
         let all = await read(url).flatMap(Node.read)?.all("entry").compactMap { entry -> (Find, Bool)? in
             guard let n = entry.first("id")?.words.firstMatch(of: /\/ebooks\/(\d+)\.opds/)?.1, let title = entry.first("title")?.words else { return nil }
+            // Some are recordings. Nothing says so but the little loudspeaker beside them.
+            guard !entry.all("link").contains(where: { $0.attributes["href"]?.contains("oL2nkwAAAAlwSFlzAAAASAAAAEgA") == true }) else { return nil }
             let tongue = title.firstMatch(of: /\(([A-Z][a-z]+)\)$/).map { String($0.1) }
             return (Find(title: title.replacing(/\s+:\s+/, with: ": "), by: entry.first("content")?.words ?? "", from: "Project Gutenberg", link: URL(string: "https://www.gutenberg.org/ebooks/\(n)")!, cover: URL(string: "https://www.gutenberg.org/cache/epub/\(n)/pg\(n).cover.medium.jpg")), tongue.map(mine.contains) ?? true)
         }
@@ -147,12 +149,13 @@ nonisolated enum Finds {
         if page.host()?.hasSuffix("standardebooks.org") == true, (3...5).contains(parts.count), !parts.contains("downloads") { return page.appending(path: "downloads/\(parts.dropFirst().joined(separator: "_")).epub") }
         return nil
     }
+    struct Problem: LocalizedError { var errorDescription: String? { "There’s nothing to read in this one, only pictures or sound." } }
     static func fetch(_ file: URL) async throws -> URL {
         var (got, r) = try await URLSession.shared.download(for: Fetcher.request(file))
         // Standard Ebooks thanks you on a page of its own, which then goes on to the book.
         if r.mimeType != "application/epub+zip", let page = try? String(contentsOf: got, encoding: .utf8), let on = page.firstMatch(of: /http-equiv="refresh" content="0; url=([^"]+)"/)?.1,
            let next = URL(string: String(on).replacing("&amp;", with: "&"), relativeTo: file)?.absoluteURL { (got, r) = try await URLSession.shared.download(for: Fetcher.request(next)) }
-        guard r.mimeType == "application/epub+zip" else { throw URLError((r as? HTTPURLResponse)?.statusCode == 404 ? .fileDoesNotExist : .cannotDecodeContentData) }
+        guard r.mimeType == "application/epub+zip" else { throw (r as? HTTPURLResponse)?.statusCode == 404 ? Problem() : URLError(.cannotDecodeContentData) }
         return got
     }
 }

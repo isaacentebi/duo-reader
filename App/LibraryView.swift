@@ -10,6 +10,8 @@ struct LibraryView: View {
     @Environment(Desk.self) private var desk
     let span: Span
     @State private var adding = false
+    /// What you're looking for and what's been found. Kept here, so it's still there when the phone is folded.
+    @State private var asked = Asked()
     @State private var settings = false
     @State private var dropping = false
     @State private var top = ScrollPosition(edge: .top)
@@ -36,7 +38,7 @@ struct LibraryView: View {
                     if shelf.items.isEmpty, !coming {
                         VStack(alignment: .leading, spacing: Gap.step) {
                             Text("Nothing to read yet. Add a book, a paper or anything on the web.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color)
-                            AddForm(done: {})
+                            Act("Add something", font: .ui(17, .semibold)) { adding = true }
                         }.frame(maxWidth: 420, alignment: .leading)
                     }
                     if span.spread {
@@ -68,7 +70,7 @@ struct LibraryView: View {
         .environment(\.places, places)
         .ignoresSafeArea()
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
-        .over($adding) { _, close in VStack(spacing: 0) { Head("Add", close: close); AddForm(done: close).padding(.horizontal, Gap.side) } }
+        .over($adding) { _, close in VStack(spacing: 0) { Head("Add", close: close); AddForm(asked: $asked, done: { asked = Asked(); close() }).padding(.horizontal, Gap.side) } }
         .over($settings) { SettingsView(close: $1) }
         // What's first has changed: the book you've just put down, or something on its way in.
         .onChange(of: now?.id) { top.scrollTo(edge: .top) }
@@ -226,29 +228,30 @@ private struct Held: ViewModifier {
     }
 }
 
+private struct Asked { var words = "", found: Finds.Found?, by = "" }
+
 /// Adding something: a line for its name or its link, and the other ways in.
 private struct AddForm: View {
     @Environment(Library.self) private var library
     @Environment(Desk.self) private var desk
     @Environment(\.scenePhase) private var phase
+    @Binding var asked: Asked
     let done: () -> Void
-    @State private var words = ""
-    @State private var found: Finds.Found?
     @State private var looking = false
     @State private var copied = false
     @FocusState private var writing: Bool
     var body: some View {
-        let link = URL(typed: words), asked = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = URL(typed: asked.words), words = asked.words.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Image(systemName: link == nil ? "magnifyingglass" : "link").foregroundStyle(desk.look.faint.color).frame(width: 22).padding(.trailing, 10)
-                TextField("", text: $words, prompt: Text("Title, author or link").foregroundStyle(desk.look.faint.color))
+                TextField("", text: $asked.words, prompt: Text("Title, author or link").foregroundStyle(desk.look.faint.color))
                     .font(.word).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).onSubmit { if let link { add(link) } }.focused($writing).frame(minHeight: 50).accessibilityLabel("Title, author or link")
                 if let link { Act("Add", font: .ui(17, .semibold)) { add(link) }.transition(.opacity) }
                 else if looking { Dots().transition(.opacity) }
             }
             .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($writing).animation(Motion.touch, value: link != nil).animation(Motion.touch, value: looking)
-            if asked.isEmpty || link != nil {
+            if words.isEmpty || link != nil {
                 HStack(spacing: 10) {
                     if copied { way("Use copied link", "doc.on.clipboard", paste) }
                     way("Choose a file", "folder") { Files.shared.open() }
@@ -264,12 +267,13 @@ private struct AddForm: View {
             Files.shared.prepare()
         }
         // A moment after you stop typing. What was found before stays until there's something to take its place.
-        .task(id: asked) {
-            guard asked.count > 1, link == nil else { found = nil; looking = false; return }
+        .task(id: words) {
+            guard words.count > 1, link == nil else { asked.found = nil; asked.by = ""; looking = false; return }
+            guard asked.by != words else { return }
             looking = true
             guard (try? await Task.sleep(for: .milliseconds(450))) != nil else { return }
-            let all = await Finds.search(asked)
-            if !Task.isCancelled { found = all; looking = false }
+            let all = await Finds.search(words)
+            if !Task.isCancelled { asked.found = all; asked.by = words; looking = false }
         }
         // This only asks whether there is a link. iOS keeps what it says to itself until you tap.
         .task(id: phase) { copied = ((try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []).contains(\.probableWebURL) }
@@ -277,7 +281,7 @@ private struct AddForm: View {
     private var results: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let found {
+                if let found = asked.found {
                     if found.books.isEmpty, found.papers.isEmpty { Text(found.lost ? "Couldn’t reach any of them. Are you online?" : "Nothing by that name.").font(.text).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room) }
                     ForEach(found.papersFirst ? ["Papers", "Books"] : ["Books", "Papers"], id: \.self) { name in
                         let all = name == "Books" ? found.books : found.papers
