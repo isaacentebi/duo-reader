@@ -1149,6 +1149,12 @@ document.addEventListener('click', async e => {
     if (pic?.length === 1) return post('image', { url: pic[0].src, x: e.clientX, y: e.clientY, w: 0, h: 0 })
     return post('jump', { href: a.href })
   }
+  if ((!book.paper || held) && e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
+  if (!held) {
+    const from = firstIn(s, here.col), to = firstIn(s, here.col + up), f = corner(s), x = e.clientX - f.left, y = e.clientY - f.top
+    const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
+    if (m) return post('mark', { id: m.id, ...box(s, m) })
+  }
   if (book.paper && !held) {
     const el = e.target.closest('figure, table, .ltx_equation') || e.target.closest('math, img, svg')
     if (el) {
@@ -1158,12 +1164,6 @@ document.addEventListener('click', async e => {
       const text = rows.length ? [said(el.querySelector('caption, figcaption')), ...rows].join('\n').trim() : said(el) || img?.alt || 'Figure'
       return post('object', { section: s.i, start, end, text, url: img?.src || '', x: b.x, y: b.y, w: b.width, h: b.height })
     }
-  }
-  if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
-  if (!held) {
-    const from = firstIn(s, here.col), to = firstIn(s, here.col + up), f = corner(s), x = e.clientX - f.left, y = e.clientY - f.top
-    const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
-    if (m) return post('mark', { id: m.id, ...box(s, m) })
   }
   const who = !held && whose(s, e.clientX, e.clientY)
   if (who) return post('name', { ...who, section: s.i, ...box(s, who) })
