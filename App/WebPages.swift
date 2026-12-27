@@ -211,6 +211,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")), paper: Citation(s("title"), s("text"), s("link")))
         case "jump": let to = s("href"); reader.leap { await self.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
+        case "object":
+            reader.object = .init(passage: .init(section: n("section"), start: n("start"), end: n("end"), text: s("text")),
+                                  at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")), image: URL(string: s("url")))
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
         case "selecting":
             choosing = m["on"] as? Bool == true
@@ -267,7 +270,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     }
     private var volume: [String: Any] {
         guard let item = reader?.item else { return [:] }
-        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "lang": item.language]
+        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "paper": item.shelf == .papers, "lang": item.language]
     }
 
     private var style: [String: Any] {
@@ -365,7 +368,7 @@ private final class Study: NSObject, WKScriptMessageHandler {
 }
 
 /// Serves the page engine and the files inside each book to the web view.
-private final class Shelf: NSObject, WKURLSchemeHandler {
+final class Shelf: NSObject, WKURLSchemeHandler {
     static func file(for url: URL) -> URL? {
         let parts = url.path(percentEncoded: false).split(separator: "/").map(String.init)
         let root = parts.first == "item" && parts.count > 2 ? Library.root.appending(path: parts[1]).appending(path: "files") : Bundle.main.url(forResource: "Web", withExtension: nil)!

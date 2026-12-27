@@ -7,6 +7,8 @@ import SwiftUI
     private let commonplace: Commonplace
     private(set) var reader: Reader?
     var volume: Volume?
+    var notebook = false
+    var selectedIdea: Entry?
     /// The cover you touched, and where it was, while it's growing into the page.
     private(set) var lift: (item: Item, from: CGRect)?
     func landed() { withAnimation(.easeOut(duration: 0.16)) { lift = nil } }
@@ -84,7 +86,8 @@ struct Folio: View {
                 Ground()
                 LibraryView(span: span)
                     .opacity(under ? 0 : 1).animation(under ? .linear(duration: 0.01).delay(0.2) : .linear(duration: 0.01), value: under)
-                    .allowsHitTesting(!under && table.reader == nil && table.volume == nil).accessibilityHidden(under || table.volume != nil)
+                    .allowsHitTesting(!under && table.reader == nil && table.volume == nil && !table.notebook).accessibilityHidden(under || table.volume != nil || table.notebook)
+                if table.notebook { NotebookView(span: span).allowsHitTesting(!under).accessibilityHidden(under).zIndex(1) }
                 if let volume = table.volume { CommonplaceView(volume: volume, span: span).allowsHitTesting(!under).accessibilityHidden(under).zIndex(1) }
                 if let reader = table.reader {
                     // It comes and goes as one picture, so what's under a menu doesn't show through.
@@ -103,6 +106,10 @@ struct Folio: View {
         .onAppear {
             // Come back to the page you left, like picking a book up again.
             if table.reader == nil, let item = UserDefaults.standard.string(forKey: "reading").flatMap(library.item) { table.open(item, still: true) }
+        }
+        .onChange(of: Notebook.shared.reveal, initial: true) {
+            guard let id = Notebook.shared.reveal, let entry = Notebook.shared.entry(id) else { return }
+            Notebook.shared.reveal = nil; table.volume = nil; table.selectedIdea = entry; table.notebook = true; table.put()
         }
         .onChange(of: library.arrived) { if let item = library.arrived { library.arrived = nil; table.volume = nil; table.open(item) } }
         .onOpenURL { url in if url.scheme == "folio", url.host() == "open" { (library.item(url.lastPathComponent) ?? library.now).map { table.open($0) } } }

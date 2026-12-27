@@ -62,7 +62,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case explain, ask, copy, look, show, mark(Hue) }
+    enum Ask { case idea, explain, ask, copy, look, show, mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -93,6 +93,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var done = false
     var chosen: CGRect?             // where the words you're choosing are
     private(set) var name: String?  // the name in them
+    var idea: Entry?
+    struct Object { let passage: Passage, at: CGRect, image: URL? }
+    var object: Object? { didSet { pages.hold(object != nil || chrome || held != nil) } }
     var term: Term?
     struct Term: Identifiable { let id: String }
     /// Where you were before you jumped somewhere else, until you turn a page there.
@@ -121,7 +124,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var about: CGRect?
     private var words: Passage?
     /// Keep the passage in view on a fold, unless you've already read on past it.
-    var focus: Passage? { held?.mark.passage ?? (talking ? words : nil) }
+    var focus: Passage? { idea?.idea.passage ?? held?.mark.passage ?? (talking ? words : nil) }
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
 
@@ -187,7 +190,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         turned = (.now, end)
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
         self.opens = opens && col == 0
-        if !reflow, held != nil { held = nil }
+        if !reflow { object = nil }; if !reflow, held != nil { held = nil }
         item.place = .init(section: section, offset: offset)
         measure()
         library.keep(record)
@@ -200,16 +203,16 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         setting += 1
         let mine = setting, picked = held?.mark
         let at: CGRect? = if let picked { await pages.box(picked.passage) } else { nil }
-        let topic: CGRect? = if talking, let words { await pages.box(words) } else { nil }
+        let topic: CGRect? = if let words = idea?.idea.passage ?? (talking ? words : nil) { await pages.box(words) } else { nil }
         guard setting == mine else { return }
         if let picked, held?.mark.id == picked.id {
             if let at { held!.at = at } else { held = nil }
         }
-        if talking { about = topic }
+        if talking || idea != nil { about = topic }
         laid = screen
         pages.view.show(on: screen)
     }
-    func unsettled() { setting += 1; laid = .zero; chosen = nil; pages.view.hide() }
+    func unsettled() { setting += 1; laid = .zero; chosen = nil; object = nil; pages.view.hide() }
 
     private func measure() {
         let total = text.reduce(0) { $0 + $1.text.utf16.count }
@@ -289,6 +292,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     /// The top of the page, or anywhere while something is open over it.
     func touched() {
+        if object != nil { object = nil; return }
         if held != nil { withAnimation(Motion.touch) { held = nil } }
         else { withAnimation(chrome ? Motion.touch : Motion.settle) { chrome.toggle() } }
     }
@@ -367,6 +371,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func act(_ ask: Ask, on passage: Passage, at spot: CGRect? = nil) {
         switch ask {
+        case .idea: jot(passage, at: spot ?? held?.at)
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
@@ -377,6 +382,19 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             // Once is enough. What it said is still there.
             if let said = companion.said(about: passage, explained: true) { companion.show(said) } else { companion.ask(Companion.explain, about: passage) }
         }
+    }
+
+    func pageIdea() {
+        Task {
+            let page = await pages.visible()
+            jot(.init(section: page.section, start: page.offset, end: page.offset + page.text.utf16.count, text: page.text), at: nil)
+        }
+    }
+
+    func jot(_ passage: Passage, at spot: CGRect?, image: URL? = nil) {
+        chrome = false; held = nil; chosen = nil; object = nil
+        about = spot
+        idea = Entry(Idea(paper: item.id, title: item.title, link: item.link, passage: passage, image: image))
     }
 
     func open(about spot: CGRect? = nil, _ words: Passage? = nil) {

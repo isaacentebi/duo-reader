@@ -1149,6 +1149,16 @@ document.addEventListener('click', async e => {
     if (pic?.length === 1) return post('image', { url: pic[0].src, x: e.clientX, y: e.clientY, w: 0, h: 0 })
     return post('jump', { href: a.href })
   }
+  if (book.paper && !held) {
+    const el = e.target.closest('figure, table, .ltx_equation') || e.target.closest('math, img, svg')
+    if (el) {
+      const b = el.getBoundingClientRect(), img = el.matches('img') ? el : el.querySelector('img')
+      const start = offsetOf(s, el, 0), end = offsetOf(s, el, el.childNodes.length)
+      const rows = [...el.querySelectorAll('tr')].map(row => [...row.cells].map(said).join(' | '))
+      const text = rows.length ? [said(el.querySelector('caption, figcaption')), ...rows].join('\n').trim() : said(el) || img?.alt || 'Figure'
+      return post('object', { section: s.i, start, end, text, url: img?.src || '', x: b.x, y: b.y, w: b.width, h: b.height })
+    }
+  }
   if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
   if (!held) {
     const from = firstIn(s, here.col), to = firstIn(s, here.col + up), f = corner(s), x = e.clientX - f.left, y = e.clientY - f.top

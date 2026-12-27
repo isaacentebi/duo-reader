@@ -38,7 +38,7 @@ struct Tools: View {
         VStack(spacing: 12) {
             Rail([("Library", "chevron.left", close)])
             Rail([("Contents", "list.bullet", { panel = .contents }), ("Text", "textformat.size", { panel = .look }),
-                  ("Chat", "bubble.left", { reader.open() })])
+                  ("Chat", "bubble.left", { reader.open() })] + (reader.item.shelf == .papers ? [("Idea about this page", "square.and.pencil", reader.pageIdea)] : []))
         }
     }
 }

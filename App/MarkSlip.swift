@@ -43,7 +43,8 @@ struct ChoiceBar: View {
             BarWord("Ask") { reader.act(.ask) }
             BarWord("Copy") { reader.act(.copy) }
             // A dictionary knows nothing of the people in a book.
-            if reader.name == nil { BarWord("Look up") { reader.act(.look) } }
+            if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea) } }
+            else if reader.name == nil { BarWord("Look up") { reader.act(.look) } }
         }
     }
 }
@@ -97,6 +98,7 @@ struct MarkBar: View {
             HStack(spacing: 0) {
                 Markers(on: held.mark.shade) { hue in drop(); reader.act(.mark(hue), on: passage) }
                 Spacer(minLength: 0)
+                if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea, on: passage) } }
                 Button { let id = held.mark.id; drop(); reader.unmark(id) } label: { Image(systemName: "trash").font(.system(size: 16)).accessibilityHidden(true).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityLabel("Remove")
             }
             .padding(.leading, 13).padding(.trailing, 6)
@@ -129,4 +131,17 @@ struct Meaning: UIViewControllerRepresentable {
     let term: String
     func makeUIViewController(context _: Context) -> UIReferenceLibraryViewController { UIReferenceLibraryViewController(term: term) }
     func updateUIViewController(_: UIReferenceLibraryViewController, context _: Context) {}
+}
+
+struct ObjectBar: View {
+    let reader: Reader, object: Reader.Object
+    var body: some View {
+        HStack(spacing: 0) {
+            BarWord("Idea") { reader.jot(object.passage, at: object.at, image: object.image) }
+            if let image = object.image.flatMap(Shelf.file) {
+                BarWord("Enlarge") { reader.object = nil; reader.picture = .init(id: image, from: object.at) }
+            }
+            BarWord("Ask") { reader.object = nil; reader.act(.ask, on: object.passage, at: object.at) }
+        }.padding(.horizontal, 8).modifier(Bar())
+    }
 }

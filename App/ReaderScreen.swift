@@ -50,6 +50,7 @@ struct ReaderScreen: View {
                     FootMenu(reader: reader).padding(.horizontal, inner ? 30 : 14).frame(width: page.width).offset(y: page.height - 58).transition(.opacity)
                     Tools(reader: reader, panel: $panel, close: close).position(tools).offset(y: 126).transition(.opacity)
                 }
+                if fits, let object = reader.object { ObjectBar(reader: reader, object: object).modifier(Beside(spot: object.at, page: page, above: true, halves: wide)) }
                 if fits, let chosen = reader.chosen, reader.held == nil { ChoiceBar(reader: reader).modifier(Beside(spot: chosen.insetBy(dx: 0, dy: -10), page: page, above: true, halves: wide)).transition(.opacity) }
                 if fits, let held = reader.held { Group { if held.passing, let name = held.name { WhoBar(reader: reader, held: held, name: name) } else { MarkBar(reader: reader, held: held) } }.id(held.mark.id).modifier(Beside(spot: held.at, page: CGSize(width: page.width, height: min(page.height, size.height - keyboard)), above: true, halves: wide)).transition(.opacity) }
                 if reader.done {
@@ -87,6 +88,12 @@ struct ReaderScreen: View {
             if now == .background { reader.whisper.farewell() } else if now == .active { reader.whisper.welcome(since: reader.item.turned) }
         }
         .over(Binding { reader.talking && !laptop && (fits || !spread) } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut).modifier(Asides(reader: reader, on: !spread)) }
+        .over(Binding { reader.idea } set: { value in
+            if value == nil, let entry = reader.idea, !entry.failed { entry.think(in: reader.library) }
+            reader.idea = value
+        }, side: side) { entry, _, close in
+            IdeaView(entry: entry, start: true, close: close)
+        }
         .modifier(Panels(reader: reader, panel: $panel))
         .modifier(Asides(reader: reader, on: !reader.talking || laptop || spread))
         .statusBarHidden().persistentSystemOverlays(.hidden)

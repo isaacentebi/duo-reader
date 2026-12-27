@@ -53,6 +53,7 @@ nonisolated struct Idea: Codable, Identifiable {
     let id: String
     private(set) var idea: Idea
     var move: String?
+    private(set) var planning: String?
     private(set) var writing = false
     private(set) var failed = false
     private(set) var draft = ""
@@ -81,9 +82,9 @@ nonisolated struct Idea: Codable, Identifiable {
     }()
 
     func think(in library: Library, plan: String? = nil) {
-        guard !idea.empty, !writing, plan.map({ idea.plans[$0] == nil }) ?? idea.insight.isEmpty else { return }
+        guard !idea.empty, !writing, plan.map({ idea.plans[$0] == nil }) ?? idea.moves.isEmpty else { return }
         guard let brain = Accounts.shared.brain else { failed = true; return }
-        writing = true; failed = false; draft = ""
+        planning = plan; writing = true; failed = false; draft = ""
         let others = Notebook.shared.entries.filter { $0.id != id }.map(\.idea)
         let papers = library.items.filter { $0.shelf == .papers && $0.id != idea.paper }
         work = Task {
@@ -152,7 +153,9 @@ nonisolated struct Idea: Codable, Identifiable {
     }
 
     private static let reply = """
-    You are a research partner. Answer the reader’s idea in light of this paper. First a short insight, then one to three concrete things they can try today. Be specific about data, controls and what to measure. Use plain text, one line per thought. Start each action with >. If an earlier idea is useful, add a line beginning @ followed by its number and explain the connection. If a reminder was requested, finish with !YYYY-MM-DD HH:mm in local time, default 09:00.
+    Be a skeptical lab partner. Reply in the reader’s language, plain text. Give the decisive insight in one short sentence. Challenge a false premise. Distinguish what a pilot can tell from what it cannot. Never invent results, costs, citations or details of unseen material.
+    On a new line starting > give ONE small test to run today, with the intervention, matched control, measurement and a diagnostic prediction together in two short sentences. Prefer an analytic check or one batch before training. Add another > only for a genuinely different hypothesis. No headings.
+    Only for a specific connection that changes the test, add a line @1 followed by why, substituting the earlier idea number. If a listed paper matters, name it in the insight. Only for an explicit reminder end with !YYYY-MM-DD HH:mm in local time (default 09:00, next occurrence).
     """
 
     private static let brief = """
