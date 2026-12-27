@@ -269,9 +269,9 @@ private struct ExchangeView: View {
 }
 
 /// An answer. While it's being written it alone watches the pen; once it's finished it's never read again.
-private struct Answer: View {
+struct Answer: View {
     @Environment(Desk.self) private var desk
-    let text: String, live: Bool, companion: Companion, finder: Finder?, jump: (Passage) -> Void
+    let text: String, live: Bool, companion: Companion?, finder: Finder?, jump: (Passage) -> Void
     private final class Copy { var prose = Prose(), text = "", live = false
         /// Answers that are finished, as they were read the first time.
         private static var done: [String: [Prose.Piece]] = [:]
@@ -284,7 +284,7 @@ private struct Answer: View {
     }
     @State private var copy = Copy()
     var body: some View {
-        let pieces = copy.read(live ? companion.writing : text, live), doing = live ? companion.doing : nil
+        let pieces = copy.read(live ? companion?.writing ?? text : text, live), doing = live ? companion?.doing : nil
         VStack(alignment: .leading, spacing: 0) {
             ForEach(pieces) { p in
                 PieceView(piece: p, before: p.id > 0 ? pieces[p.id - 1].kind : nil, wet: live && p.id == pieces.count - 1, live: live, finder: finder, jump: jump)

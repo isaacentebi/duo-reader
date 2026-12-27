@@ -138,7 +138,7 @@ struct ObjectBar: View {
     var body: some View {
         HStack(spacing: 0) {
             BarWord("Idea") { reader.jot(object.passage, at: object.at, image: object.image) }
-            if let image = object.image.flatMap(Shelf.file) {
+            if let url = object.image, let image = Shelf.file(for: url) {
                 BarWord("Enlarge") { reader.object = nil; reader.picture = .init(id: image, from: object.at) }
             }
             BarWord("Ask") { reader.object = nil; reader.act(.ask, on: object.passage, at: object.at) }

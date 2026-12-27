@@ -63,11 +63,14 @@ nonisolated struct Idea: Codable, Identifiable {
 
     func write(_ words: String) {
         guard words != idea.words else { return }
-        work?.cancel()
-        writing = false; failed = false; draft = ""
-        if idea.reminder != nil { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
         let was = idea.empty
-        idea.words = words; idea.insight = ""; idea.moves = []; idea.ties = [:]; idea.plans = [:]; idea.reminder = nil
+        if writing || failed || !idea.insight.isEmpty || !idea.moves.isEmpty || idea.reminder != nil {
+            work?.cancel()
+            writing = false; failed = false; draft = ""; planning = nil; move = nil
+            if idea.reminder != nil { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
+            idea.insight = ""; idea.moves = []; idea.ties = [:]; idea.plans = [:]; idea.reminder = nil
+        }
+        idea.words = words
         if was != idea.empty {
             if was { Notebook.shared.entries.insert(self, at: 0) }
             else { Notebook.shared.entries.removeAll { $0.id == id } }
@@ -85,9 +88,11 @@ nonisolated struct Idea: Codable, Identifiable {
         guard !idea.empty, !writing, plan.map({ idea.plans[$0] == nil }) ?? idea.moves.isEmpty else { return }
         guard let brain = Accounts.shared.brain else { failed = true; return }
         planning = plan; writing = true; failed = false; draft = ""
-        let others = Notebook.shared.entries.filter { $0.id != id }.map(\.idea)
+        let saved = plan == nil ? Notebook.shared.entries.filter { $0.id != id }.map(\.idea) : []
         let papers = library.items.filter { $0.shelf == .papers && $0.id != idea.paper }
         work = Task {
+            let others = await Self.matches(idea, saved)
+            guard !Task.isCancelled else { return }
             let input = Self.context(idea, others, papers, plan)
             var talk = [brain.you(input)]
             do {
@@ -96,7 +101,7 @@ nonisolated struct Idea: Codable, Identifiable {
                 } doing: { _ in }
                 guard !Task.isCancelled else { return }
                 if let plan {
-                    if !draft.isEmpty { idea.plans[plan] = draft }
+                    if !draft.isEmpty { idea.plans[plan] = draft; idea.keep() }
                     failed = draft.isEmpty
                 } else {
                     let answer = Answer(draft)
@@ -105,11 +110,12 @@ nonisolated struct Idea: Codable, Identifiable {
                         idea.ties[others[n].id] = why
                     }
                     failed = idea.insight.isEmpty || idea.moves.isEmpty
+                    idea.keep()
                     if let date = Self.clock.date(from: answer.when), date > .now { await remind(date) }
                 }
                 guard !Task.isCancelled else { return }
-                idea.keep()
             } catch { if Task.isCancelled { return }; failed = true }
+            draft = ""
             writing = false
         }
     }
@@ -122,7 +128,7 @@ nonisolated struct Idea: Codable, Identifiable {
         let at = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         do {
             try await center.add(.init(identifier: id, content: note, trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: false)))
-            if !Task.isCancelled { idea.reminder = date }
+            if !Task.isCancelled { idea.reminder = date; idea.keep() }
         } catch { return }
     }
 
@@ -143,6 +149,21 @@ nonisolated struct Idea: Codable, Identifiable {
         }
     }
 
+    /// A word shared with every entry tells us nothing. Look up distinctive words across
+    /// the entire notebook, so an old experiment has the same chance as yesterday’s.
+    @concurrent private static func matches(_ idea: Idea, _ saved: [Idea]) async -> [Idea] {
+        func terms(_ text: String) -> Set<String> {
+            Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 3 }.map { String($0.prefix(6)) })
+        }
+        let query = terms(idea.words + " " + idea.passage.text)
+        let found = saved.map { terms($0.words + " " + $0.title).intersection(query) }
+        var count: [String: Int] = [:]
+        for words in found { for word in words { count[word, default: 0] += 1 } }
+        return zip(saved, found).compactMap { other, words in
+            words.contains { count[$0, default: 0] * count[$0, default: 0] <= saved.count } ? other : nil
+        }
+    }
+
     private static func context(_ idea: Idea, _ others: [Idea], _ papers: [Item], _ plan: String?) -> String {
         var text = "Paper: \(idea.title)\nSource: \(idea.passage.text)\nMy idea: \(idea.words)"
         if let plan { return text + "\nObservation: \(idea.insight)\nTest: \(plan)" }
@@ -153,9 +174,10 @@ nonisolated struct Idea: Codable, Identifiable {
     }
 
     private static let reply = """
-    Be a skeptical lab partner. Reply in the reader’s language, plain text. Give the decisive insight in one short sentence. Challenge a false premise. Distinguish what a pilot can tell from what it cannot. Never invent results, costs, citations or details of unseen material.
-    On a new line starting > give ONE small test to run today, with the intervention, matched control, measurement and a diagnostic prediction together in two short sentences. Prefer an analytic check or one batch before training. Add another > only for a genuinely different hypothesis. No headings.
-    Only for a specific connection that changes the test, add a line @1 followed by why, substituting the earlier idea number. If a listed paper matters, name it in the insight. Only for an explicit reminder end with !YYYY-MM-DD HH:mm in local time (default 09:00, next occurrence).
+    Skeptical lab partner. Plain text in reader’s language. One sentence correcting the premise or isolating the mechanism. No invented details.
+    > One cheap test today: name the matched control, intervention, measurement, falsifiable prediction and limit in two short sentences. Prefer one batch to training.
+    @1 Why an earlier idea changes the test (only if useful, use its number).
+    !YYYY-MM-DD HH:mm only for requested reminders (next local occurrence, default 09:00). Never discuss scheduling. No other lines.
     """
 
     private static let brief = """

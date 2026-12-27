@@ -11,7 +11,7 @@ struct NotebookView: View {
         HStack(spacing: 0) {
             if span.spread || selected == nil {
                 VStack(spacing: 0) {
-                    Head("Ideas", close: { table.notebook = false; table.selectedIdea = nil })
+                    Head("Ideas", close: span.spread && selected != nil ? nil : { table.notebook = false; table.selectedIdea = nil })
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(entries) { entry in

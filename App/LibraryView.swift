@@ -26,7 +26,13 @@ struct LibraryView: View {
             desk.look.sheet.color
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Library").font(.display).accessibilityAddTraits(.isHeader).padding(.bottom, Gap.room)
+                    HStack {
+                        Text("Library").font(.display).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !Notebook.shared.entries.isEmpty {
+                            Button { table.notebook = true } label: { Label("Ideas", systemImage: "square.and.pencil").font(.label).frame(height: 44) }.buttonStyle(Press())
+                        }
+                    }.frame(width: min(wide, span.page - edge - (span.spread ? 40 : 0))).padding(.bottom, Gap.room)
                     if shelf.items.isEmpty, !coming {
                         VStack(alignment: .leading, spacing: Gap.step) {
                             Text("Nothing to read yet. Add a book, a paper or anything on the web.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color)
@@ -38,13 +44,13 @@ struct LibraryView: View {
                         HStack(alignment: .top, spacing: 0) {
                             VStack(alignment: .leading, spacing: 0) { now.map { Now(item: $0, open: open).padding(.bottom, Gap.wide) }; grid(books, wide: span.page - edge - 40) }.frame(width: span.page - edge - 40, alignment: .leading)
                             Spacer(minLength: 0)
-                            VStack(alignment: .leading, spacing: 0) { arriving(shelf.arriving); paperList(papers); list("Articles", articles) }.frame(width: span.page - 40 - Self.rail, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 0) { arriving(shelf.arriving); list("Papers", papers); list("Articles", articles) }.frame(width: span.page - 40 - Self.rail, alignment: .leading)
                         }.frame(width: wide)
                     } else {
                         now.map { Now(item: $0, open: open).padding(.bottom, Gap.wide) }
                         arriving(shelf.arriving)
                         grid(books, wide: wide)
-                        paperList(papers)
+                        list("Papers", papers)
                         list("Articles", articles)
                     }
                 }
@@ -95,19 +101,9 @@ struct LibraryView: View {
             .padding(.bottom, Gap.wide)
         }
     }
-    @ViewBuilder private func paperList(_ papers: [Item]) -> some View {
-        if !Notebook.shared.entries.isEmpty {
-            HStack {
-                Text("Papers").font(.heading)
-                Spacer()
-                Button { table.notebook = true } label: { Label("Ideas", systemImage: "square.and.pencil").font(.label).frame(height: 44) }.buttonStyle(Press())
-            }.padding(.bottom, 6)
-        }
-        list("Papers", papers)
-    }
     @ViewBuilder private func list(_ name: String, _ items: [Item]) -> some View {
         if !items.isEmpty {
-            if name != "Papers" || Notebook.shared.entries.isEmpty { section(name) }
+            section(name)
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(items) { item in
                     Button { open(item) } label: { Line(item: item) }.buttonStyle(Press()).modifier(Held(item: item)).accessibilityValue(item.standing)

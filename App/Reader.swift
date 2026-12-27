@@ -190,7 +190,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         turned = (.now, end)
         (self.end, self.length, self.col, self.cols, self.up) = (end, max(1, length), col, cols, up)
         self.opens = opens && col == 0
-        if !reflow { object = nil }; if !reflow, held != nil { held = nil }
+        if !reflow {
+            if object != nil { object = nil }
+            if held != nil { held = nil }
+        }
         item.place = .init(section: section, offset: offset)
         measure()
         library.keep(record)
@@ -212,7 +215,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         laid = screen
         pages.view.show(on: screen)
     }
-    func unsettled() { setting += 1; laid = .zero; chosen = nil; object = nil; pages.view.hide() }
+    func unsettled() { setting += 1; laid = .zero; chosen = nil; if object != nil { object = nil }; pages.view.hide() }
 
     private func measure() {
         let total = text.reduce(0) { $0 + $1.text.utf16.count }

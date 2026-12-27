@@ -16,7 +16,7 @@ struct IdeaView: View {
 
     var body: some View {
         if let related {
-            IdeaView(entry: related, close: { self.related = nil }).id(related.id)
+            AnyView(IdeaView(entry: related, close: { self.related = nil }).id(related.id))
         } else {
             VStack(spacing: 0) {
                 if let move = entry.move {
@@ -28,7 +28,10 @@ struct IdeaView: View {
                     }
                     page { plan(move) }.id(move)
                 } else {
-                    Head("Idea", close: close)
+                    Head("Idea", close: {
+                        if !entry.failed && !start { entry.think(in: library) }
+                        close()
+                    })
                     page {
                         source
                         HStack(alignment: .top, spacing: 8) {
@@ -38,8 +41,8 @@ struct IdeaView: View {
                             if idea.moves.isEmpty && !entry.writing && !entry.failed {
                                 Button(action: send) {
                                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44)
-                                }.disabled(idea.empty).accessibilityLabel("Think it through")
-                            }
+                                }.disabled(idea.empty).opacity(idea.empty ? 0.25 : 1).accessibilityLabel("Think it through")
+                            } else { Color.clear.frame(width: 44, height: 44) }
                         }
                         Rule()
                         answer
@@ -47,13 +50,12 @@ struct IdeaView: View {
                 }
             }
             .foregroundStyle(desk.look.ink.color).tint(desk.look.ink.color)
-            .onDisappear { if !entry.failed && !idea.empty && idea.moves.isEmpty && !start { entry.think(in: library) } }
         }
     }
 
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Gap.room) { content() }
+            VStack(alignment: .leading, spacing: 16) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Gap.side).padding(.bottom, Gap.page)
         }.scrollDismissesKeyboard(.interactively).scrollIndicators(.hidden)
     }
@@ -62,7 +64,7 @@ struct IdeaView: View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 if let paper = library.item(idea.paper) {
-                    close()
+                    pen = false
                     table.open(paper, at: idea.place)
                 }
             } label: {
@@ -71,9 +73,9 @@ struct IdeaView: View {
                     if table.reader == nil && library.item(idea.paper) != nil { Image(systemName: "arrow.up.right") }
                 }.font(.label).foregroundStyle(desk.look.faint.color)
             }.disabled(table.reader != nil || library.item(idea.paper) == nil)
-            if let file = idea.image.flatMap(Shelf.file) { Kept(url: file).frame(height: 105) }
+            if let image = idea.image, let file = Shelf.file(for: image) { Figure(file: file) }
             Text(idea.passage.text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-                .font(.book(21)).lineSpacing(2).lineLimit(full ? nil : 3).fixedSize(horizontal: false, vertical: true)
+                .font(.book(21)).lineSpacing(2).lineLimit(full ? nil : 2).fixedSize(horizontal: false, vertical: true)
                 .onTapGesture { full.toggle() }
         }
     }
@@ -111,15 +113,20 @@ struct IdeaView: View {
     }
 
     @ViewBuilder private func plan(_ move: String) -> some View {
-        Text(move).font(.heading)
+        Text(move).font(.ui(17, .medium)).lineSpacing(3)
+        Rule()
         if let text = idea.plans[move] ?? (entry.writing ? entry.draft : nil) {
-            let pieces = Prose(text, more: entry.writing).pieces
-            if pieces.isEmpty { Dots(ink: desk.look.ink) }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(pieces) { piece in
-                    PieceView(piece: piece, before: piece.id > 0 ? pieces[piece.id - 1].kind : nil, wet: false, live: false, finder: nil, jump: { _ in })
-                }
-            }
+            Answer(text: text, live: entry.writing, companion: nil, finder: nil, jump: { _ in })
         } else { Button("Try again") { entry.think(in: library, plan: move) } }
+    }
+}
+
+private struct Figure: View {
+    let file: URL
+    @State private var image: UIImage?
+    var body: some View {
+        Color.clear.frame(height: 110)
+            .overlay { if let image { Image(uiImage: image).resizable().scaledToFit() } }
+            .task(id: file) { image = await UIImage(contentsOfFile: file.path(percentEncoded: false))?.byPreparingForDisplay() }
     }
 }

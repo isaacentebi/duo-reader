@@ -91,7 +91,7 @@ struct ReaderScreen: View {
         .over(Binding { reader.idea } set: { value in
             if value == nil, let entry = reader.idea, !entry.failed { entry.think(in: reader.library) }
             reader.idea = value
-        }, side: side) { entry, _, close in
+        }, side: side, instant: true) { entry, _, close in
             IdeaView(entry: entry, start: true, close: close)
         }
         .modifier(Panels(reader: reader, panel: $panel))
