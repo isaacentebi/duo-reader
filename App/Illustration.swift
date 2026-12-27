@@ -28,36 +28,39 @@ nonisolated struct Illustration: Codable, Equatable {
         return URLSession(configuration: config)
     }()
 
-    static func find(_ articles: [Int: String]) async throws -> [Int: Illustration] {
-        var sites: [String: [String: [Int]]] = [:], found: [Int: Illustration] = [:]
-        for (i, article) in articles {
+    /// The lead picture of each article, in the order they're asked for. An article is "site / title".
+    static func find(_ articles: [(entry: Int, article: String)]) async throws -> [(entry: Int, picture: Illustration)] {
+        var sites: [String: [String]] = [:], pictures: [String: Illustration] = [:]
+        for (_, article) in articles {
             let pair = article.components(separatedBy: " / ")
             guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty,
                   pair[0].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
                   !pair[1].contains("|"), !pair[1].contains("#") else { continue }
-            sites[pair[0], default: [:]][pair[1], default: []].append(i)
+            sites[pair[0], default: []].append(pair[1])
         }
-        for (site, entries) in sites {
+        for (site, all) in sites {
             let base = site == "wikipedia" ? "https://en.wikipedia.org/w/api.php" : "https://\(site).fandom.com/api.php"
-            let titles = entries.keys.sorted()
+            let titles = Set(all).sorted()
             for start in stride(from: 0, to: titles.count, by: 50) {
                 let batch = titles[start...].prefix(50)
                 let url = URL(string: base + "?action=query&format=json&formatversion=2&redirects=1&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=600")!.appending(queryItems: [.init(name: "titles", value: batch.joined(separator: "|"))])
                 let (data, response) = try await web.data(from: url)
-                if (response as? HTTPURLResponse)?.statusCode == 404 { continue }
+                // There's no such wiki.
+                if (response as? HTTPURLResponse)?.statusCode == 404 { break }
                 let query = try JSONDecoder().decode(Result.self, from: data).query
                 let changes = (query.normalized ?? []) + (query.redirects ?? [])
                 for title in batch {
                     let resolved = changes.reduce(title) { $0 == $1.from ? $1.to : $0 }
                     guard let page = query.pages.first(where: { $0.title == resolved }), let image = page.thumbnail?.source,
                           image.scheme == "https", let file = page.pageimage else { continue }
-                    for i in entries[title] ?? [] {
-                        found[i] = .init(site: site, title: resolved, filename: file, image: image)
-                    }
+                    pictures["\(site) / \(title)"] = .init(site: site, title: resolved, filename: file, image: image)
                 }
             }
         }
-        return found
+        var seen: Set<String> = []
+        return articles.compactMap { entry, article in
+            pictures[article].flatMap { seen.insert("\(entry) \($0.image)").inserted ? (entry, $0) : nil }
+        }
     }
 
     func fetch(to file: URL) async throws -> Data {
