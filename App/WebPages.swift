@@ -308,7 +308,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     /// The words alone, for when the page isn't shown.
     func read() async {
         for _ in 0..<200 where !ear.loaded { try? await Task.sleep(for: .milliseconds(25)) }
-        guard resting, let reader else { await reader?.known(); return }
+        guard resting, let reader else { return }
         await divide()
         await reader.loaded()
         guard reader.text.isEmpty else { return }

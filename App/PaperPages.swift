@@ -28,9 +28,14 @@ final class PaperPages: Pages {
         pages.seek = { [weak self] section in await self?.text.things(in: section) ?? [] }
         original = pages
         lay(pages.view)
-        // The two are tied together once the text is there: at once, but for a paper that has never been opened.
+        // The two are tied together once the text is there: at once, but for a paper that has never been opened. That one is read
+        // through first, by whichever of them is showing.
         Task { [weak self] in
-            await self?.text.read()
+            for _ in 0..<900 {
+                guard let self, let reader = self.reader, reader.text.isEmpty else { break }
+                if asked != nil, now === original { await text.read() }
+                if reader.text.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+            }
             guard let self, let reader = self.reader, !reader.text.isEmpty else { return }
             await pages.tie(to: reader.text.map(\.text))
         }

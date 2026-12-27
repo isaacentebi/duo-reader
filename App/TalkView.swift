@@ -78,7 +78,7 @@ struct TalkView: View {
     private var openings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Gap.near) {
-                if companion.attached == nil { Text("Ask about this book, or start here.").font(.small).foregroundStyle(desk.look.faint.color).padding(.bottom, Gap.hair) }
+                if companion.attached == nil { Text("Ask about this \(reader.item.shelf == .papers ? "paper" : reader.item.shelf == .articles ? "article" : "book"), or start here.").font(.small).foregroundStyle(desk.look.faint.color).padding(.bottom, Gap.hair) }
                 ForEach(ideas, id: \.self) { idea in
                     Button { ask(idea) } label: {
                         Text(idea).font(.text).multilineTextAlignment(.leading).padding(.horizontal, 16).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous))
