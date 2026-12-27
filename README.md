@@ -9,7 +9,8 @@ A reader for iPhone Duo. Books, papers, Substacks and blogs, set like a printed 
 `./build.sh` builds for the Simulator, `./build.sh phone` for an iPhone. The project file is generated from `project.yml` by XcodeGen.
 
 - `Web/reader.js` lays out the pages: Knuth-Plass line breaking, hanging punctuation, a shared line grid, its own page breaks.
-- Papers are divided at their headings and set a part at a time. Their formulas are drawn by KaTeX over the original text, which stays as it was, so a highlight never loses its words.
+- A paper is there twice. `App/PDFPages.swift` shows the authors' own pages on the open phone, their margins cut away by `App/Original.swift`. The page engine shows the same words as text on the closed one, divided at the headings, with formulas drawn by KaTeX. `App/Twin.swift` ties the two word by word, and `App/PaperPages.swift` goes from one to the other. Everything kept about a paper is kept by its place in the text.
+- `App/Guide.swift` has the brain read a paper once and say where to go in it; `App/Itinerary.swift` shows the way.
 - `App/` is the app. `Companion.swift` is the conversation, `Brains.swift` connects ChatGPT and Claude.
 - `App/Kit.swift` holds the two voices: `Font.book` for the book's own words, `Font.ui` for everything the app says. What isn't the book lies over it on white (`Look.sheet`).
 - `App/LibraryView.swift` is the library, `App/Covers.swift` finds each cover.
