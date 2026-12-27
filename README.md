@@ -13,7 +13,7 @@ A reader for iPhone Duo. Books, papers, Substacks and blogs, set like a printed 
 - `App/Guide.swift` has the brain read a paper once and say where to go in it; `App/Itinerary.swift` shows the way.
 - `App/` is the app. `Companion.swift` is the conversation, `Brains.swift` connects ChatGPT and Claude.
 - `App/Kit.swift` holds the two voices: `Font.book` for the book's own words, `Font.ui` for everything the app says. What isn't the book lies over it on white (`Look.sheet`).
-- `App/Finds.swift` is the search in Add: arXiv, ordered by who's cited (OpenAlex), Project Gutenberg and Standard Ebooks. A link to any of them can be added too.
+- `App/Finds.swift` is the search in Add: arXiv, put in order by Hugging Face and INSPIRE, who know which paper everybody means, Project Gutenberg and Standard Ebooks. A link to any of them can be added too.
 - `App/LibraryView.swift` is the library, `App/Covers.swift` finds each cover.
 - `App/Names.swift` finds what a book writes with a capital; the brain says once which of it is someone, somewhere or something, and `App/Whisper.swift` tells you who when you touch them.
 - `App/Ideas.swift`, `App/IdeaView.swift` and `App/NotebookView.swift` are what you think while reading a paper, and what to do about it.

@@ -4,7 +4,8 @@ import Foundation
 nonisolated struct Find: Identifiable, Equatable, Sendable {
     var title, by, from: String, link: URL
     var cover: URL?
-    var cited = 0
+    /// How much it matters to those who'd know, where that's known.
+    var weight = 0.0
     /// Everyone who wrote it. There's only room to name the first.
     var who = ""
     var id: URL { link }
@@ -21,16 +22,19 @@ nonisolated enum Finds {
     }
 
     @concurrent static func search(_ words: String) async -> Found {
-        async let a = arxiv(words), b = cited(words, byTitle: true), c = cited(words, byTitle: false), d = gutenberg(words), e = standard(words)
-        let (papers, known, near, plain, fine) = await (a, b, c, d, e)
-        // arXiv has them all, down to this morning's. How much each is cited is known elsewhere.
+        async let a = arxiv(words), b = hugging(words), c = inspire(words), d = gutenberg(words), e = standard(words)
+        let (papers, near, physics, plain, fine) = await (a, b, c, d, e)
+        // arXiv has them all, down to this morning's, but not which of them everybody means.
         var all: [URL: Find] = [:]
-        for find in [papers, known, near].compactMap({ $0 }).joined() { if let old = all[find.link] { all[find.link]!.cited = max(old.cited, find.cited) } else { all[find.link] = find } }
+        for find in [papers, near, physics].compactMap({ $0 }).joined() { if let old = all[find.link] { all[find.link]!.weight = max(old.weight, find.weight) } else { all[find.link] = find } }
         // The same book twice is one too many. Standard Ebooks' is the better made, and has no subtitle.
         var seen = Set((fine ?? []).map { key($0.title) })
         let books = (fine ?? []) + (plain ?? []).filter { !seen.contains(head($0.title)) && seen.insert(key($0.title + $0.by)).inserted }
         let bookish = rank(books, words), learned = rank(Array(all.values), words)
-        return .init(books: Array(bookish.finds.prefix(8)), papers: Array(learned.finds.prefix(12)), lost: [papers, known, near, plain, fine].allSatisfy { $0 == nil }, papersFirst: learned.best > bookish.best)
+        // An idea or a question isn't the name of anything. Then it's what they'd think of that counts.
+        let few = bookish.finds.isEmpty && learned.finds.count < 6
+        let papersToo = learned.finds + (few ? (near ?? []).filter { n in !learned.finds.contains { $0.link == n.link } } : [])
+        return .init(books: Array(bookish.finds.prefix(8)), papers: Array(papersToo.prefix(12)), lost: [papers, near, physics, plain, fine].allSatisfy { $0 == nil }, papersFirst: learned.best > bookish.best)
     }
 
     private static func key(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") }
@@ -46,7 +50,7 @@ nonisolated enum Finds {
             // They came in an order of their own, which decides where nothing else does.
             // How close it comes: its name is what you wrote, or begins with it, or it's by them.
             let close = share * 10 + (bare(head(f.title)) == bare(asked) ? 5 : key(f.who.isEmpty ? f.by : f.who).contains(asked) ? 4 : bare(title).hasPrefix(bare(asked)) ? 3 : 0)
-            return (f, share, close, close + log10(1 + Double(f.cited)) * 1.5 - Double(n) * 0.01)
+            return (f, share, close, close + f.weight - Double(n) * 0.01)
         }.sorted { $0.score > $1.score }
         let near = all.filter { $0.share >= 0.5 }
         return (near.map(\.find), near.map(\.close).max() ?? 0)
@@ -73,46 +77,47 @@ nonisolated enum Finds {
         let each = key(words).split(separator: " ").prefix(9).map { "(ti:\($0) OR au:\($0))" }.joined(separator: " AND ")
         guard !each.isEmpty, (try? await turn.mine()) != nil else { return nil }
         let url = URL(string: "https://export.arxiv.org/api/query")!.appending(queryItems: [.init(name: "search_query", value: each), .init(name: "max_results", value: "60"), .init(name: "sortBy", value: "relevance")])
-        guard var all = await read(url).flatMap(Node.read)?.all("entry").compactMap({ entry -> Find? in
+        return await read(url).flatMap(Node.read)?.all("entry").compactMap { entry in
             guard let title = entry.first("title")?.words, let link = entry.first("id")?.words, let id = URL(string: link).flatMap(Fetcher.arxivID) else { return nil }
             return paper(title, entry.all("author").map(\.words), id, 0)
-        }) else { return nil }
-        guard !all.isEmpty else { return all }
-        let known = await works("locations.landing_page_url:" + all.map { "http://arxiv.org/abs/" + $0.link.path().dropFirst(5) }.joined(separator: "|"), all.count) ?? []
-        for k in known { if let i = all.firstIndex(where: { $0.link == k.link }) { all[i].cited = k.cited } }
-        return all
+        }
     }
-    private static func paper(_ title: String, _ writers: [String], _ id: String, _ cited: Int) -> Find? {
+    private static func paper(_ title: String, _ writers: [String], _ id: String, _ weight: Double) -> Find? {
         guard let link = URL(string: "https://arxiv.org/abs/\(id.replacing(/v\d+$/, with: ""))") else { return nil }
         let names = writers.map { n in let two = n.split(separator: ", "); return two.count == 2 ? "\(two[1]) \(two[0])" : n }
         // It says when it came: 2106.09685, and before 2007 hep-th/9711200.
         let two = id.firstMatch(of: /(?:^|\/)(\d\d)\d\d/)?.1.description ?? "", year = two.isEmpty ? "" : (id.contains("/") && two > "50" ? "19" : "20") + two
         // Some titles have TeX in them. It's read out as well as a line can.
         let title = title.contains("$") ? title.replacing(/\\[a-zA-Z]+\s?|[\$\{\}]/, with: "") : title
-        return Find(title: title, by: names.count > 3 ? names[0] + " and others" : names.joined(separator: ", "), from: year, link: link, cited: cited, who: names.joined(separator: " "))
+        return Find(title: title, by: names.count > 3 ? names[0] + " and others" : names.joined(separator: ", "), from: year, link: link, weight: weight, who: names.joined(separator: " "))
     }
 
-    /// The ones most cited among those with these words, and those they're about.
-    private static func cited(_ words: String, byTitle: Bool) async -> [Find]? {
-        let here = "locations.source.id:S4306400194", asked = key(words)
-        return byTitle ? await works("\(here),title.search:\(asked)", 15, [.init(name: "sort", value: "cited_by_count:desc")]) : await works(here, 15, [.init(name: "search", value: asked)])
+    /// What people in machine learning read, in the order they'd think of it.
+    private static func hugging(_ words: String) async -> [Find]? {
+        struct Hit: Decodable {
+            struct Paper: Decodable { struct Author: Decodable { let name: String? }; let id, title: String, authors: [Author]? }
+            let paper: Paper
+        }
+        let url = URL(string: "https://huggingface.co/api/papers/search")!.appending(queryItems: [.init(name: "q", value: words), .init(name: "limit", value: "20")])
+        guard let file = await read(url), let hits = try? JSONDecoder().decode([Hit].self, from: Data(contentsOf: file)) else { return nil }
+        return hits.enumerated().compactMap { n, hit in paper(hit.paper.title.split(whereSeparator: \.isWhitespace).joined(separator: " "), (hit.paper.authors ?? []).compactMap(\.name), hit.paper.id, max(0, 6 - Double(n) * 0.5)) }
     }
-    /// OpenAlex, an open index of what's been published and who cites it.
-    private static func works(_ filter: String, _ most: Int, _ more: [URLQueryItem] = []) async -> [Find]? {
-        struct Works: Decodable {
-            struct Work: Decodable {
-                struct Place: Decodable { let landing_page_url: String? }
-                struct Ship: Decodable { struct Author: Decodable { let display_name: String? }; let author: Author }
-                let title: String?, cited_by_count: Int?, locations: [Place], authorships: [Ship]
+    /// Physics and the mathematics near it, the most cited first.
+    private static func inspire(_ words: String) async -> [Find]? {
+        struct Answer: Decodable {
+            struct Hits: Decodable { let hits: [Hit] }
+            struct Hit: Decodable { let metadata: Paper }
+            struct Paper: Decodable {
+                struct Title: Decodable { let title: String }
+                struct Print: Decodable { let value: String }
+                struct Author: Decodable { let full_name: String }
+                let titles: [Title], arxiv_eprints: [Print], authors: [Author]?, citation_count: Int?
             }
-            let results: [Work]
+            let hits: Hits
         }
-        let url = URL(string: "https://api.openalex.org/works")!.appending(queryItems: [.init(name: "per_page", value: "\(most)"), .init(name: "select", value: "title,cited_by_count,locations,authorships"), .init(name: "filter", value: filter)] + more)
-        guard let file = await read(url), let works = try? JSONDecoder().decode(Works.self, from: Data(contentsOf: file)) else { return nil }
-        return works.results.compactMap { w in
-            guard let title = w.title, let id = w.locations.lazy.compactMap({ $0.landing_page_url.flatMap(URL.init(string:)).flatMap(Fetcher.arxivID) }).first else { return nil }
-            return paper(title.replacing(/<[^>]+>/, with: ""), w.authorships.compactMap(\.author.display_name), id, w.cited_by_count ?? 0)
-        }
+        let url = URL(string: "https://inspirehep.net/api/literature")!.appending(queryItems: [.init(name: "q", value: key(words) + " and arxiv_eprints.value:*"), .init(name: "sort", value: "mostcited"), .init(name: "size", value: "15"), .init(name: "fields", value: "titles,citation_count,arxiv_eprints,authors.full_name")])
+        guard let file = await read(url), let answer = try? JSONDecoder().decode(Answer.self, from: Data(contentsOf: file)) else { return nil }
+        return answer.hits.hits.map(\.metadata).compactMap { p in p.titles.first.flatMap { paper($0.title, (p.authors ?? []).map(\.full_name), p.arxiv_eprints.first?.value ?? "", log10(1 + Double(p.citation_count ?? 0)) * 1.5) } }
     }
 
     // MARK: Books

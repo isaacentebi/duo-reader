@@ -70,7 +70,7 @@ struct LibraryView: View {
         .environment(\.places, places)
         .ignoresSafeArea()
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
-        .over($adding) { _, close in VStack(spacing: 0) { Head("Add", close: close); AddForm(asked: $asked, done: { asked = Asked(); close() }).padding(.horizontal, Gap.side) } }
+        .over($adding, gone: { asked = Asked() }) { _, close in VStack(spacing: 0) { Head("Add", close: close); AddForm(asked: $asked, done: close).padding(.horizontal, Gap.side) } }
         .over($settings) { SettingsView(close: $1) }
         // What's first has changed: the book you've just put down, or something on its way in.
         .onChange(of: now?.id) { top.scrollTo(edge: .top) }
@@ -249,6 +249,10 @@ private struct AddForm: View {
                     .font(.word).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).onSubmit { if let link { add(link) } }.focused($writing).frame(minHeight: 50).accessibilityLabel("Title, author or link")
                 if let link { Act("Add", font: .ui(17, .semibold)) { add(link) }.transition(.opacity) }
                 else if looking { Dots().transition(.opacity) }
+                else if !words.isEmpty {
+                    Button { asked = Asked(); writing = true } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(desk.look.faint.color).frame(width: 44, height: 44).contentShape(.rect) }
+                        .buttonStyle(Press()).padding(.trailing, -12).accessibilityLabel("Clear").transition(.opacity)
+                }
             }
             .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($writing).animation(Motion.touch, value: link != nil).animation(Motion.touch, value: looking)
             if words.isEmpty || link != nil {
