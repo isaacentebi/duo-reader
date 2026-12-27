@@ -35,7 +35,8 @@ struct Foot: View {
             }
     }
     private func number(_ side: Int) -> some View {
-        Text(verbatim: reader.col + side < reader.cols ? reader.number.map { "\($0 + side)" } ?? "" : "").font(.book(14)).foregroundStyle(desk.look.faint.color).contentTransition(.identity).frame(maxWidth: .infinity)
+        // A PDF with its margins still on fills the screen, and has its own number.
+        Text(verbatim: !(reader.item.kind == .pdf && reader.item.shelf != .papers) && reader.col + side < reader.cols ? reader.number.map { "\($0 + side)" } ?? "" : "").font(.book(14)).foregroundStyle(desk.look.faint.color).contentTransition(.identity).frame(maxWidth: .infinity)
     }
     private func word(_ s: String, _ symbol: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(s, systemImage: symbol).font(.ui(14, .medium)).padding(.horizontal, 14).frame(height: 34).raised(.capsule).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)

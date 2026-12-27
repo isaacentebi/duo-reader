@@ -155,6 +155,23 @@ struct ChatGPT: Brain {
     }
 }
 
+// MARK: OpenAI, with a key. Only for pictures.
+
+enum OpenAI {
+    /// Sends something, or with nothing to send only looks whether the key is good.
+    @discardableResult static func ask(_ path: String, _ key: String, _ body: JSON? = nil) async throws -> JSON {
+        let url = "\(ChatGPT.api)/\(path)", pass = ["Authorization": "Bearer \(key)"]
+        var request = URLRequest(url: URL(string: url)!)
+        if let body { request = try post(url, pass, body) } else { pass.forEach { request.setValue($1, forHTTPHeaderField: $0) } }
+        let (data, response) = try await URLSession.shared.data(for: request), status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data) as? JSON) ?? [:]
+        if status == 401 { throw BrainError("OpenAI didn’t accept that key.") }
+        // A key that's only allowed to make pictures can't look at anything else, and is still a good key.
+        guard status == 200 || body == nil && status == 403 else { throw BrainError((json["error"] as? JSON)?["message"] as? String ?? "OpenAI answered with error \(status).") }
+        return json
+    }
+}
+
 // MARK: Accounts
 
 @Observable final class Accounts: NSObject, ASWebAuthenticationPresentationContextProviding {
@@ -164,6 +181,7 @@ struct ChatGPT: Brain {
     private struct Pass: Codable { var client, access, refresh, id: String, email: String, until: Date }
 
     private(set) var claudeKey = Vault.read("claude")
+    private(set) var openAIKey = Vault.read("openai")
     private var pass = Vault.read("chatgpt").flatMap { try? JSONDecoder().decode(Pass.self, from: Data($0.utf8)) } {
         didSet { Vault.write("chatgpt", pass.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }) }
     }
@@ -200,6 +218,15 @@ struct ChatGPT: Brain {
         claudeModels = list.map { Model(id: $0["id"] as? String ?? "", name: $0["display_name"] as? String ?? "") }
     }
     func disconnectClaude() { Vault.write("claude", nil); claudeKey = nil; using = pass == nil ? nil : .chatgpt }
+
+    // OpenAI, for pictures
+
+    func connectOpenAI(_ key: String) async throws {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await OpenAI.ask("models", key)
+        Vault.write("openai", key); openAIKey = key
+    }
+    func disconnectOpenAI() { Vault.write("openai", nil); openAIKey = nil }
 
     // ChatGPT. The browser hands the result to a tiny listener on this phone, which passes it straight back to the app.
 

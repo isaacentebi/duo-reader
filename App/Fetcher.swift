@@ -60,10 +60,12 @@ enum Fetcher {
     }
 
     private static func pdf(_ file: URL, link: URL, name: String?, title: String? = nil, author: String = "") async throws -> Item {
-        let named = URL.temporaryDirectory.appending(path: "\(UUID().uuidString.prefix(6))-\((name ?? "Document.pdf").replacing("/", with: "-"))")
+        // What the file is called only matters if it doesn't say its own title.
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), named = folder.appending(path: (name ?? "Document.pdf").replacing("/", with: "-"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.moveItem(at: file, to: named)
-        defer { try? FileManager.default.removeItem(at: named) }
-        return try await Library.pdf(named, title: title ?? name.map { ($0 as NSString).deletingPathExtension }, author: author, link: link)
+        return try await Library.pdf(named, title: title, author: author, link: link)
     }
 
     /// arXiv publishes most papers as real web text, which reflows beautifully. Older ones fall back to the PDF, and so do those

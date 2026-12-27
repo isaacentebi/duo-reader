@@ -58,6 +58,7 @@ struct ChoiceBar: View {
                 BarWord("Ask") { reader.act(.ask) }
                 BarWord("Note") { reader.act(.note) }
                 if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea) } }
+                if Painter.able { BarWord("Picture") { reader.act(.show) } }
                 BarWord("Copy") { reader.act(.copy) }
                 // A dictionary knows nothing of the people in a book.
                 if reader.name == nil && reader.item.shelf != .papers { BarWord("Look up") { reader.act(.look) } }

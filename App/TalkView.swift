@@ -245,8 +245,13 @@ private struct ExchangeView: View {
                 Button { looking = picture } label: { Kept(url: picture).aspectRatio(contentMode: .fit).clipShape(.rect(cornerRadius: 16, style: .continuous)) }
                     .buttonStyle(Press()).accessibilityLabel("Picture").contextMenu { ShareLink(item: picture) }.quickLookPreview($looking).padding(.bottom, a?.text.isEmpty == false ? 14 : 0).transition(.opacity)
             }
+            if let a, companion.drawing.contains(a.id) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(desk.look.well.color).aspectRatio(1.5, contentMode: .fit)
+                    .overlay { HStack(spacing: Gap.step) { Dots(); Text("Drawing").font(.small).foregroundStyle(desk.look.faint.color) } }.padding(.bottom, 14)
+                    .transition(.opacity).accessibilityElement().accessibilityLabel("Drawing")
+            }
             if live || a?.text.isEmpty == false { Answer(text: a?.text ?? "", live: live, companion: companion, finder: finder, jump: jump) }
-            if !live {
+            if !live, a.map({ !companion.drawing.contains($0.id) }) ?? true {
                 if a == nil, Accounts.shared.brain == nil {
                     Text("This is answered as soon as you connect.").font(.text).foregroundStyle(desk.look.faint.color)
                 } else if a == nil || a?.failed == true {
@@ -259,8 +264,9 @@ private struct ExchangeView: View {
                             if why.contains("Settings") { Aside(words: "Settings", action: settings) }
                         }
                     }.padding(.top, a?.text.isEmpty == false ? Gap.step : 0)
-                } else if last || companion.showing == exchange.id, q.text != Companion.show, Accounts.shared.brain != nil {
-                    Wrapped(spacing: Gap.near) { ForEach((["Simpler", "An example", "Go deeper"] + (Painter.able ? [Companion.show] : [])).filter { $0 != q.text }, id: \.self) { idea in Aside(words: idea) { last ? ask(idea) : companion.ask(idea, about: q.passage) } } }
+                } else if last || companion.showing == exchange.id, Accounts.shared.brain != nil {
+                    // A picture can always be asked for again. The rest is about an answer in words.
+                    Wrapped(spacing: Gap.near) { ForEach((q.text == Companion.show ? [] : ["Simpler", "An example", "Go deeper"].filter { $0 != q.text }) + (Painter.able ? [Companion.show] : []), id: \.self) { idea in Aside(words: idea) { last && idea != Companion.show ? ask(idea) : companion.ask(idea, about: q.passage) } } }
                         .padding(.top, Gap.step).transition(.opacity.animation(Motion.settle.delay(0.4)))
                 }
             }

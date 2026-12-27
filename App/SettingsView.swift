@@ -21,6 +21,8 @@ struct SettingsView: View {
                         account("Claude", "Key ending \(key.suffix(4))", .claude, model: $accounts.claudeModel, of: accounts.claudeModels, leave: "Remove key") { accounts.disconnectClaude() }
                     }
                     Connect()
+                    Heading("Who draws the pictures").padding(.leading, 4).padding(.top, Gap.room)
+                    Easel()
                 }
                 .padding(.horizontal, Gap.side).padding(.bottom, Gap.page)
             }
@@ -59,6 +61,42 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// The key pictures are drawn with.
+private struct Easel: View {
+    @Environment(Desk.self) private var desk
+    @State private var accounts = Accounts.shared
+    @State private var key = ""
+    @State private var busy = false
+    @State private var problem: String?
+    @FocusState private var typing: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Gap.step) {
+                if let key = accounts.openAIKey {
+                    VStack(alignment: .leading, spacing: 1) { Text("OpenAI").font(.text); Text("Key ending \(key.suffix(4))").font(.fine).foregroundStyle(desk.look.faint.color) }
+                    Spacer(minLength: 0)
+                    Act("Remove key", quiet: true) { accounts.disconnectOpenAI() }
+                } else {
+                    SecureField("", text: $key, prompt: Text("Paste an OpenAI key").foregroundStyle(desk.look.faint.color)).font(.text).focused($typing).submitLabel(.return).onSubmit(connect)
+                    if !key.isEmpty { Act("Connect", font: .text, action: connect).disabled(busy).opacity(busy ? 0.5 : 1).transition(.opacity) }
+                }
+            }
+            .frame(minHeight: accounts.openAIKey == nil ? 48 : 56).padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($typing).animation(Motion.touch, value: key.isEmpty)
+            if accounts.openAIKey == nil {
+                Text("OpenAI draws them, for a few cents each. Without a key it’s left to the iPhone.").font(.small).lineHeight(.exact(points: 22)).foregroundStyle(desk.look.faint.color).padding(.top, Gap.step)
+                Link(destination: URL(string: "https://platform.openai.com/api-keys")!) { Text("Get a key").font(.small).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
+            }
+            if let problem { Text(problem).font(.small).lineSpacing(4).padding(.top, Gap.near).transition(.opacity) }
+        }
+        .animation(Motion.settle, value: problem).animation(Motion.settle, value: accounts.openAIKey)
+    }
+    private func connect() {
+        guard !key.isEmpty, !busy else { return }
+        typing = false; busy = true; problem = nil
+        Task { do { try await accounts.connectOpenAI(key); key = ""; Feel.keep() } catch { problem = error.localizedDescription }; busy = false }
     }
 }
 

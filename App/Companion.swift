@@ -43,6 +43,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     private(set) var moved = 0      // goes up whenever it should go to that question
     private(set) var busy = false
     private(set) var doing: String?
+    private(set) var drawing: Set<String> = []      // answers whose picture is on its way
     /// The answer being written. Only the paragraph under the pen watches this, so nothing else is redrawn as it grows.
     private(set) var writing = ""
     @ObservationIgnored private var well = ""           // words that have arrived but aren't on the page yet
@@ -112,18 +113,27 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     func picture(_ t: Turn?) -> URL? { t?.picture.map { pictures.appending(path: $0) } }
     /// The last picture made of these words.
     func picture(of p: Passage) -> URL? { exchanges.last { $0.question.passage?.near(p) == true && $0.answer?.picture != nil }.flatMap { picture($0.answer) } }
-    /// Opens the picture maker on a scene. What comes of it stays with the answer that set it.
+    /// Has a scene drawn. What comes of it stays with the answer that set it.
     private func paint(_ scene: String) {
         guard let id = turns.last?.id else { return }
-        let title = reader?.item.title
-        Painter.shared.paint(scene) { [self] made in
-            // Its name is what you see when you look at it closely, or give it to someone.
-            let name = "\(UUID().uuidString.prefix(8))/\((title ?? "Picture").replacing("/", with: "-")).\(made.pathExtension.isEmpty ? "png" : made.pathExtension)", file = pictures.appending(path: name)
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard let i = turns.firstIndex(where: { $0.id == id }), (try? FileManager.default.copyItem(at: made, to: file)) != nil else { return }
-            withAnimation(Motion.settle) { turns[i].picture = name }
-            save()
+        guard Painter.draws else { return Painter.shared.open(scene) { [self] made in (try? Data(contentsOf: made)).map { hang($0, made.pathExtension, id) } } }
+        drawing.insert(id)
+        Task {
+            // Put the phone away meanwhile, and it's there when you come back.
+            let time = UIApplication.shared.beginBackgroundTask()
+            defer { UIApplication.shared.endBackgroundTask(time) }
+            do { hang(try await Painter.draw(scene), "jpg", id) }
+            catch { if let i = turns.firstIndex(where: { $0.id == id }) { turns[i].failed = true; turns[i].problem = Self.plain(error); save() } }
+            withAnimation(Motion.settle) { _ = drawing.remove(id) }
         }
+    }
+    private func hang(_ made: Data, _ kind: String, _ id: String) {
+        // Its name is what you see when you look at it closely, or give it to someone.
+        let name = "\(UUID().uuidString.prefix(8))/\((reader?.item.title ?? "Picture").replacing("/", with: "-")).\(kind.isEmpty ? "png" : kind)", file = pictures.appending(path: name)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let i = turns.firstIndex(where: { $0.id == id }), (try? made.write(to: file)) != nil else { return }
+        withAnimation(Motion.settle) { turns[i].picture = name }
+        save()
     }
 
     func forget() {
@@ -309,9 +319,9 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
     }
 
     private func tools(_ reader: Reader) -> [Tool] {
-        let picture = Tool(name: "picture", description: "Make a picture for the reader, when they ask to see something. The iPhone's picture maker opens on the scene you describe; they choose how it's drawn, and it's kept in this conversation.", input: ["scene": "What's in the picture, in two or three plain sentences for a painter who hasn't read the book: who is there and what they look like, what they're doing, the place, the light, the period. Take it from the book as far as they've read, and look it up if you aren't sure. Describe people, don't name them. No writing in the picture."]) { [self] in
+        let picture = Tool(name: "picture", description: "Make a picture for the reader, when they ask to see something. It's drawn from the scene you describe and kept in this conversation.", input: ["scene": "What's in the picture, in two or three plain sentences for a painter who hasn't read the book: who is there and what they look like, what they're doing, the place, the light, the period. Take it from the book as far as they've read, and look it up if you aren't sure. Describe people, don't name them. No writing in the picture."]) { [self] in
             paint($0["scene"] as? String ?? "")
-            return "The picture maker is open on that scene. Add a few words at most."
+            return "It's being drawn and will appear above your answer. Add a few words at most."
         }
         return (Painter.able ? [picture] : []) + [
             Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it, and says which places are ahead of the reader. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
