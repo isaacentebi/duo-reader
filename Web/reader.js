@@ -238,9 +238,9 @@ async function compose(was) {
   s.el.append(flow)
   const breathe = breather(s.i)
   open(s)
+  Object.assign(s, walk(flow))
   if (book.paper) flow.classList.add('measuring')
   else {
-    Object.assign(s, walk(flow))
     unroll(s)
     await breathe()
     fit(s)
@@ -365,12 +365,12 @@ function overhang(s) {
 // Formulas, tables and figures bigger than the page are scaled down to fit it.
 function shrink(s) {
   const width = s.flow.clientWidth, page = parseFloat(root.style.getPropertyValue('--h')), L = parseFloat(root.style.getPropertyValue('--line'))
-  const fit = (el, limit) => {
+  const fit = (el, limit, long) => {
     // A figure that opens a section shares the page with its heading.
     const height = /^h[1-6]$/.test(el.previousElementSibling?.localName) ? page - 4 * L : page
     // Shrinking rewraps whatever text is inside, so it can take a second look to land.
     for (let k = 0, zoom = 1; k < 4 && zoom > limit; k++) {
-      const b = el.getBoundingClientRect(), z = Math.min(1, width / Math.max(k ? 0 : el.scrollWidth ?? 0, b.width), height / b.height)
+      const b = el.getBoundingClientRect(), z = Math.min(1, width / Math.max(k ? 0 : el.scrollWidth ?? 0, b.width), long ? 1 : height / b.height)
       if (z > .998) break
       el.style.zoom = zoom = Math.max(limit, zoom * z)
     }
@@ -378,7 +378,11 @@ function shrink(s) {
   for (const el of s.flow.querySelectorAll('table, math[display="block"], svg')) {
     if (el.classList.contains('laid') || el.parentElement.closest('table:not(.laid), svg')) continue
     if (book.paper && el.closest('.tex')) continue
-    fit(el, book.paper && el.matches('.ltx_eqn_table, math') ? .88 : .4)
+    const data = book.paper && el.localName === 'table' && !el.matches('.ltx_eqn_table')
+    if (data) for (const c of el.querySelectorAll('td, th')) if (c.textContent.trim().length < 13) c.style.whiteSpace = 'nowrap'
+    fit(el, data ? .55 : book.paper && el.matches('.ltx_eqn_table, math') ? .88 : .4, data)
+    // A long table is read down its columns. It keeps its size and goes on over the page.
+    if (data && el.getBoundingClientRect().height > page * .8) for (let up = el; up !== s.flow; up = up.parentElement) up.classList.add('long')
   }
   // Verse and code keep their own lines if the type can shrink a little to fit them.
   for (const el of s.flow.querySelectorAll('pre')) {
@@ -387,7 +391,7 @@ function shrink(s) {
     if (z < .66) el.style.whiteSpace = ''
     else if (z < 1) el.style.fontSize = `${.84 * z * .99}em`
   }
-  for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure') && !(book.paper && el.querySelector('.ltx_flex_cell table, .ltx_float_algorithm'))) fit(el, .5)
+  for (const el of s.flow.querySelectorAll('figure')) if (!el.parentElement.closest('figure') && !el.classList.contains('long') && !(book.paper && el.querySelector('.ltx_flex_cell table, .ltx_float_algorithm'))) fit(el, .5)
 }
 
 // Every line in the book sits on one grid, so lines on facing pages (and through the paper) meet, as in a printed book.
@@ -506,7 +510,7 @@ function initial(p) {
 async function typeset(s) {
   const paragraphs = new Set()
   for (const { node } of s.nodes) {
-    if (!node.data.trim()) continue
+    if (!node.data.trim() || book.paper && node.parentElement.closest('.tex')) continue
     let el = node.parentElement
     while (el !== s.flow && getComputedStyle(el).display.startsWith('inline')) el = el.parentElement
     if (el !== s.flow) paragraphs.add(el)

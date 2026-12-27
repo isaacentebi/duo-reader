@@ -164,7 +164,7 @@ body { position: relative; overflow-y: clip; -webkit-touch-callout: none; -webki
 /* In a paper the height of a line follows its mathematics. */
 [data-paper] { orphans: 2; widows: 2; }
 [data-paper] .set > .l:first-child:not(:last-child), [data-paper] .set > .l:nth-last-child(2) { break-after: avoid; }
-[data-paper] .tex { display: inline-block; font-size: .91em; text-indent: 0; word-spacing: normal; letter-spacing: normal; line-height: normal; max-width: 100%; text-align: left; hanging-punctuation: none; }
+[data-paper] .tex { display: inline-block; font-size: .91em; text-indent: 0; word-spacing: normal; letter-spacing: normal; line-height: normal; max-width: 100%; text-align: left; text-align-last: auto; white-space: normal; hanging-punctuation: none; }
 [data-paper] .tex.display { text-align: center; }
 [data-paper] .ltx_eqn_table, [data-paper] .ltx_eqn_table tbody { display: block; }
 [data-paper] .ltx_eqn_table tr { display: block; text-align: center; break-inside: avoid; margin-block: .55em; text-wrap: balance; }
@@ -191,6 +191,11 @@ body { position: relative; overflow-y: clip; -webkit-touch-callout: none; -webki
 [data-paper] .ltx_tabular tr:has(.ltx_border_t) { border-top: .5px solid var(--faint); }
 [data-paper] .ltx_tabular tr:has(.ltx_border_b) { border-bottom: .5px solid var(--faint); }
 [data-paper] .ltx_flex_cell > figure > br:first-child { display: none; }
+.flow[data-paper] .long.long { break-inside: auto; display: block; }
+.flow[data-paper] table.long { display: table; }
+[data-paper] .long tr { break-inside: avoid; }
+[data-paper] table:not(.ltx_eqn_table) .tex { white-space: nowrap; }
+[data-paper] table .ltx_text { font-size: inherit !important; }
 [data-paper] figcaption { margin-top: .44em; line-height: 1.27; }
 [data-paper] figcaption .ltx_tag { color: var(--ink); font-weight: 550; }
 [data-paper] .ltx_biblist { padding-left: 0; }
