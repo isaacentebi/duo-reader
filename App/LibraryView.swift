@@ -68,9 +68,7 @@ struct LibraryView: View {
         .environment(\.places, places)
         .ignoresSafeArea()
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
-        .over($adding, rest: [.height(250)], low: 230) { _, close in
-            VStack(spacing: 0) { Head("Add", close: close); AddForm(done: close).padding(.horizontal, Gap.side); Spacer(minLength: 0) }
-        }
+        .over($adding) { _, close in VStack(spacing: 0) { Head("Add", close: close); AddForm(done: close).padding(.horizontal, Gap.side) } }
         .over($settings) { SettingsView(close: $1) }
         // What's first has changed: the book you've just put down, or something on its way in.
         .onChange(of: now?.id) { top.scrollTo(edge: .top) }
@@ -228,55 +226,97 @@ private struct Held: ViewModifier {
     }
 }
 
-/// Adding something: a line to write a link on, and the other ways in.
+/// Adding something: a line for its name or its link, and the other ways in.
 private struct AddForm: View {
     @Environment(Library.self) private var library
     @Environment(Desk.self) private var desk
     @Environment(\.scenePhase) private var phase
     let done: () -> Void
     @State private var words = ""
-    @State private var lost = false             // what you typed isn't a link
+    @State private var found: Finds.Found?
+    @State private var looking = false
     @State private var copied = false
     @FocusState private var writing: Bool
     var body: some View {
-        let ready = URL(typed: words) != nil
+        let link = URL(typed: words), asked = words.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Image(systemName: "link").foregroundStyle(desk.look.faint.color).padding(.trailing, 10)
-                TextField("", text: $words, prompt: Text("Paste or type a link").foregroundStyle(desk.look.faint.color))
-                    .font(.word).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit { add(words) }.focused($writing).frame(minHeight: 50).accessibilityLabel("Link")
-                if ready { Act("Add", font: .ui(17, .semibold)) { add(words) }.transition(.opacity) }
+                Image(systemName: link == nil ? "magnifyingglass" : "link").foregroundStyle(desk.look.faint.color).frame(width: 22).padding(.trailing, 10)
+                TextField("", text: $words, prompt: Text("Title, author or link").foregroundStyle(desk.look.faint.color))
+                    .font(.word).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).onSubmit { if let link { add(link) } }.focused($writing).frame(minHeight: 50).accessibilityLabel("Title, author or link")
+                if let link { Act("Add", font: .ui(17, .semibold)) { add(link) }.transition(.opacity) }
+                else if looking { Dots().transition(.opacity) }
             }
-            .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($writing).animation(Motion.touch, value: ready)
-            if lost { Text("That isn’t a link.").font(.small).foregroundStyle(desk.look.faint.color).padding(.top, Gap.near).transition(.opacity) }
-            HStack(spacing: 10) {
-                if copied { way("Use copied link", "doc.on.clipboard", paste) }
-                way("Choose a file", "folder") { Files.shared.open() }
-            }
-            .padding(.top, 10)
+            .padding(.horizontal, 16).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)).writes($writing).animation(Motion.touch, value: link != nil).animation(Motion.touch, value: looking)
+            if asked.isEmpty || link != nil {
+                HStack(spacing: 10) {
+                    if copied { way("Use copied link", "doc.on.clipboard", paste) }
+                    way("Choose a file", "folder") { Files.shared.open() }
+                }
+                .padding(.top, 10)
+                Text("Searches arXiv, Project Gutenberg and Standard Ebooks.").font(.small).foregroundStyle(desk.look.faint.color).padding(.top, 14)
+                Spacer(minLength: 0)
+            } else { results }
         }
         .tint(desk.look.rubric.color)
-        .onChange(of: words) { withAnimation(Motion.touch) { lost = false } }
         .onAppear {
             Files.shared.chosen = { all in done(); for file in all { Task { await library.add(file: file) } } }
             Files.shared.prepare()
         }
+        // A moment after you stop typing. What was found before stays until there's something to take its place.
+        .task(id: asked) {
+            guard asked.count > 1, link == nil else { found = nil; looking = false; return }
+            looking = true
+            guard (try? await Task.sleep(for: .milliseconds(450))) != nil else { return }
+            let all = await Finds.search(asked)
+            if !Task.isCancelled { found = all; looking = false }
+        }
         // This only asks whether there is a link. iOS keeps what it says to itself until you tap.
         .task(id: phase) { copied = ((try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL])) ?? []).contains(\.probableWebURL) }
+    }
+    private var results: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if let found {
+                    if found.books.isEmpty, found.papers.isEmpty { Text(found.lost ? "Couldn’t reach any of them. Are you online?" : "Nothing by that name.").font(.text).foregroundStyle(desk.look.faint.color).padding(.top, Gap.room) }
+                    ForEach(found.papersFirst ? ["Papers", "Books"] : ["Books", "Papers"], id: \.self) { name in
+                        let all = name == "Books" ? found.books : found.papers
+                        if !all.isEmpty {
+                            Heading(name).padding(.top, Gap.room).padding(.bottom, Gap.near)
+                            ForEach(all) { find in Button { add(find.link) } label: { row(find) }.buttonStyle(Press()) }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, Gap.page)
+        }
+        .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately).frame(maxHeight: .infinity)
+    }
+    private func row(_ find: Find) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            if let cover = find.cover {
+                desk.look.well.color.overlay { AsyncImage(url: cover) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }.frame(width: 40, height: 60).clipShape(.rect(cornerRadius: 3))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(find.title).font(.ui(16, .medium)).lineLimit(find.cover == nil ? 3 : 2).multilineTextAlignment(.leading)
+                Text([find.by, find.from].filter { !$0.isEmpty }.joined(separator: " · ")).font(.fine).foregroundStyle(desk.look.faint.color).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9).frame(minHeight: 44).contentShape(.rect)
     }
     private func way(_ s: String, _ symbol: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(s, systemImage: symbol).font(.ui(15, .medium)).foregroundStyle(desk.look.ink.color).frame(maxWidth: .infinity).frame(height: 50).background(desk.look.well.color, in: .rect(cornerRadius: 16, style: .continuous)) }.buttonStyle(Press())
     }
     private func paste() {
         Task {
-            if let s = try? await UIPasteboard.general.detectedValues(for: [\.probableWebURL]).probableWebURL, !s.isEmpty { add(s) }
+            if let s = try? await UIPasteboard.general.detectedValues(for: [\.probableWebURL]).probableWebURL, let link = URL(typed: s) { add(link) }
             else { withAnimation(Motion.touch) { copied = false }; writing = true }     // you said no, or it wasn't one after all
         }
     }
-    private func add(_ s: String) {
-        guard let url = URL(typed: s) else { return withAnimation(Motion.touch) { lost = !s.isEmpty } }
-        words = ""; done()
-        Task { library.show(await library.add(link: url)) }
+    private func add(_ link: URL) {
+        done()
+        Task { library.show(await library.add(link: link)) }
     }
 }
 

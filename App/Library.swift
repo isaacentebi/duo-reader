@@ -247,8 +247,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         let link = URL(string: page.url)
         return await bring(page.title ?? link?.site ?? "", link, note) {
             guard let link else { throw URLError(.badURL) }
-            // Papers have better sources than whatever page happened to be open.
-            if page.html == nil || Fetcher.arxivID(link) != nil { return try await Fetcher.item(from: link) }
+            // Papers have better sources than whatever page happened to be open, and a page about a book isn't the book.
+            if page.html == nil || Fetcher.arxivID(link) != nil || Finds.file(link) != nil { return try await Fetcher.item(from: link) }
             return try await Fetcher.article(page)
         }
     }
@@ -313,7 +313,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         do {
             try FileManager.default.createDirectory(at: item.files, withIntermediateDirectories: true)
             try Zip.extract(file, to: item.files)
-            let epub = try Epub(folder: item.files)
+            var epub = try Epub(folder: item.files)
+            epub.unwrap(item.files)
             if !epub.title.isEmpty { item.title = epub.title.curled.calm }
             item.author = epub.author; item.language = epub.language
             item.spine = epub.spine; item.contents = epub.contents

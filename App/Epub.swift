@@ -141,3 +141,33 @@ nonisolated struct Epub {
         }), first < 8 { start = first }
     }
 }
+
+nonisolated extension Epub {
+    /// Project Gutenberg puts its terms before the first page and after the last, and marks them as its own. The book is what's
+    /// between them.
+    mutating func unwrap(_ folder: URL) {
+        var bare: Set<Int> = []
+        for (i, name) in spine.enumerated() {
+            let file = folder.appending(path: name)
+            guard var text = try? String(contentsOf: file, encoding: .utf8), text.contains("pg-boilerplate") else { continue }
+            while let open = text.firstMatch(of: /<(\w+)[^>]*\bpg-boilerplate\b[^>]*>/) {
+                // To where it's closed, past any others of its kind inside it.
+                let tag = String(open.1), marks = text[open.range.lowerBound...].matches(of: try! Regex("<(/?)\(tag)\\b[^>]*>", as: (Substring, Substring).self))
+                var depth = 0, end = text.endIndex
+                for m in marks { depth += m.output.1.isEmpty ? 1 : -1; if depth == 0 { end = m.range.upperBound; break } }
+                guard end < text.endIndex else { break }
+                text.removeSubrange(open.range.lowerBound..<end)
+            }
+            try? Data(text.utf8).write(to: file)
+            let body = text.range(of: "<body").map { text[$0.lowerBound...] } ?? text[...]
+            if i > 0, !body.contains("<img"), body.replacing(/<[^>]+>/, with: "").allSatisfy(\.isWhitespace) { bare.insert(i) }
+        }
+        contents.removeAll { bare.contains($0.section) || $0.anchor?.hasPrefix("pg-") == true || $0.title.localizedCaseInsensitiveContains("project gutenberg") }
+        // Nothing left in it, so it's no page at all.
+        for i in bare.sorted(by: >) {
+            spine.remove(at: i)
+            for k in contents.indices where contents[k].section > i { contents[k].section -= 1 }
+            if start > i { start -= 1 }
+        }
+    }
+}

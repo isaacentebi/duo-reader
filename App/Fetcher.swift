@@ -37,6 +37,13 @@ enum Fetcher {
 
     static func item(from url: URL) async throws -> Item {
         if let id = arxivID(url) { return try await arxiv(id) }
+        if let book = Finds.file(url) {
+            let file = try await Finds.fetch(book)
+            defer { try? FileManager.default.removeItem(at: file) }
+            var item = try await Library.book(file)
+            item.link = url
+            return item
+        }
         let (file, response) = try await URLSession.shared.download(for: request(url))
         if let code = (response as? HTTPURLResponse)?.statusCode, code == 404 || code == 410 { throw URLError(.fileDoesNotExist) }
         switch response.mimeType {
