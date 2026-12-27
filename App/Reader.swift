@@ -159,8 +159,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             let file = item.folder.appending(path: "text.json")
             reading = Task.detached(priority: .userInitiated) { (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: file))) ?? [] }
         }
-        let found = await reading!.value
-        if text.isEmpty {
+        let mine = reading, found = await mine!.value
+        if text.isEmpty, mine == reading {
             text = found; measure()
             // The library draws the same line, so it goes by the same count.
             let sizes = found.map { $0.text.utf16.count }
@@ -173,6 +173,40 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         for _ in 0..<300 where text.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
     }
     private var reading: Task<[SectionText], Never>?
+    /// A long paper is in parts now, and will be read through again.
+    func divided(_ names: [String]) {
+        item.spine = names; item.lengths = nil; item.contents = []
+        text = []; numbers = nil; reading = Task { [] }
+        for old in ["text.json", "pages.json"] { try? FileManager.default.removeItem(at: item.folder.appending(path: old)) }
+    }
+    /// Whatever stood at a place in the whole of it goes to the same words in one of the parts.
+    func settle(from was: Item) {
+        guard !text.isEmpty else { return }
+        let all = text.map { $0.text as NSString }
+        func now(_ at: Int) -> (part: Int, offset: Int) {
+            var left = at
+            for (i, t) in all.enumerated() { if left < t.length || i == all.count - 1 { return (i, min(left, t.length)) }; left -= t.length }
+            return (0, 0)
+        }
+        /// The count comes out a letter or two wrong here and there. The words themselves don't.
+        func moved(_ p: Passage) -> Passage {
+            let near = now(p.start), long = p.end - p.start
+            let found = [near.part, near.part + 1, near.part - 1].filter(all.indices.contains).lazy.compactMap { i -> (Int, Int)? in
+                let from = i == near.part ? max(0, near.offset - 600) : i < near.part ? max(0, all[i].length - 600) : 0, room = min(all[i].length - from, 1200 + long)
+                let hits = sequence(first: all[i].range(of: p.text, options: .literal, range: NSRange(location: from, length: room))) { r in
+                    let next = r.location + 1
+                    return next + long > from + room ? nil : all[i].range(of: p.text, options: .literal, range: NSRange(location: next, length: from + room - next))
+                }.prefix { $0.location != NSNotFound }
+                return hits.map(\.location).min { abs($0 - near.offset) < abs($1 - near.offset) }.map { (i, $0) }
+            }.first ?? near
+            return .init(section: found.0, start: found.1, end: found.1 + long, text: p.text)
+        }
+        let place = now(was.place.offset)
+        item.place = .init(section: place.part, offset: place.offset)
+        for i in item.marks.indices { let p = moved(item.marks[i].passage); (item.marks[i].section, item.marks[i].start, item.marks[i].end) = (p.section, p.start, p.end) }
+        companion.moved(moved)
+        measure(); library.save(record)
+    }
 
     // MARK: Where you are
 
@@ -320,8 +354,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var stretches: [BookLine.Stretch] { item.marks.compactMap { m in m.shade.map { let a = along(m.section, m.start); return .init(at: a...max(a, along(m.section, m.end)), hue: $0) } } }
     var minutesLeft: Int {
         let next = item.contents.first { $0.depth == 0 && $0.section == item.place.section && $0.offset > item.place.offset }
-        let stop = item.kind == .book ? next?.offset ?? length : length
-        return max(1, Int((Double(stop - item.place.offset) / pace).rounded(.up)))
+        // Of the chapter, in a book. Of all of it, in anything else.
+        let left = item.kind == .book ? (next?.offset ?? length) - item.place.offset : length - item.place.offset + text.dropFirst(item.place.section + 1).reduce(0) { $0 + $1.text.utf16.count }
+        return max(1, Int((Double(left) / pace).rounded(.up)))
     }
 
     /// Goes somewhere else in the book, remembering the way back.

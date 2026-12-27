@@ -44,13 +44,20 @@ function captureArticle() {
   const date = /^\d{4}-\d\d-\d\d/.test(when) ? when.slice(0, 10) : isNaN(new Date(when)) || !when ? '' : new Date(when).toISOString().slice(0, 10)
   if (/^(404\b|(error 404|page|sorry).*\b(not found|doesn.t exist)|not found$)/i.test(said.title) || /^(404|page not found)$/i.test(tidy(document.querySelector('h1')?.textContent))) return { url: location.href, title: said.title, missing: true }
 
-  let title, byline, html
+  let title, byline, html, lost = 0
   const paper = document.querySelector('article.ltx_document, .ltx_document')
   if (paper) {
     const p = paper.cloneNode(true)
     title = tidy(p.querySelector('.ltx_title_document')?.textContent)
     byline = tidy([...p.querySelectorAll('.ltx_personname')].map(n => { const c = n.cloneNode(true); c.querySelectorAll('.ltx_note, sup, br, .ltx_font_typewriter').forEach(x => x.remove()); return tidy(c.textContent) }).filter(Boolean).slice(0, 6).join(', ')).slice(0, 200)
     p.querySelectorAll('.ltx_title_document, .ltx_authors, .ltx_dates, nav, .ltx_page_footer, .ltx_pagination, button').forEach(x => x.remove())
+    // What arXiv couldn't make anything of: pictures with nothing in them, and commands it didn't know.
+    const gone = p.querySelectorAll('.ltx_missing_image').length
+    lost = gone / Math.max(1, gone + p.querySelectorAll('img').length)
+    p.querySelectorAll('.ltx_missing_image, .ltx_ERROR').forEach(x => x.remove())
+    // Between the title and the abstract there's only what's left of the first page's furniture, unless it's a picture.
+    const abstract = p.querySelector('.ltx_abstract') ?? [...p.querySelectorAll('p, h6, div')].slice(0, 80).find(x => /^\W*abstract\W*$/i.test(tidy(x.textContent)))
+    if (abstract) for (let at = abstract; at !== p; at = at.parentElement) for (let x = at.previousElementSibling, was; x; x = was) { was = x.previousElementSibling; if (!x.querySelector('img, svg, figure')) x.remove() }
     p.querySelectorAll('[src]').forEach(x => x.setAttribute('src', x.src))
     html = p.innerHTML
   } else {
@@ -102,7 +109,7 @@ function captureArticle() {
   return {
     partial: !!document.querySelector('.paywall, .paywall-jump, [data-testid="paywall"]') || /subscribe to (keep |continue )?read|this post is for paid subscribers/i.test(document.body.innerText),
     url: canonical, title: curl(title), byline: curl(byline), site: paper && /arxiv/.test(host) ? 'arXiv' : curl(site), date,
-    lang: document.documentElement.lang || 'en', paper: !!paper,
+    lang: document.documentElement.lang || 'en', paper: !!paper, lost,
     html: new XMLSerializer().serializeToString(box.body).replace(/^<body[^>]*>|<\/body>$/g, ''), images,
   }
 }

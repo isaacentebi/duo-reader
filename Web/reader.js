@@ -34,6 +34,8 @@ async function parse(i) {
     }
   }
   const body = doc.body ?? doc.documentElement
+  // A picture that never came leaves no hole behind.
+  for (const pic of body.querySelectorAll('img[src="missing"], img[src$=".html"]')) pic.remove()
   // Many books wrap their cover in an SVG. It's just a picture.
   for (const pic of body.querySelectorAll('svg image')) {
     const svg = pic.closest('svg'), img = doc.createElementNS('http://www.w3.org/1999/xhtml', 'img')
@@ -187,6 +189,7 @@ function printed(s) {
 
 // How a chapter begins: its title stands lower on the page, and its first words are set in small capitals.
 function open(s) {
+  if (book.web && s.i) return         // only a part of it
   let head = s.flow.querySelector('h1, h2, h3, h4, h5, h6, hgroup')
   if (!head || head.closest('table')) return
   head = head.closest('hgroup') ?? head
@@ -289,7 +292,7 @@ function grid(s) {
   const L = parseFloat(root.style.getPropertyValue('--line')), up = v => Math.ceil(v / L - .02) * L, near = v => Math.min(2, Math.round(v / L)) * L
   const body = parseFloat(getComputedStyle(s.flow).fontSize), jobs = []
   const tallPage = parseFloat(root.style.getPropertyValue('--h')) > 17 * L
-  let below = false          // right under a heading, whose own space is the only space there is
+  let below = book.web && s.i > 0          // right under a heading, whose own space is the only space there is, or at the head of a page
   const visit = el => {
     const c = getComputedStyle(el)
     if (c.display === 'none' || c.float !== 'none' || c.position === 'absolute') return
@@ -771,6 +774,57 @@ async function layout() {
 
 // ---------- called from the app ----------
 
+// A paper comes as one long page. Set whole, it takes seconds and a gigabyte before there's anything to see. So it's divided
+// where it divides itself, at its headings, and set a part at a time like the chapters of a book.
+const PART = 14000
+F.parts = async b => {
+  const url = new URL(b.spine[0], new URL(b.base, location.href)), text = await fetch(url).then(r => r.text())
+  let doc = new DOMParser().parseFromString(text, 'application/xhtml+xml')
+  if (doc.querySelector('parsererror') || !doc.body) doc = new DOMParser().parseFromString(text, 'text/html')
+  const heading = n => n.nodeType === 1 && (/^h[1-6]$/.test(n.localName) || !!n.firstElementChild && heading(n.firstElementChild))
+  const units = []
+  const gather = (el, path) => {
+    for (const n of el.childNodes) {
+      const size = n.textContent.length, list = n.nodeType === 1 && n.matches('.ltx_biblist')
+      if (size > PART && (list || /^(div|section|article|main)$/.test(n.localName) && n.querySelector('h1, h2, h3, h4, h5, h6'))) gather(n, [...path, n])
+      // A list of references can be divided anywhere.
+      else units.push({ n, path, size, head: n.localName === 'li' || heading(n) })
+    }
+  }
+  gather(doc.body, [])
+  const parts = []
+  for (const u of units) {
+    const now = parts.at(-1), last = now?.units.findLast(u => u.size)
+    if (!now || u.head && now.size > PART && !/^h[1-6]$/.test(last?.n.localName)) parts.push({ units: [u], size: u.size })
+    else { now.units.push(u); now.size += u.size }
+  }
+  if (parts.length > 1 && parts.at(-1).size < PART / 3) { const end = parts.pop(); parts.at(-1).units.push(...end.units) }
+  if (parts.length < 2) return null
+  const seen = new Set(), copy = n => { const c = n.cloneNode(false); if (seen.has(n)) c.removeAttribute('id'); seen.add(n); return c }
+  const bodies = parts.map(({ units }) => {
+    const body = doc.body.cloneNode(false)
+    let open = []          // the boxes it stands in, copied from the whole
+    for (const { n, path } of units) {
+      let k = 0
+      while (k < path.length && open[k]?.of === path[k]) k++
+      open = open.slice(0, k)
+      for (const of of path.slice(k)) { const box = copy(of); (open.at(-1)?.box ?? body).append(box); open.push({ of, box }) }
+      ;(open.at(-1)?.box ?? body).append(n.cloneNode(true))
+    }
+    return body
+  })
+  // What pointed somewhere in the whole points at the part it's in now.
+  const name = k => `part-${k}.xhtml`, home = new Map()
+  bodies.forEach((body, k) => { for (const el of body.querySelectorAll('[id]')) home.set(el.id, k) })
+  for (const body of bodies) for (const a of body.querySelectorAll('a[href*="#"]')) {
+    const href = a.getAttribute('href'), id = decodeURIComponent(href.slice(href.indexOf('#') + 1))
+    if ((href[0] === '#' || /arxiv\.org\/html\//.test(href)) && home.has(id)) a.setAttribute('href', `${name(home.get(id))}#${encodeURIComponent(id)}`)
+  }
+  const lang = doc.documentElement.getAttribute('lang') || 'en', write = new XMLSerializer()
+  return bodies.map((body, k) => ({ name: name(k), html: `<html xmlns="http://www.w3.org/1999/xhtml" lang="${lang}"><head><title></title></head>${write.serializeToString(body)}</html>` }))
+}
+F.take = b => { book = b }
+
 // Nothing is measured until the type is really here. (fonts.ready isn't enough: it says yes before anyone has asked.)
 const type = font => Promise.all([`400 18px ${font}`, `italic 400 18px ${font}`].map(f => document.fonts.load(f)))
 
@@ -1118,6 +1172,13 @@ function whose(s, x, y) {
   return [...range(s, a, b).getClientRects()].some(r => x > r.left - 3 && x < r.right + 3 && y > r.top && y < r.bottom) ? { start: a, end: b, text: text.slice(a, b) } : null
 }
 
+// What a link points at, without setting the pages it's on. The part it was in last is kept, since references mostly share one.
+let aimed = null
+async function target(i, hash) {
+  if (aimed?.i !== i || aimed.book !== book) aimed = { i, book, body: (await parse(i)).body }
+  return aimed.body.querySelector(`[data-id="${CSS.escape(decodeURIComponent(hash.slice(1)))}"]`)
+}
+
 // Touching away from chosen words only lets go of them. (By the time a click arrives they're already let go.)
 let chosen = false
 document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
@@ -1135,17 +1196,15 @@ document.addEventListener('click', async e => {
     const i = book.spine.findIndex(h => new URL(h, new URL(book.base, location.href)).href === bare)
     if (i < 0) return post('link', { url: a.href })
     if (a.hasAttribute('data-note') || a.hasAttribute('data-cite')) {
-      const t = await section(i), el = t.flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`)
+      const el = await target(i, url.hash)
       const text = said(el?.closest('li, aside, p, dd, div') ?? el).replace(/↩.*$/s, '').trim()
-      tidy(here.section)
       const ref = el?.closest('.ltx_bibitem')
       const title = said(ref?.querySelectorAll('.ltx_bibblock')[1]).replace(/,?\s+\d{4}[a-z]?\.$/, '').replace(/\.$/, '')
       const link = ref?.querySelector('a[href^="http"]')?.href
       if (text) return post('note', { text, title, link, href: a.href, x: e.clientX, y: e.clientY })
     }
     // "Figure 2" shows you the figure, and leaves you where you were.
-    const shown = url.hash && (await section(i)).flow.querySelector(`[data-id="${CSS.escape(decodeURIComponent(url.hash.slice(1)))}"]`), pic = shown?.closest('figure')?.querySelectorAll('img')
-    tidy(here.section)
+    const shown = url.hash && await target(i, url.hash), pic = shown?.closest('figure')?.querySelectorAll('img')
     if (pic?.length === 1) return post('image', { url: pic[0].src, x: e.clientX, y: e.clientY, w: 0, h: 0 })
     return post('jump', { href: a.href })
   }

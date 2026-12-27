@@ -6,6 +6,8 @@ nonisolated struct Capture: Codable {
     var url: String
     var title, byline, site, date, lang, html: String?
     var paper, extract, partial: Bool?
+    /// How many of its pictures aren't really there, from none (0) to all of them (1).
+    var lost: Double?
     /// The site says there's nothing at this address.
     var missing: Bool?
     var images: [String]?
@@ -57,18 +59,22 @@ enum Fetcher {
         return try await Library.pdf(named, title: title ?? name.map { ($0 as NSString).deletingPathExtension }, author: author, link: link)
     }
 
-    /// arXiv publishes most papers as real web text, which reflows beautifully. Older ones fall back to the PDF.
+    /// arXiv publishes most papers as real web text, which reflows beautifully. Older ones fall back to the PDF, and so do those
+    /// that lost their figures on the way to the web.
     private static func arxiv(_ id: String) async throws -> Item {
         let abs = URL(string: "https://arxiv.org/abs/\(id)")!
+        // Its title and its writers are known better there than from the page, where they come with thanks, footnotes and logos.
+        async let told = card(id)
         for source in ["https://arxiv.org/html/\(id)", "https://ar5iv.labs.arxiv.org/html/\(id)"] {
             let url = URL(string: source)!
             guard let (_, r) = try? await URLSession.shared.data(for: request(url)), (r as? HTTPURLResponse)?.statusCode == 200, r.url?.path().contains("html") == true,
-                  var page = try? await capture(url), page.paper == true else { continue }
+                  var page = try? await capture(url), page.paper == true, page.lost ?? 0 < 0.3 else { continue }
             page.url = abs.absoluteString; page.site = "arXiv"
+            if let known = await told { page.title = known.title; page.byline = known.author }
             return try await article(page)
         }
         let (file, _) = try await URLSession.shared.download(for: request(URL(string: "https://arxiv.org/pdf/\(id)")!))
-        let known = await card(id)
+        let known = await told
         return try await pdf(file, link: abs, name: "\(id).pdf", title: known?.title, author: known?.author ?? "")
     }
 
@@ -77,7 +83,8 @@ enum Fetcher {
         var ask = request(URL(string: "https://export.arxiv.org/api/query?id_list=\(id)")!)
         ask.timeoutInterval = 8
         guard let xml = try? await URLSession.shared.download(for: ask).0, let entry = Node.read(xml)?.first("entry"), let title = entry.first("title")?.words, !title.isEmpty else { return nil }
-        return (title, entry.all("author").map(\.words).joined(separator: ", "))
+        let names = entry.all("author").map(\.words)
+        return (title, names.count > 8 ? names.prefix(7).joined(separator: ", ") + " and \(names.count - 7) others" : names.joined(separator: ", "))
     }
 
     /// Opens the page out of sight, lets it finish, and lifts the article out. Some pages never finish, so it only waits so long.
@@ -148,7 +155,7 @@ enum Fetcher {
                 guard let url = URL(string: source) else { continue }
                 let request = request(url)
                 group.addTask {
-                    guard let (data, r) = try? await URLSession.shared.data(for: request), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+                    guard let (data, r) = try? await URLSession.shared.data(for: request), (r as? HTTPURLResponse)?.statusCode == 200, r.mimeType?.hasPrefix("text/") != true else { return nil }
                     let ext = r.mimeType == "image/svg+xml" ? "svg" : r.mimeType?.split(separator: "/").last.map(String.init) ?? "jpg"
                     let name = "img-\(i).\(ext)"
                     return (try? data.write(to: files.appending(path: name))) == nil ? nil : (i, name)

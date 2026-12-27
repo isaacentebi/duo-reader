@@ -202,6 +202,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     func collect() async {
         Task { await catchUp() }
+        // A paper that came without so much as a title didn't come through. It's fetched again.
+        for item in all where item.kind == .paper && item.title.isEmpty && item.gone != true { remove(item); Task { await add(link: item.link!) } }
         let notes = Inbox.all()
         for note in notes where taking.insert(note.id).inserted {
             Task {

@@ -79,6 +79,11 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         return found
     }
 
+    func moved(_ to: (Passage) -> Passage) {
+        guard !turns.isEmpty else { return }
+        for i in turns.indices { turns[i].passage = turns[i].passage.map(to) }
+        given = [:]; save()
+    }
     private func save() {
         try? JSONEncoder().encode(turns).write(to: turnsFile, options: .atomic)
         try? JSONSerialization.data(withJSONObject: ["brain": wireBrain, "messages": wire, "given": given]).write(to: wireFile, options: .atomic)

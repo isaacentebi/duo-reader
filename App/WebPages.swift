@@ -260,7 +260,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         study = mine
         defer { mine.end(); if study === mine { study = nil } }
         await mine.js("await F.study(book, look)", ["book": volume, "look": style])
-        if new { await index(mine) }
+        if new { await index { await mine.js($0, $1) } }
         let places = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.map(\.offset) }
         guard let found = await mine.js("return await F.count(places)", ["places": places]) as? [String: Any], study === mine, let cols = found["cols"] as? [Int], let at = found["at"] as? [[Int]] else { return }
         reader.number(.init(shape: shape, cols: cols, places: at))
@@ -284,6 +284,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     private func openIfReady() async {
         guard let reader, ear.loaded, ear.pages === self, !opened, view.bounds.width > 0 else { return }
         opened = true
+        await divide()
         let item = reader.item, (look, sheet) = (look, sheet)
         await js("await F.open(book, place, look, marks)", [
             "book": volume,
@@ -295,10 +296,27 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         await number()
     }
 
-    private func index(_ study: Study) async {
+    /// A long paper or article is one page when it comes, and a page that long takes seconds to set. The first time it's opened it's
+    /// divided at its headings.
+    private func divide() async {
+        guard let reader, reader.item.kind != .book, reader.item.spine.count == 1, (reader.item.lengths ?? [.max]).reduce(0, +) > 30_000,
+              let parts = await js("return await F.parts(book)", ["book": volume]) as? [[String: String]], parts.count > 1 else { return }
+        let files = reader.item.files, names = parts.compactMap { $0["name"] }
+        // The whole of it is left as it is, beside them.
+        do {
+            for part in parts { try Data(part["html"]!.utf8).write(to: files.appending(path: part["name"]!), options: .atomic) }
+        } catch { return }
+        let was = reader.item
+        reader.divided(names)
+        await js("F.take(book)", ["book": volume])
+        await index { await self.js($0, $1) }
+        reader.settle(from: was)
+    }
+
+    private func index(_ ask: (String, [String: Any]) async -> Any?) async {
         guard let reader else { return }
         let anchors = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.compactMap(\.anchor) }
-        guard let found = await study.js("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
+        guard let found = await ask("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
         func n(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }
         var contents = reader.item.contents.filter { found.indices.contains($0.section) }.map { h in
             var h = h

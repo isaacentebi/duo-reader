@@ -87,6 +87,9 @@ body { position: relative; overflow-y: clip; -webkit-touch-callout: none; -webki
 .night .flow img { mix-blend-mode: normal; filter: grayscale(1) brightness(.72); }
 .flow img.formula { filter: none; }
 .night .flow img.formula { filter: invert(1) brightness(.7); }
+/* A chart means what its colours say, so in papers and articles pictures keep them. */
+.flow.web img:not(.formula) { filter: none; }
+.night .flow.web img:not(.formula) { filter: brightness(.8); }
 .flow figure { break-inside: avoid; margin-inline: 0; text-align: center; }
 .flow :is(figure, hgroup, header) { display: flow-root; }
 .flow figcaption { font-size: .8em; line-height: 1.4; color: var(--faint); text-align: left; }
