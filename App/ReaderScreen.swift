@@ -80,7 +80,7 @@ struct ReaderScreen: View {
         .preferredColorScheme(desk.look.night ? .dark : .light)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
-        .onChange(of: Accounts.shared.using) { Task { await reader.whisper.learn() } }
+        .onChange(of: Accounts.shared.using) { reader.guide.start(reader); Task { await reader.whisper.learn() } }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { was, now in
             now == .active ? Lamp.shared.set(desk.look.light) : Lamp.shared.off()
