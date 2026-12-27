@@ -10,6 +10,8 @@ nonisolated struct Idea: Codable, Identifiable {
     var ties: [String: String] = [:], reminder: Date?
     var place: Item.Place { .init(section: passage.section, offset: passage.start) }
     var source: String { "\(title)\n\(link?.absoluteString ?? "")\n\(passage.text)" }
+    /// Its picture is a formula cut from the page, and says all there is to say.
+    var formula: Bool { image?.lastPathComponent.hasPrefix("formula-") == true }
     var empty: Bool { words.allSatisfy(\.isWhitespace) }
 
     static let folder = URL.applicationSupportDirectory.appending(path: "Ideas")
@@ -124,7 +126,7 @@ nonisolated struct Idea: Codable, Identifiable {
 
     /// The figure it's about, no larger than it needs to be to read its axes.
     @concurrent private static func sight(of idea: Idea) async -> Data? {
-        guard let source = idea.image, let file = Shelf.file(for: source), let image = UIImage(contentsOfFile: file.path(percentEncoded: false)) else { return nil }
+        guard !idea.formula, let source = idea.image, let file = Shelf.file(for: source), let image = UIImage(contentsOfFile: file.path(percentEncoded: false)) else { return nil }
         let scale = min(1, 1400 / max(image.size.width, image.size.height, 1)), size = CGSize(width: image.size.width * scale, height: image.size.height * scale), how = UIGraphicsImageRendererFormat()
         how.scale = 1; how.opaque = true
         return UIGraphicsImageRenderer(size: size, format: how).jpegData(withCompressionQuality: 0.85) { c in
@@ -186,14 +188,16 @@ nonisolated struct Idea: Codable, Identifiable {
     }
 
     private static let reply = """
-    Skeptical lab partner. Plain text in reader’s language. One sentence correcting the premise or isolating the mechanism. No invented details.
-    > One cheap test today: name the matched control, intervention, measurement, falsifiable prediction and limit in two short sentences. Prefer one batch to training.
-    @1 Why an earlier idea changes the test (only if useful, use its number).
-    !YYYY-MM-DD HH:mm only for requested reminders (next local occurrence, default 09:00). Never discuss scheduling. No other lines.
+    You're the sharp lab partner of someone reading a paper. They've just said a thought out loud. Plain text, in their language, no invented details, no headings.
+    First one sentence: the thing about their thought that matters most. Correct a wrong premise, or name the mechanism it hangs on, or the catch.
+    Then a line that begins with > and says what to do next, today, in two short sentences starting with a verb. If they want something built or reproduced, it's that: the smallest piece worth building first, in what they asked for, on which data, and which number or behaviour in the paper says it's right. Otherwise it's the cheapest test that could change their mind: what's compared with what, what's measured, what they'd see if they're right. One batch beats a training run.
+    A second > line only when they asked for a second, different thing.
+    A line that begins with @1, @2 and so on, by the number of an earlier idea, only when that idea truly changes this one: how, in one sentence.
+    A line that begins with ! and a time as YYYY-MM-DD HH:mm only when they ask to be reminded: the next such time, 09:00 unless they say. Never mention scheduling otherwise.
     """
 
     private static let brief = """
-    Write a self-contained implementation brief for the selected test, ready for a coding agent to execute today.
-    Start with the smallest informative comparison. Specify data, splits, matched controls, steps, measurements, what would refute the idea, and what would still be unknown. End with a compact runnable starter or a precise procedure if code makes no sense. State dependencies, check shapes and units. Distinguish proposed choices from reported facts. Never invent results, costs, citations or access to files. Use concise Markdown, short headings and fenced code. Write in the reader’s language.
+    Write a self-contained brief for the job they picked, ready for a coding agent to carry out today.
+    Start with the smallest version that tells them something. For something to build: the pieces in order, shapes, the exact equations and settings the paper gives and where it gives them, and the check that says each piece is right. For something to test: data, splits, matched controls, steps, measurements, what would refute the idea. Then what would still be unknown. End with a compact runnable starter or a precise procedure if code makes no sense. State dependencies, check shapes and units. Distinguish proposed choices from reported facts. Never invent results, costs, citations or access to files. Use concise Markdown, short headings and fenced code. Write in the reader’s language.
     """
 }

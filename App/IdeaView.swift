@@ -73,10 +73,10 @@ struct IdeaView: View {
                     if table.reader == nil && library.item(idea.paper) != nil { Image(systemName: "arrow.up.right") }
                 }.font(.label).foregroundStyle(desk.look.faint.color)
             }.disabled(table.reader != nil || library.item(idea.paper) == nil)
-            if let image = idea.image, let file = Shelf.file(for: image) { Figure(file: file) }
-            Text(idea.passage.text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            if let image = idea.image, let file = Shelf.file(for: image) { Figure(file: file, cut: idea.formula) }
+            if !idea.formula { Text(idea.passage.text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
                 .font(.book(21)).lineSpacing(2).lineLimit(full ? nil : 2).fixedSize(horizontal: false, vertical: true)
-                .onTapGesture { full.toggle() }
+                .onTapGesture { full.toggle() } }
         }
     }
 
@@ -122,11 +122,11 @@ struct IdeaView: View {
 }
 
 private struct Figure: View {
-    let file: URL
+    let file: URL, cut: Bool
     @State private var image: UIImage?
     var body: some View {
         Color.clear.frame(height: 110)
-            .overlay { if let image { Image(uiImage: image).resizable().scaledToFit() } }
+            .overlay(alignment: cut ? .leading : .center) { if let image { Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: cut ? 8 : 0)) } }
             .task(id: file) { image = await UIImage(contentsOfFile: file.path(percentEncoded: false))?.byPreparingForDisplay() }
     }
 }

@@ -53,9 +53,10 @@ struct Panels: ViewModifier {
                                 HStack(spacing: Gap.step) {
                                     thought("Idea") { reader.jot(words, at: picture.from, image: picture.source) }
                                     thought("Explain") { reader.act(.explain, on: words, at: picture.from) }
-                                }.padding(.bottom, 6)
+                                }.padding(.bottom, 26)
                             }
                         }
+                        .ignoresSafeArea()
                 }
             }
             .onChange(of: panel, initial: true) {

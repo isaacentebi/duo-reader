@@ -191,6 +191,7 @@ async function equations(flow) {
   }
 }
 
+// Words with their formulas as you'd read them out, for showing and for asking about.
 function reading(s, start, end) {
   const raw = words(s)
   if (!book.paper) return raw.slice(start, end)
@@ -202,7 +203,7 @@ function reading(s, start, end) {
     const math = node.parentElement.closest('math[alttext]')
     if (!math) continue
     const a = s.starts.get(walk(math).nodes[0].node)
-    text += raw.slice(from, Math.max(from, a)) + math.getAttribute('alttext')
+    text += raw.slice(from, Math.max(from, a)) + said(math)
     from = a + math.textContent.length
   }
   return text + raw.slice(from, end)
@@ -1306,7 +1307,9 @@ async function target(i, hash) {
 function excerptOf(el, s) {
   const start = offsetOf(s, el, 0), end = offsetOf(s, el, el.childNodes.length), rows = [...el.querySelectorAll('tr')]
   const text = rows.length && !el.matches('.ltx_equation, .ltx_eqn_table') ? [said(el.querySelector('caption, figcaption')), ...rows.map(r => [...r.cells].map(said).join(' | '))].join('\n') : reading(s, start, end)
-  return { section: s.i, start, end, text: text.trim() || 'Figure' }
+  // For the brain: the formula exactly, and the words that lead up to it.
+  const tex = [...el.matches('math') ? [el] : el.querySelectorAll('math')].map(m => m.getAttribute('alttext')).filter(Boolean).join(' ')
+  return { section: s.i, start, end, text: text.trim() || 'Figure', about: `${reading(s, Math.max(0, start - 700), start)}\n<<${rows.length ? text.trim() : tex || text.trim()}>>` }
 }
 
 // A closer look never turns a page. It has its own scroll area for a wide table or a long derivation.
@@ -1333,7 +1336,7 @@ async function inspect(el, s) {
   // While you're looking at it is when the thought comes.
   if (s && el.textContent.trim()) for (const to of ['Idea', 'Explain']) button(to, () => {
     const { x, y, width: w, height: h } = (el.closest('.tex') || el).getBoundingClientRect()
-    post('object', { to: to.toLowerCase(), ...excerptOf(el, s), x, y, w, h })
+    post('object', { to: to.toLowerCase(), formula: el.matches('.ltx_equation, .ltx_eqn_table, .tex, math'), ...excerptOf(el, s), x, y, w, h })
   })
   button('Done')
   panel.append(bar, page)

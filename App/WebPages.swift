@@ -214,7 +214,10 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "object":
             // From the closer look at a formula or a table.
             let words = Passage(section: n("section"), start: n("start"), end: n("end"), text: s("text"))
-            reader.act(s("to") == "idea" ? .idea : .explain, on: words, at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
+            let spot = CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))
+            guard s("to") == "idea" else { return reader.act(.explain, on: words, at: spot) }
+            let about = s("about"), formula = m["formula"] as? Bool == true
+            Task { reader.jot(words, at: spot, image: formula ? await clipping(spot, of: reader.item) : nil, paragraph: about) }
         case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")), words: n("end") > 0 ? .init(section: n("section"), start: n("start"), end: n("end"), text: s("text")) : nil, source: url) }
         case "selecting":
             choosing = m["on"] as? Bool == true
@@ -225,6 +228,14 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "mark": reader.pick(s("id"), at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
         default: break
         }
+    }
+
+    /// A formula, cut out of the page as it's printed there. No letters on a line say it as well.
+    private func clipping(_ spot: CGRect, of item: Item) async -> URL? {
+        let how = WKSnapshotConfiguration(), name = "formula-\(UUID().uuidString.prefix(8)).png"
+        how.rect = spot.insetBy(dx: -12, dy: -10).intersection(web.bounds)
+        guard let png = try? await web.takeSnapshot(configuration: how).pngData(), (try? png.write(to: item.files.appending(path: name))) != nil else { return nil }
+        return URL(string: "folio://app/item/\(item.id)/\(name)")
     }
 
     func take(as hue: Hue?) async -> Passage? {

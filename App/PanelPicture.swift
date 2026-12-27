@@ -11,7 +11,7 @@ struct PictureView: View {
     var close: (() -> Void)?
     var body: some View {
         Plate(url: url, from: from, look: desk.look) { close?() ?? dismiss() }.ignoresSafeArea()
-            .accessibilityElement().accessibilityLabel("Picture").accessibilityAddTraits([.isImage, .isModal]).accessibilityAction(.escape) { close?() ?? dismiss() }
+            .accessibilityElement().accessibilityLabel("Picture").accessibilityAddTraits(.isImage).accessibilityAction(.escape) { close?() ?? dismiss() }
     }
 
     private struct Plate: UIViewRepresentable {
