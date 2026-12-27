@@ -211,7 +211,11 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         case "note": reader.note = .init(text: s("text"), href: s("href"), at: CGPoint(x: d("x"), y: d("y")), paper: Citation(s("title"), s("text"), s("link")))
         case "jump": let to = s("href"); reader.leap { await self.follow(to) }
         case "link": if let url = URL(string: s("url")) { UIApplication.shared.open(url) }
-        case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h"))) }
+        case "object":
+            // From the closer look at a formula or a table.
+            let words = Passage(section: n("section"), start: n("start"), end: n("end"), text: s("text"))
+            reader.act(s("to") == "idea" ? .idea : .explain, on: words, at: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")))
+        case "image": if let url = URL(string: s("url")), let file = Shelf.file(for: url) { reader.picture = .init(id: file, from: CGRect(x: d("x"), y: d("y"), width: d("w"), height: d("h")), words: n("end") > 0 ? .init(section: n("section"), start: n("start"), end: n("end"), text: s("text")) : nil, source: url) }
         case "selecting":
             choosing = m["on"] as? Bool == true
             if reader.chosen != nil { withAnimation(Motion.touch) { reader.chosen = nil } }
@@ -267,7 +271,7 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     }
     private var volume: [String: Any] {
         guard let item = reader?.item else { return [:] }
-        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "paper": item.kind == .paper, "lang": item.language]
+        return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "paper": item.shelf == .papers, "lang": item.language]
     }
 
     private var style: [String: Any] {
@@ -387,8 +391,8 @@ private final class Study: NSObject, WKScriptMessageHandler {
 }
 
 /// Serves the page engine and the files inside each book to the web view.
-private final class Shelf: NSObject, WKURLSchemeHandler {
-    static func file(for url: URL) -> URL? {
+final class Shelf: NSObject, WKURLSchemeHandler {
+    nonisolated static func file(for url: URL) -> URL? {
         let parts = url.path(percentEncoded: false).split(separator: "/").map(String.init)
         let root = parts.first == "item" && parts.count > 2 ? Library.root.appending(path: parts[1]).appending(path: "files") : Bundle.main.url(forResource: "Web", withExtension: nil)!
         let file = root.appending(path: (parts.first == "item" ? Array(parts.dropFirst(2)) : parts).joined(separator: "/")).standardizedFileURL

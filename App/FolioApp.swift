@@ -7,6 +7,7 @@ import SwiftUI
     @State private var commonplace: Commonplace
     @State private var table: Table
     init() {
+        _ = Notebook.shared
         let l = Library(), c = Commonplace(l)
         _library = State(initialValue: l)
         _commonplace = State(initialValue: c)

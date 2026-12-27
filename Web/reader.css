@@ -163,6 +163,7 @@ body { position: relative; overflow-y: clip; -webkit-touch-callout: none; -webki
 
 /* In a paper the height of a line follows its mathematics. */
 [data-paper] { orphans: 2; widows: 2; }
+[data-paper] .set > .l:first-child:not(:last-child), [data-paper] .set > .l:nth-last-child(2) { break-after: avoid; }
 [data-paper] .tex { display: inline-block; font-size: .91em; text-indent: 0; word-spacing: normal; letter-spacing: normal; line-height: normal; max-width: 100%; text-align: left; hanging-punctuation: none; }
 [data-paper] .tex.display { text-align: center; }
 [data-paper] .ltx_eqn_table, [data-paper] .ltx_eqn_table tbody { display: block; }

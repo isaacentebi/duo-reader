@@ -44,12 +44,31 @@ struct Panels: ViewModifier {
                 }
                 .ignoresSafeArea().animation(Motion.settle, value: reader.note?.id)
             }
-            .overlay { if let picture = reader.picture { PictureView(url: picture.id, from: picture.from) { reader.picture = nil } } }
+            .overlay {
+                if let picture = reader.picture {
+                    PictureView(url: picture.id, from: picture.from) { reader.picture = nil }
+                        // While you're looking at a figure is when the thought comes.
+                        .overlay(alignment: .bottom) {
+                            if let words = picture.words {
+                                HStack(spacing: Gap.step) {
+                                    thought("Idea") { reader.jot(words, at: picture.from, image: picture.source) }
+                                    thought("Explain") { reader.act(.explain, on: words, at: picture.from) }
+                                }.padding(.bottom, 6)
+                            }
+                        }
+                }
+            }
             .onChange(of: panel, initial: true) {
                 guard panel != nil else { return }
                 withAnimation(Motion.touch) { reader.chrome = false; reader.held = nil }
                 if search == nil { search = Search(reader) }
             }
+    }
+}
+
+private extension Panels {
+    func thought(_ word: String, _ go: @escaping () -> Void) -> some View {
+        Button { reader.picture = nil; go() } label: { Text(word).font(.ui(15, .medium)).padding(.horizontal, 18).frame(height: 38).raised(.capsule).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
     }
 }
 
@@ -72,7 +91,7 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
     @Binding var item: Item?
     let side: HorizontalEdge, rest: Set<PresentationDetent>, low: Double?
     /// The page can still be read and turned while it's there.
-    let live: Bool, gone: () -> Void
+    let live: Bool, instant: Bool, gone: () -> Void
     @ViewBuilder let what: (Item, Bool, @escaping () -> Void) -> What
     @State private var wide = false
     /// Kept, not worked out: when the phone opens, the sheet goes and the card comes, and the sheet mustn't take that for
@@ -89,7 +108,7 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
                     ZStack {
                         if spread, let item {
                             if !live { Color.clear.contentShape(.rect).onTapGesture(perform: close).accessibilityHidden(true).transition(.identity) }
-                            Card(side: side, size: CGSize(width: size.width / 2 - edge * 1.5, height: min(low ?? .infinity, size.height - edge * 2 - keyboard)), close: close) { Soon { what(item, true, close) } }
+                            Card(side: side, size: CGSize(width: size.width / 2 - edge * 1.5, height: min(low ?? .infinity, size.height - edge * 2 - keyboard)), close: close) { Soon(instant: instant) { what(item, true, close) } }
                                 .padding(edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side == .leading ? .topLeading : .topTrailing).id(item.id)
                         }
                     }
@@ -107,7 +126,7 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
                 withTransaction(still) { spread = now }
             }
             .sheet(item: Binding { spread ? nil : item } set: { if !spread, $0 == nil, item != nil { item = nil; gone() } }) { item in
-                Soon { what(item, false, close) }
+                Soon(instant: instant) { what(item, false, close) }
                     .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
                     .presentationDetents(rest).presentationDragIndicator(.visible).presentationBackground(desk.look.sheet.color).presentationCornerRadius(28)
                     .presentationBackgroundInteraction(live ? .enabled : .automatic).presentationContentInteraction(.scrolls)
@@ -119,11 +138,12 @@ private struct Over<Item: Identifiable, What: View>: ViewModifier {
 /// A card is on its way the moment you touch, and what's on it follows a frame later, before any of it can be seen. The other
 /// way round, the touch would seem to do nothing for as long as that takes to work out.
 private struct Soon<What: View>: View {
+    let instant: Bool
     @ViewBuilder let what: () -> What
     @State private var here = false
     var body: some View {
-        ZStack { Color.clear; if here { what() } }
-            .task { try? await Task.sleep(for: .milliseconds(16)); here = true }
+        ZStack { Color.clear; if instant || here { what() } }
+            .task { guard !instant else { return }; try? await Task.sleep(for: .milliseconds(16)); here = true }
     }
 }
 
@@ -141,7 +161,7 @@ struct Typing: ViewModifier {
 }
 struct Shown: Identifiable { let id = 0 }
 extension View {
-    func over<Item: Identifiable>(_ item: Binding<Item?>, side: HorizontalEdge = .trailing, rest: Set<PresentationDetent> = [.large], low: Double? = nil, live: Bool = false, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (Item, Bool, @escaping () -> Void) -> some View) -> some View { modifier(Over(item: item, side: side, rest: rest, low: low, live: live, gone: gone, what: what)) }
+    func over<Item: Identifiable>(_ item: Binding<Item?>, side: HorizontalEdge = .trailing, rest: Set<PresentationDetent> = [.large], low: Double? = nil, live: Bool = false, instant: Bool = false, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (Item, Bool, @escaping () -> Void) -> some View) -> some View { modifier(Over(item: item, side: side, rest: rest, low: low, live: live, instant: instant, gone: gone, what: what)) }
     func over(_ on: Binding<Bool>, side: HorizontalEdge = .trailing, rest: Set<PresentationDetent> = [.large], low: Double? = nil, live: Bool = false, gone: @escaping () -> Void = {}, @ViewBuilder _ what: @escaping (Bool, @escaping () -> Void) -> some View) -> some View {
         over(Binding { on.wrappedValue ? Shown() : nil } set: { on.wrappedValue = $0 != nil }, side: side, rest: rest, low: low, live: live, gone: gone) { _, spread, close in what(spread, close) }
     }

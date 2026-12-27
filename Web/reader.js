@@ -257,8 +257,8 @@ async function compose(was) {
   await breathe()
   flow.classList.add('measuring')
   shrink(s)
+  if (justify) await typeset(s)
   if (!book.paper) {
-    if (justify) await typeset(s)
     await breathe()
     grid(s)
     await breathe()
@@ -570,7 +570,7 @@ class Ruler {
 function itemize(p, ruler) {
   const items = [], w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, n => {
     if (n.nodeType === 3) return n.parentElement.className === 'drop' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
-    return /^(math|img|svg)$/.test(n.localName) ? NodeFilter.FILTER_ACCEPT : getComputedStyle(n).display === 'none' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
+    return /^(math|img|svg)$/.test(n.localName) || n.classList.contains('tex') ? NodeFilter.FILTER_ACCEPT : getComputedStyle(n).display === 'none' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
   })
   let inside = null
   while (w.nextNode()) {
@@ -1189,8 +1189,7 @@ function picked(s) {
   return text.trim() ? { start: start + lead, end: start + text.trimEnd().length, text: book.paper ? reading(s, start, end).trim() : text.trim() } : null
 }
 F.selection = hue => {
-  const s = ready.get(here.section), out = excerpt ?? (s && picked(s))
-  excerpt = null
+  const s = ready.get(here.section), out = s && picked(s)
   if (!out) return null
   // The marker starts in the same frame as the selection is lifted.
   if (hue) F.marks([...marks.filter(m => key(m) !== key({ section: s.i, ...out })), { id: '', section: s.i, start: out.start, end: out.end, hue }])
@@ -1253,7 +1252,6 @@ const box = (s, m) => {
 let choosing = 0
 document.addEventListener('selectionchange', () => {
   const sel = getSelection(), on = !sel.isCollapsed && !!sel.toString().trim()
-  if (book?.paper && on) excerpt = null
   clearTimeout(choosing)
   post('selecting', { on })
   if (on) choosing = setTimeout(() => {
@@ -1300,8 +1298,14 @@ async function target(i, hash) {
   return el
 }
 
-// A closer look never turns a page. The excerpt has its own scroll area for a wide table or a long derivation.
-let excerpt
+// Something in a paper as a passage: a formula in its own TeX, a table row by row, a figure by what's printed under it.
+function excerptOf(el, s) {
+  const start = offsetOf(s, el, 0), end = offsetOf(s, el, el.childNodes.length), rows = [...el.querySelectorAll('tr')]
+  const text = rows.length && !el.matches('.ltx_equation, .ltx_eqn_table') ? [said(el.querySelector('caption, figcaption')), ...rows.map(r => [...r.cells].map(said).join(' | '))].join('\n') : reading(s, start, end)
+  return { section: s.i, start, end, text: text.trim() || 'Figure' }
+}
+
+// A closer look never turns a page. It has its own scroll area for a wide table or a long derivation.
 async function inspect(el, s) {
   const panel = document.createElement('dialog'), page = document.createElement('div'), bar = document.createElement('div')
   panel.className = 'lens'
@@ -1322,11 +1326,10 @@ async function inspect(el, s) {
     b.onclick = () => { panel.close(); action?.() }
     bar.append(b)
   }
-  if (s && el.textContent.trim()) button('Select', () => {
-    const start = offsetOf(s, el, 0), end = offsetOf(s, el, el.childNodes.length)
-    excerpt = { start, end, text: reading(s, start, end).trim() }
+  // While you're looking at it is when the thought comes.
+  if (s && el.textContent.trim()) for (const to of ['Idea', 'Explain']) button(to, () => {
     const { x, y, width: w, height: h } = (el.closest('.tex') || el).getBoundingClientRect()
-    post('chosen', { section: s.i, ...excerpt, x, y, w, h })
+    post('object', { to: to.toLowerCase(), ...excerptOf(el, s), x, y, w, h })
   })
   button('Done')
   panel.append(bar, page)
@@ -1342,7 +1345,6 @@ let chosen = false
 document.addEventListener('touchstart', () => { chosen = !getSelection().isCollapsed }, { capture: true, passive: true })
 
 document.addEventListener('click', async e => {
-  excerpt = null
   if (chosen || !getSelection().isCollapsed) { chosen = false; return }
   const s = ready.get(here.section)
   if (!s) return
@@ -1371,14 +1373,18 @@ document.addEventListener('click', async e => {
     }
     return post('jump', { href: a.href })
   }
-  if (e.target.localName === 'img' && !e.target.classList.contains('formula')) { const b = e.target.getBoundingClientRect(); return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height }) }
+  if (e.target.localName === 'img' && !e.target.classList.contains('formula')) {
+    const b = e.target.getBoundingClientRect(), figure = book.paper && e.target.closest('figure')
+    return post('image', { url: e.target.src, x: b.x, y: b.y, w: b.width, h: b.height, ...figure && excerptOf(figure, s) })
+  }
   if (!held) {
     const from = firstIn(s, here.col), to = firstIn(s, here.col + up), f = corner(s), x = e.clientX - f.left, y = e.clientY - f.top
     const m = marks.find(m => m.section === s.i && m.end > from && m.start < to && linesOf(s, m.start, m.end).some(b => x > b.l - 6 && x < b.r + 6 && Math.abs(y - b.y) <= b.h / 2 + 2))
     if (m) return post('mark', { id: m.id, ...box(s, m) })
   }
   if (book.paper && !held) {
-    const piece = e.target.closest('table') || e.target.closest('.tex')?.querySelector('math') || e.target.closest('math')
+    // Not a formula in the line: there are too many of them to turn a page by.
+    const piece = e.target.closest('table') || e.target.closest('.tex.display, math[display="block"]')?.closest('.ltx_equation, .tex, math')
     if (piece) return inspect(piece, s)
   }
   const who = whose(s, e.clientX, e.clientY)

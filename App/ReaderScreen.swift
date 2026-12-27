@@ -88,6 +88,12 @@ struct ReaderScreen: View {
             if now == .background { reader.whisper.farewell() } else if now == .active { reader.whisper.welcome(since: reader.item.turned) }
         }
         .over(Binding { reader.talking && !laptop && (fits || !spread) } set: { if !$0, reader.talking { reader.shut() } }, side: side, rest: [.fraction(0.74), .large], live: true) { spread, _ in TalkView(reader: reader, beside: spread, close: reader.shut).modifier(Asides(reader: reader, on: !spread)) }
+        .over(Binding { reader.idea } set: { value in
+            if value == nil, let entry = reader.idea, !entry.failed { entry.think(in: reader.library) }
+            reader.idea = value
+        }, side: side, instant: true) { entry, _, close in
+            IdeaView(entry: entry, start: true, close: close)
+        }
         .modifier(Panels(reader: reader, panel: $panel))
         .modifier(Asides(reader: reader, on: !reader.talking || laptop || spread))
         .statusBarHidden().persistentSystemOverlays(.hidden)

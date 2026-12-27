@@ -6,9 +6,9 @@ private struct Bar: ViewModifier {
     func body(content: Content) -> some View { content.foregroundStyle(desk.look.paper.color).background(desk.look.ink.color, in: .rect(cornerRadius: 22)) }
 }
 private struct BarWord: View {
-    let words: String, go: () -> Void
-    init(_ words: String, go: @escaping () -> Void) { self.words = words; self.go = go }
-    var body: some View { Button(action: go) { Text(words).font(.small).fixedSize().padding(.horizontal, 10).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press()) }
+    let words: String, pad: Double, go: () -> Void
+    init(_ words: String, pad: Double = 10, go: @escaping () -> Void) { self.words = words; self.pad = pad; self.go = go }
+    var body: some View { Button(action: go) { Text(words).font(.small).fixedSize().padding(.horizontal, pad).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press()) }
 }
 /// The markers. Touch one and the words are highlighted.
 private struct Markers: View {
@@ -37,13 +37,15 @@ struct ChoiceBar: View {
         .padding(.horizontal, 8).modifier(Bar())
     }
     private var row: some View {
-        HStack(spacing: 0) {
+        let pad = reader.item.shelf == .papers ? 5.0 : 10.0
+        return HStack(spacing: 0) {
             Markers { reader.act(.mark($0)) }.padding(.trailing, 4)
-            BarWord("Explain") { reader.act(.explain) }
-            BarWord("Ask") { reader.act(.ask) }
-            BarWord("Copy") { reader.act(.copy) }
+            BarWord("Explain", pad: pad) { reader.act(.explain) }
+            BarWord("Ask", pad: pad) { reader.act(.ask) }
+            BarWord("Copy", pad: pad) { reader.act(.copy) }
+            if reader.item.shelf == .papers { BarWord("Idea", pad: pad) { reader.act(.idea) } }
             // A dictionary knows nothing of the people in a book.
-            if reader.name == nil { BarWord("Look up") { reader.act(.look) } }
+            if reader.name == nil { BarWord("Look up", pad: pad) { reader.act(.look) } }
         }
     }
 }
@@ -97,6 +99,7 @@ struct MarkBar: View {
             HStack(spacing: 0) {
                 Markers(on: held.mark.shade) { hue in drop(); reader.act(.mark(hue), on: passage) }
                 Spacer(minLength: 0)
+                if reader.item.shelf == .papers { BarWord("Idea") { reader.act(.idea, on: passage) } }
                 Button { let id = held.mark.id; drop(); reader.unmark(id) } label: { Image(systemName: "trash").font(.system(size: 16)).accessibilityHidden(true).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(Press()).accessibilityLabel("Remove")
             }
             .padding(.leading, 13).padding(.trailing, 6)

@@ -11,10 +11,13 @@ struct Tool { var name, description: String, input: [String: String], shape: JSO
 /// A model provider. `messages` is the provider's own transcript, kept word for word so its built-in compaction works.
 protocol Brain {
     var id: String { get }
-    func you(_ text: String) -> JSON
+    /// `picture` is a JPEG to look at along with it.
+    func you(_ text: String, seeing picture: Data?) -> JSON
     func them(_ text: String) -> JSON
     func answer(_ messages: inout [JSON], system: String, tools: [Tool], book: String, say: (String) -> Void, doing: (String) -> Void) async throws
 }
+
+extension Brain { func you(_ text: String) -> JSON { you(text, seeing: nil) } }
 
 struct BrainError: LocalizedError { var errorDescription: String?, about: String?; init(_ s: String, about: String? = nil) { errorDescription = s; self.about = about } }
 

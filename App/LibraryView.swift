@@ -26,7 +26,13 @@ struct LibraryView: View {
             desk.look.sheet.color
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Library").font(.display).accessibilityAddTraits(.isHeader).padding(.bottom, Gap.room)
+                    HStack {
+                        Text("Library").font(.display).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !Notebook.shared.entries.isEmpty {
+                            Button { table.notebook = true } label: { Label("Ideas", systemImage: "square.and.pencil").font(.label).frame(height: 44) }.buttonStyle(Press())
+                        }
+                    }.frame(width: min(wide, span.page - edge - (span.spread ? 40 : 0))).padding(.bottom, Gap.room)
                     if shelf.items.isEmpty, !coming {
                         VStack(alignment: .leading, spacing: Gap.step) {
                             Text("Nothing to read yet. Add a book, a paper or anything on the web.").font(.text).lineSpacing(4).foregroundStyle(desk.look.faint.color)

@@ -62,7 +62,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
 /// One open book.
 @Observable final class Reader: Identifiable {
-    enum Ask { case explain, ask, copy, look, show, mark(Hue) }
+    enum Ask { case idea, explain, ask, copy, look, show, mark(Hue) }
 
     let library: Library
     private(set) var item: Item
@@ -93,6 +93,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var done = false
     var chosen: CGRect?             // where the words you're choosing are
     private(set) var name: Passage?  // the name in them
+    /// The thought you're writing down.
+    var idea: Entry?
     var term: Term?
     struct Term: Identifiable { let id: String }
     /// Where you were before you jumped somewhere else, until you turn a page there.
@@ -111,7 +113,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var picture: Picture?
     /// `ours` when it's Folio speaking, and not the book. `paper` when it's a reference to one.
     struct Note: Identifiable { let text, href: String; var at: CGPoint?, paper: Citation?, ours = false; var id: String { text } }
-    struct Picture: Identifiable { let id: URL; var from: CGRect? }
+    /// `words` are what's printed with it, in a paper: what an idea about it hangs on.
+    struct Picture: Identifiable { let id: URL; var from: CGRect?, words: Passage?, source: URL? }
     /// A highlight you've touched, and where it is on the screen.
     struct Held: Equatable { var mark: Item.Mark, at: CGRect
         var name: Passage?      // whose name it is
@@ -121,7 +124,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     private(set) var about: CGRect?
     private var words: Passage?
     /// Keep the passage in view on a fold, unless you've already read on past it.
-    var focus: Passage? { held?.mark.passage ?? (talking ? words : nil) }
+    var focus: Passage? { idea?.idea.passage ?? held?.mark.passage ?? (talking ? words : nil) }
     /// How many pages each chapter takes in one way of setting the book, and which page each heading falls on.
     struct Numbers: Codable { var shape: String, cols: [Int], places: [[Int]] }
 
@@ -234,12 +237,12 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         setting += 1
         let mine = setting, picked = held?.mark
         let at: CGRect? = if let picked { await pages.box(picked.passage) } else { nil }
-        let topic: CGRect? = if talking, let words { await pages.box(words) } else { nil }
+        let topic: CGRect? = if let words = idea?.idea.passage ?? (talking ? words : nil) { await pages.box(words) } else { nil }
         guard setting == mine else { return }
         if let picked, held?.mark.id == picked.id {
             if let at { held!.at = at } else { held = nil }
         }
-        if talking { about = topic }
+        if talking || idea != nil { about = topic }
         laid = screen
         pages.view.show(on: screen)
     }
@@ -403,6 +406,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func act(_ ask: Ask, on passage: Passage, at spot: CGRect? = nil) {
         switch ask {
+        case .idea: jot(passage, at: spot ?? held?.at, paragraph: paragraph(around: passage))
         case .copy: UIPasteboard.general.string = passage.text; Feel.keep()
         case .look: term = .init(id: passage.text)
         case .mark(let hue): mark(passage, hue: hue); Feel.mark()
@@ -413,6 +417,33 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
             // Once is enough. What it said is still there.
             if let said = companion.said(about: passage, explained: true) { companion.show(said) } else { companion.ask(Companion.explain, about: passage) }
         }
+    }
+
+    func pageIdea() {
+        Task {
+            let page = await pages.visible()
+            jot(.init(section: page.section, start: page.offset, end: page.offset + page.text.utf16.count, text: page.text), at: nil)
+        }
+    }
+
+    /// A few chosen words need their sentence. Keep just the paragraph they belong to,
+    /// with the exact selection marked, even if the paper is later taken off the shelf.
+    private func paragraph(around passage: Passage) -> String? {
+        guard text.indices.contains(passage.section), !passage.text.contains(where: \.isNewline) else { return nil }
+        let all = text[passage.section].text as NSString
+        guard passage.start >= 0, passage.start < passage.end, passage.end <= all.length else { return nil }
+        let range = NSRange(location: passage.start, length: passage.end - passage.start)
+        guard all.substring(with: range) == passage.text else { return nil }
+        let part = all.paragraphRange(for: range)
+        return all.substring(with: NSRange(location: part.location, length: passage.start - part.location))
+            + "<<" + passage.text + ">>"
+            + all.substring(with: NSRange(location: passage.end, length: NSMaxRange(part) - passage.end))
+    }
+
+    func jot(_ passage: Passage, at spot: CGRect?, image: URL? = nil, paragraph: String? = nil) {
+        chrome = false; held = nil; chosen = nil
+        about = spot
+        idea = Entry(Idea(paper: item.id, title: item.title, link: item.link, passage: passage, image: image, paragraph: paragraph))
     }
 
     func open(about spot: CGRect? = nil, _ words: Passage? = nil) {

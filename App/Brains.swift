@@ -42,7 +42,9 @@ struct Claude: Brain {
     static var host: String { UserDefaults.standard.string(forKey: "claudeHost") ?? "https://api.anthropic.com" }
     let key: String, model: String
     var id: String { "claude" }
-    func you(_ text: String) -> JSON { ["role": "user", "content": [["type": "text", "text": text]]] }
+    func you(_ text: String, seeing picture: Data?) -> JSON {
+        ["role": "user", "content": (picture.map { [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": $0.base64EncodedString()]] as JSON] } ?? []) + [["type": "text", "text": text]]]
+    }
     func them(_ text: String) -> JSON { ["role": "assistant", "content": [["type": "text", "text": text]]] }
 
     static func headers(_ key: String) -> [String: String] { ["x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-beta": "compact-2026-01-12,thinking-binding-controls-2026-08-01"] }
@@ -108,7 +110,9 @@ struct ChatGPT: Brain {
     let model: String
     private static var unhurried: Set<String> = []      // models your plan won't put in the fast lane
     var id: String { "chatgpt" }
-    func you(_ text: String) -> JSON { ["type": "message", "role": "user", "content": [["type": "input_text", "text": text]]] }
+    func you(_ text: String, seeing picture: Data?) -> JSON {
+        ["type": "message", "role": "user", "content": (picture.map { [["type": "input_image", "image_url": "data:image/jpeg;base64,\($0.base64EncodedString())"] as JSON] } ?? []) + [["type": "input_text", "text": text]]]
+    }
     func them(_ text: String) -> JSON { ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": text]]] }
 
     func answer(_ messages: inout [JSON], system: String, tools: [Tool], book: String, say: (String) -> Void, doing: (String) -> Void) async throws {
