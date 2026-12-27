@@ -218,8 +218,6 @@ async function compose(was) {
   if (!book.paper) flow.append(s.clean.cloneNode(true))
   else if (s.clean.hasChildNodes()) flow.append(s.clean)
   else flow.append(...(await parse(s.i)).body.childNodes)
-  const pictures = () => Promise.all([...flow.querySelectorAll('img')].map(m => m.decode().catch(() => {})))
-  const decoding = book.paper && pictures()
   if (book.paper) {
     flow.setAttribute('data-paper', '')
     for (const cite of flow.querySelectorAll('.ltx_cite')) {
@@ -248,7 +246,12 @@ async function compose(was) {
     fit(s)
   }
   // Pictures change the layout when they arrive; wait for them so page counts are true.
-  await Promise.race([decoding || pictures(), new Promise(r => setTimeout(r, 1200))])
+  // For papers the dimensions suffice. Decoding every chart at full size costs hundreds of MB in an appendix.
+  const pictures = [...flow.querySelectorAll('img')].map(m => {
+    if (!book.paper) return m.decode().catch(() => {})
+    if (!m.complete) return new Promise(done => { m.onload = m.onerror = done })
+  })
+  await Promise.race([Promise.all(pictures), new Promise(r => setTimeout(r, 1200))])
   if (book.paper) await document.fonts.ready
   overhang(s)
   await breathe()
