@@ -45,6 +45,7 @@ struct TalkView: View {
             if settings { SettingsView { withAnimation(Motion.settle) { settings = false } }.background(desk.look.sheet.color).transition(.opacity) }
         }
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
+        .onChange(of: companion.moved) { typing = false }
         .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
         .onAppear { voice.said = { [weak reader] in reader?.companion.ask($0) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
@@ -125,8 +126,6 @@ struct TalkView: View {
         .contentMargins(.vertical, Self.fade, for: .scrollContent)
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         .soft(top: Self.fade, bottom: Self.fade)
-        // It opens, or makes room for the keyboard, with the question it's open at on top.
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { _ in if let id = companion.showing ?? all.last?.id { position.scrollTo(id: id, anchor: .top) } }
         // The question stays put while its answer grows. Never aim at the moving bottom of the answer.
         .onChange(of: companion.moved) {
             if let id = companion.showing ?? all.last?.id { withAnimation(Motion.carry) { position.scrollTo(id: id, anchor: .top) } }
@@ -158,7 +157,7 @@ struct TalkView: View {
                     }
                     HStack(alignment: .bottom, spacing: 0) {
                         TextField("", text: $companion.asking, prompt: Text(companion.attached == nil ? "Ask anything" : "Ask about this passage").foregroundStyle(desk.look.faint.color), axis: .vertical)
-                            .font(.text).lineLimit(1...6).focused($typing).submitLabel(.send).padding(.vertical, 13).padding(.leading, 18)
+                            .font(.text).lineLimit(1...6).focused($typing).submitLabel(.send).padding(.vertical, 13).padding(.leading, 18).writes($typing)
                             .onSubmit(send)
                             // Return sends. A box that grows would rather start a new line.
                             .onChange(of: companion.asking) { old, new in if new == old + "\n" { companion.asking = old; send() } }
@@ -171,14 +170,14 @@ struct TalkView: View {
                     }
                     .animation(Motion.touch, value: blank).animation(Motion.touch, value: companion.busy)
                 }
-                .background(desk.look.well.color, in: .rect(cornerRadius: 24, style: .continuous)).writes($typing)
+                .background(desk.look.well.color, in: .rect(cornerRadius: 24, style: .continuous))
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, beside || close == nil ? 14 : 0)
+        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, beside || close == nil ? 14 : 10)
         .animation(Motion.settle, value: voice.on).animation(Motion.settle, value: companion.attached).animation(Motion.settle, value: voice.problem)
         // You chose the words to ask about them, so the pen is already in your hand.
-        .onChange(of: companion.attached, initial: true) { if companion.attached != nil { typing = true } }
+        .onChange(of: companion.attached, initial: true) { typing = companion.attached != nil }
     }
     private func round(_ name: String, _ symbol: String, _ ground: Look.RGB?, _ ink: Look.RGB, action: @escaping () -> Void) -> some View {
         Button(action: action) {
