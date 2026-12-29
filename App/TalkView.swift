@@ -137,12 +137,12 @@ struct TalkView: View {
         .soft(top: Self.fade, bottom: Self.fade)
         // The question stays put while its answer grows. Never aim at the moving bottom of the answer.
         .onChange(of: companion.moved) {
-            if let id = companion.showing ?? all.last?.id { withAnimation(Motion.carry) { position.scrollTo(id: id, anchor: .top) } }
+            if let id = companion.showing ?? all.last?.id { position = ScrollPosition(id: id, anchor: .top) }
         }
     }
     private static let fade = 10.0
 
-    private func ask(_ words: String) { typing = false; companion.asking = ""; withAnimation(Motion.settle) { companion.ask(words) } }
+    private func ask(_ words: String) { typing = false; companion.asking = ""; companion.ask(words) }
 
     // MARK: Asking
 
