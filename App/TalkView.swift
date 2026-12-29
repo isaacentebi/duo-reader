@@ -10,6 +10,7 @@ struct TalkView: View {
     let beside: Bool
     /// Puts it away. Nothing, when it lies below the fold with the page standing above it.
     let close: (() -> Void)?
+    @State private var moreBelow = false
     @State private var settings = false
     @State private var finder: Finder?
     @State private var position: ScrollPosition
@@ -31,6 +32,11 @@ struct TalkView: View {
             VStack(spacing: 0) {
                 Head("Chat", close: close) {
                     if !companion.turns.isEmpty {
+                        if moreBelow {
+                            RoundButton("Jump to latest", "arrow.down") {
+                                withAnimation(Motion.carry) { position.scrollTo(edge: .bottom) }
+                            }
+                        }
                         Menu { Button("Start over", systemImage: "arrow.counterclockwise", role: .destructive) { withAnimation(Motion.settle) { companion.forget() } } } label: { RoundFace(symbol: "ellipsis") }.accessibilityLabel("More")
                     }
                 }
@@ -123,6 +129,9 @@ struct TalkView: View {
             .padding(.horizontal, Gap.side)
         }
         .scrollPosition($position, anchor: .top)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentSize.height - geometry.visibleRect.maxY > Self.fade
+        } action: { _, below in moreBelow = below }
         .contentMargins(.vertical, Self.fade, for: .scrollContent)
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         .soft(top: Self.fade, bottom: Self.fade)
@@ -161,6 +170,9 @@ struct TalkView: View {
                             .onSubmit(send)
                             // Return sends. A box that grows would rather start a new line.
                             .onChange(of: companion.asking) { old, new in if new == old + "\n" { companion.asking = old; send() } }
+                        if typing {
+                            round("Hide keyboard", "keyboard.chevron.compact.down", nil, desk.look.faint) { typing = false }
+                        }
                         Group {
                             if companion.busy { round("Stop", "stop.fill", desk.look.ink, desk.look.sheet) { companion.stop() } }
                             else if blank { round("Speak", "mic", nil, desk.look.faint) { typing = false; voice.start() } }
@@ -177,7 +189,7 @@ struct TalkView: View {
         .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, beside || close == nil ? 14 : 10)
         .animation(Motion.settle, value: voice.on).animation(Motion.settle, value: companion.attached).animation(Motion.settle, value: voice.problem)
         // You chose the words to ask about them, so the pen is already in your hand.
-        .onChange(of: companion.attached, initial: true) { typing = companion.attached != nil }
+        .onChange(of: companion.attached, initial: true) { if companion.attached != nil { typing = true } }
     }
     private func round(_ name: String, _ symbol: String, _ ground: Look.RGB?, _ ink: Look.RGB, action: @escaping () -> Void) -> some View {
         Button(action: action) {
