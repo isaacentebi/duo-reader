@@ -142,7 +142,7 @@ struct TalkView: View {
     }
     private static let fade = 10.0
 
-    private func ask(_ words: String) { typing = false; companion.asking = ""; companion.ask(words) }
+    private func ask(_ words: String) { typing = false; companion.ask(words) }
 
     // MARK: Asking
 
@@ -199,7 +199,7 @@ struct TalkView: View {
     private var blank: Bool { companion.asking.allSatisfy(\.isWhitespace) }
     private func send() {
         let s = companion.asking.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !s.isEmpty, !companion.busy { ask(s) }
+        if !s.isEmpty, !companion.busy { companion.asking = ""; ask(s) }
     }
 }
 
@@ -208,7 +208,7 @@ private struct Aside: View {
     @Environment(Desk.self) private var desk
     let words: String, action: () -> Void
     var body: some View {
-        Button(action: action) { Text(words).font(.ui(15, .medium)).foregroundStyle(desk.look.ink.color).padding(.horizontal, 14).frame(height: 34).background(desk.look.well.color, in: .capsule).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
+        Button(action: action) { Text(words).lineLimit(1).font(.ui(15, .medium)).foregroundStyle(desk.look.ink.color).padding(.horizontal, 14).frame(height: 34).background(desk.look.well.color, in: .capsule).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(Press())
     }
 }
 
@@ -220,12 +220,12 @@ struct Wrapped: Layout {
         return CGSize(width: proposal.width ?? ends.width, height: ends.height)
     }
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        _ = place(bounds.width, subviews) { v, x, y in v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: .unspecified) }
+        _ = place(bounds.width, subviews) { v, x, y in v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(width: bounds.width, height: nil)) }
     }
     private func place(_ width: Double, _ all: Subviews, _ put: (LayoutSubview, Double, Double) -> Void) -> CGSize {
         var x = 0.0, y = 0.0, tall = 0.0, wide = 0.0
         for v in all {
-            let s = v.sizeThatFits(.unspecified)
+            let s = v.sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x > 0, x + s.width > width { x = 0; y += tall; tall = 0 }
             put(v, x, y)
             x += s.width + spacing; tall = max(tall, s.height); wide = max(wide, x - spacing)
@@ -277,13 +277,36 @@ private struct ExchangeView: View {
                         }
                     }.padding(.top, a?.text.isEmpty == false ? Gap.step : 0)
                 } else if last || companion.showing == exchange.id, Accounts.shared.brain != nil {
-                    // A picture can always be asked for again. The rest is about an answer in words.
-                    Wrapped(spacing: Gap.near) { ForEach((q.text == Companion.show ? [] : ["Simpler", "An example", "Go deeper"].filter { $0 != q.text }) + (Painter.able ? [Companion.show] : []), id: \.self) { idea in Aside(words: idea) { last && idea != Companion.show ? ask(idea) : companion.ask(idea, about: q.passage) } } }
-                        .padding(.top, Gap.step).transition(.opacity.animation(Motion.settle.delay(0.4)))
+                    followUps(q, a).padding(.top, Gap.step).transition(.opacity.animation(Motion.settle.delay(0.4)))
                 }
             }
         }
     }
+
+    private func followUps(_ question: Companion.Turn, _ answer: Companion.Turn?) -> some View {
+        let literary = reader.item.shelf == .books
+        let choices = literary ? ["Situate this", "Read closely", "Philosophically", "Another reading", "Simpler", "An example"] : ["An example", "Simpler", "Another reading", "Read closely"]
+        var ideas = ["Go deeper"]
+        for idea in (answer?.suggestions ?? []) + choices where idea != question.text && !ideas.contains(idea) && ideas.count < 3 {
+            ideas.append(idea)
+        }
+        func follow(_ idea: String) {
+            if last && idea != Companion.show { ask(idea) }
+            else { companion.ask(idea, about: question.passage) }
+        }
+        return Wrapped(spacing: Gap.near) {
+            if question.text != Companion.show {
+                ForEach(ideas, id: \.self) { idea in Aside(words: idea) { follow(idea) } }
+                Menu {
+                    ForEach(choices.filter { !ideas.contains($0) }, id: \.self) { idea in Button(idea) { follow(idea) } }
+                    if Painter.able { Button(Companion.show) { follow(Companion.show) } }
+                } label: { RoundFace(symbol: "ellipsis") }.accessibilityLabel("More follow-ups")
+            } else if Painter.able {
+                Aside(words: Companion.show) { follow(Companion.show) }
+            }
+        }
+    }
+
 }
 
 /// An answer. While it's being written it alone watches the pen; once it's finished it's never read again.

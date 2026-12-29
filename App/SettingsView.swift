@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(Desk.self) private var desk
     var close: (() -> Void)?
     init(close: (() -> Void)? = nil) { self.close = close }
+    @AppStorage("answerLength") private var length = AnswerLength.brief
     @State private var accounts = Accounts.shared
 
     var body: some View {
@@ -21,6 +22,11 @@ struct SettingsView: View {
                         account("Claude", "Key ending \(key.suffix(4))", .claude, model: $accounts.claudeModel, of: accounts.claudeModels, leave: "Remove key") { accounts.disconnectClaude() }
                     }
                     Connect()
+                    Heading("Answer length").padding(.leading, 4).padding(.top, Gap.room)
+                    Picker("Answer length", selection: $length) {
+                        ForEach(AnswerLength.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                    Text("Go deeper always gives you a fuller reading.").font(.fine).foregroundStyle(desk.look.faint.color).padding(.leading, 4)
                     Heading("Who draws the pictures").padding(.leading, 4).padding(.top, Gap.room)
                     Easel()
                 }

@@ -21,6 +21,18 @@ extension Brain { func you(_ text: String) -> JSON { you(text, seeing: nil) } }
 
 struct BrainError: LocalizedError { var errorDescription: String?, about: String?; init(_ s: String, about: String? = nil) { errorDescription = s; self.about = about } }
 
+enum AnswerLength: String, CaseIterable {
+    case brief = "Brief", balanced = "Balanced", expansive = "Expansive"
+
+    var guidance: String {
+        switch self {
+        case .brief: "Usually give a few sentences with one memorable insight."
+        case .balanced: "Develop a reading in a couple of paragraphs, showing how the evidence leads you there."
+        case .expansive: "Take room for a sustained reading. Trace connections, test an alternative and return to the words."
+        }
+    }
+}
+
 /// The one long conversation you have with a book.
 @Observable final class Companion {
     struct Turn: Codable, Identifiable {
@@ -28,6 +40,7 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         var you: Bool
         var text: String
         var passage: Passage?
+        var suggestions: [String]?
         var failed = false
         var problem: String?        // what went wrong, kept apart from what was said before it did
         var picture: String?        // one you had made with it, by its name in the book's folder
@@ -209,8 +222,13 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
             }
             let (scene, now) = await scene(question, reader)
             var draft = wire + [brain.you(scene + question.text, seeing: await reader.pages.sight())]
+            var suggestions = ""
             try await brain.answer(&draft, system: system(reader), tools: tools(reader), book: reader.item.id) { piece in
-                pour(piece)
+                if suggestions.isEmpty, let separator = piece.firstIndex(of: "✦") {
+                    pour(String(piece[..<separator]))
+                    suggestions = String(piece[separator...])
+                } else if suggestions.isEmpty { pour(piece) }
+                else { suggestions += piece }
                 if doing != nil { doing = nil }
             } doing: { what in
                 empty()
@@ -218,7 +236,8 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
                 doing = what
             }
             empty()
-            update { $0.text = writing }
+            let ideas = suggestions.split(separator: "✦").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            update { $0.text = writing.trimmingCharacters(in: .whitespacesAndNewlines); $0.suggestions = ideas }
             // It has looked. The words are enough to go on with.
             if draft.indices.contains(wire.count) { draft[wire.count] = brain.you(scene + question.text) }
             wire = draft; given.merge(now) { max($0, $1) }
@@ -295,9 +314,10 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         var s = """
         You are the friend every serious reader wishes were sitting beside them. You've lived with this book for years. You're warm, unhurried and exact, and you care more that they see it for themselves than that you seem clever. They are reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"). They're bright, they've stopped at a sentence, and they've looked up at you.
 
-        Be brief. Two to four sentences, usually under seventy words: the one thing that opens the passage, and then stop. They're holding a book, and they'll ask if they want more. When they do, go one step further, not all the way.
+        \(AnswerLength(rawValue: UserDefaults.standard.string(forKey: "answerLength") ?? "")?.guidance ?? AnswerLength.brief.guidance)
+        This is the default. Follow the reader's requested depth and length. For "Go deeper", develop a substantial interpretation, test it against a revealing detail and pursue its implications as far as they reward attention. Avoid repeating your last answer.
 
-        How you help:
+        For literature, "Explain this" includes what the passage is doing here. Give the sense and notice a choice of language, a tension or a shift that changes how we read the scene. Distinguish narrator, character and author. Let the text lead. For "Situate this", connect the moment to the work and relevant historical or intellectual context. For "Philosophically", pursue the underlying dilemma. For "Read closely", show how the words produce their effect. For "Another reading", make the strongest competing case. For "Simpler", give the central idea plainly.
         Answer first, in plain words, the way you'd say it across a table. Don't restate the question, announce what the passage is about, or praise anyone.
         Read the words where they stand. You're given what led up to the page, the page itself, and a little of what follows. Most confusion comes from losing what the author was answering a paragraph ago, so tie it to that when it helps.
         If a word is carrying an old or technical meaning, say what it means here.
@@ -309,6 +329,8 @@ struct BrainError: LocalizedError { var errorDescription: String?, about: String
         Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to go there.
 
         \(item.shelf != .books ? "Nothing here can be spoiled. Point ahead or back whenever it helps." : "They haven't read past this page, and you have. In a story, never give away what's coming: not what happens, not what someone turns out to be, not a hint that something will matter later. That goes for what you look up and for what you already know of the book. If they guess at something ahead, or name it, neither confirm nor correct it. If they ask what to watch for, or whether someone matters, answer from the pages they've read and nothing else. If only what's ahead can answer them, say so lightly. If they tell you outright to spoil it, do.")
+
+        At the very end of your final prose answer append two short, tappable follow-ups separated as ✦Situate this✦Is Michel being ironic? The app displays them separately. Choose the first from Situate this, Philosophically, Read closely, Another reading, Simpler, An example, whichever opens this answer best. Write the second as a fresh, compact question specific to the words or ideas just discussed, in the reader's language. The example is only a format. Skip this for picture requests.
 
         This is one conversation that runs through the whole book, so remember what you've worked out together. Only this book is open. What they marked in other books, and what you said about it there, is kept apart; the commonplace tool looks it up when they ask what else they've read that speaks to this. Don't bring those books in unless they do.
         """
