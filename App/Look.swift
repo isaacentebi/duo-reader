@@ -142,6 +142,10 @@ struct Ground: View {
 /// The reading light. iPhones dim the last stretch by pulsing the panel, which some eyes feel, so below about a third
 /// this keeps the panel steady and darkens the picture instead. The light you see is the same.
 final class Lamp {
+    private final class ShadeController: UIViewController {
+        override var prefersStatusBarHidden: Bool { true }
+        override var prefersHomeIndicatorAutoHidden: Bool { true }
+    }
     static let shared = Lamp()
     private static let steady = 0.35
     private var before: CGFloat?
@@ -156,7 +160,7 @@ final class Lamp {
         if shade == nil {
             let w = UIWindow(windowScene: scene)
             w.windowLevel = .alert + 1; w.isUserInteractionEnabled = false; w.backgroundColor = .clear
-            w.rootViewController = UIViewController(); w.rootViewController?.view.backgroundColor = .black
+            w.rootViewController = ShadeController(); w.rootViewController?.view.backgroundColor = .black
             shade = w
         }
         shade?.rootViewController?.view.alpha = 1 - dim
