@@ -120,23 +120,27 @@ nonisolated enum Names {
         }
     }
 
-    /// Enough of the places a name has come up to know who it is: the first few, the latest, and some between. Then the page, from
-    /// well before the name to a little after it, but never past `foot`, the end of what's in front of you.
-    static func context(_ who: Int, _ spots: [[Spot]], in all: [SectionText], section: Int, start: Int, end: Int, foot: Int) -> String {
+    /// Enough of the places a name has come up to know who it is: the first few, the latest, and some between. Stop at the touched name.
+    static func context(_ who: Int, _ spots: [[Spot]], in all: [SectionText], section: Int, start: Int, end: Int) -> String {
         let lead = max(0, start - 3500)
         let hits = spots.prefix(section + 1).enumerated().flatMap { i, s in s.filter { $0.who == who && (i < section || $0.start < lead) }.map { (i, $0.start) } }
         let first = 4, last = 8, some = 6, n = hits.count
         let picked = n <= first + last + some ? Array(0..<n) : Array(0..<first) + (0..<some).map { first + (n - first - last) * $0 / some } + Array(n - last..<n)
         func piece(_ i: Int, _ from: Int, _ to: Int) -> String {
             let text = all[i].text as NSString
-            return "[\(all[i].title)]\n" + text.substring(with: text.rangeOfComposedCharacterSequences(for: NSRange(location: from, length: min(to, text.length) - from)))
+            return text.substring(with: NSRange(location: from, length: to - from))
         }
         var out: [String] = [], done = (-1, 0)
         for k in picked {
-            let (i, at) = hits[k], from = max(i == done.0 ? done.1 : 0, at - 420), to = min(i == section ? lead : .max, at + 420, all[i].text.utf16.count)
+            let (i, at) = hits[k], from = max(i == done.0 ? done.1 : 0, at - 420), to = min(i == section ? lead : .max, at + (k == n - 1 ? 3500 : 420), all[i].text.utf16.count)
             guard to > from else { continue }
             out.append(piece(i, from, to)); done = (i, to)
         }
-        return (out.isEmpty ? "" : "<before>\n\(out.joined(separator: "\n…\n"))\n</before>\n\n") + "<page>\n\(piece(section, lead, min(foot, end + 500)))\n</page>"
+        // A narrator may be named only in the heading. Include how their last section ended.
+        if let (i, _) = hits.last, i < section {
+            let to = all[i].text.utf16.count, from = max(done.1, to - 3500)
+            if from < to { out.append(piece(i, from, to)) }
+        }
+        return (out.isEmpty ? "" : "<before>\n\(out.joined(separator: "\n…\n"))\n</before>\n\n") + "<page>\n\(piece(section, lead, end))\n</page>"
     }
 }

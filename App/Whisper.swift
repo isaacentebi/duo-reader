@@ -11,7 +11,7 @@ import SwiftUI
     /// What's said about the name you've touched, as it comes.
     private(set) var said = ""
     @ObservationIgnored private var asking: Task<Void, Never>?
-    @ObservationIgnored private var asked: (who: Int, at: Page)?
+    @ObservationIgnored private var asked: (who: Int, at: Position)?
     private func read<T: Decodable>(_ file: String) -> T? { reader.flatMap { try? JSONDecoder().decode(T.self, from: Data(contentsOf: $0.item.folder.appending(path: file))) } }
     private func write(_ it: some Encodable, _ file: String) { reader.map { try? JSONEncoder().encode(it).write(to: $0.item.folder.appending(path: file), options: .atomic) } }
 
@@ -152,41 +152,58 @@ import SwiftUI
         .init(section: section, start: s.start, end: s.end, text: ((reader?.text[section].text ?? "") as NSString).substring(with: NSRange(location: s.start, length: s.end - s.start)))
     }
 
-    /// The page something was said on: what was in front of you, and how often the name had come up by then.
-    struct Page: Codable, Equatable { var section, from, to: Int, times: Int }
-    private struct Told: Codable { var text: String, page: Page }
+    // Old entries recorded the end of the whole page. They are safe once that point is behind us.
+    private struct Position: Codable, Comparable {
+        var section, to: Int
+        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.section, lhs.to) < (rhs.section, rhs.to) }
+    }
+    private struct Told: Codable { var text: String, page: Position }
     @ObservationIgnored private lazy var told: [String: [Told]] = read("told.json") ?? [:]
 
     func who(_ p: Passage) {
-        guard let reader, let who = spots[p.section].first(where: { $0.start == p.start })?.who else { return }
-        illustration = art?[cast[who].names[0]]
-        let place = reader.item.place, here = p.section == place.section
-        let times = spots.prefix(p.section).joined().count { $0.who == who } + spots[p.section].count { $0.who == who && $0.start <= p.start }
-        let page = Page(section: p.section, from: here ? min(place.offset, p.start) : 0, to: here ? max(reader.end, p.end) : reader.text[p.section].text.utf16.count, times: times)
-        // The same page says the same thing, always. So does the next, until there's been a good deal more of them. What was said
-        // further on is left there.
-        let old = told[cast[who].names[0]] ?? [], same = old.first { $0.page.section == p.section && $0.page.from <= p.start && p.start < $0.page.to }
-        if let known = same ?? old.last(where: { $0.page.times <= times && times <= $0.page.times + max(6, $0.page.times / 3) && ($0.page.section, $0.page.to) < (p.section, p.start) }) { asking?.cancel(); asked = nil; said = known.text; return }
-        // It's still being said.
-        if let asked, asked.who == who, asked.at.section == p.section, asked.at.from <= p.start, p.start < asked.at.to { return }
-        asking?.cancel(); said = ""; asked = (who, page)
-        guard let brain = Accounts.shared.brain else { said = "Connect ChatGPT or Claude in Settings, and Folio can tell you."; asked = nil; return }
-        let all = reader.text, spots = spots, item = reader.item, key = cast[who].names[0]
+        guard let reader, spots.indices.contains(p.section), reader.text.indices.contains(p.section),
+              p.end <= reader.text[p.section].text.utf16.count,
+              let who = spots[p.section].first(where: { $0.start == p.start && $0.end == p.end })?.who else { return }
+        let key = cast[who].names[0], here = Position(section: p.section, to: p.end)
+        illustration = art?[key]
+        if let asked, asked.who == who, asked.at == here { return }
+        asking?.cancel()
+        asked = nil
+        let known = told[key]?.lazy.filter { $0.page <= here }.max { $0.page < $1.page }
+        said = known?.text ?? ""
+        guard known?.page != here else { return }
+        guard let brain = Accounts.shared.brain else {
+            if known == nil { said = "Connect ChatGPT or Claude in Settings, and Folio can tell you." }
+            return
+        }
+        asked = (who, here)
+        let all = reader.text, spots = spots, item = reader.item
         asking = Task { [weak self] in
-            let places = await Task.detached(priority: .userInitiated) { Names.context(who, spots, in: all, section: p.section, start: p.start, end: p.end, foot: page.to) }.value
-            var talk = [brain.you("\(places)\n\nWho or what is \(p.text)?")]
+            let places = await Task.detached(priority: .userInitiated) { Names.context(who, spots, in: all, section: p.section, start: p.start, end: p.end) }.value
+            guard !Task.isCancelled else { return }
+            var talk = [brain.you("\(places)\n\nWho or what is \(p.text)?")], answer = ""
+            defer { if !Task.isCancelled { self?.asked = nil } }
             do {
-                try await brain.answer(&talk, system: Self.friend(item), tools: [], book: item.id) { piece in self?.said += piece } doing: { _ in }
-                guard let self else { return }
-                told[key, default: []].append(.init(text: said, page: page)); told[key]!.sort { ($0.page.section, $0.page.from) < ($1.page.section, $1.page.from) }
-                write(told, "told.json"); asked = nil
-            } catch { if !Task.isCancelled { self?.said = "That didn’t come through. Touch the name again."; self?.asked = nil } }
+                try await brain.answer(&talk, system: Self.friend(item), tools: [], book: item.id) { piece in
+                    guard !Task.isCancelled else { return }
+                    answer += piece
+                    if known == nil { self?.said = answer }
+                } doing: { _ in }
+                guard !Task.isCancelled, let self else { return }
+                answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !answer.isEmpty else { throw BrainError("Empty answer") }
+                said = answer
+                told[key, default: []].append(.init(text: answer, page: here))
+                write(told, "told.json")
+            } catch {
+                if !Task.isCancelled, known == nil { self?.said = "That didn’t come through. Touch the name again." }
+            }
         }
     }
     private static func friend(_ item: Item) -> String {
         """
-        Someone is reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), has come to a name, and can't place it. You lean over and tell them, quietly, in one or two plain sentences and never more than twenty-two words in all. Start with what they are, in the words a friend would use: her elder brother, the priest from the first night, the town where he grew up, the animals they ride. Then, if it helps, where they last met them.
-        You're given places the name has come up so far, in order, and then the page they're on, up to a little after the word under their finger. That is all they've read, and all you may tell them. If you know the book, use it only so as not to get anything wrong. Never let slip that someone matters, dies, lies or returns, or that two names are one and the same. If there's little to go on yet, say little.
+        Someone is reading "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), has come to a name, and can't place it. You lean over and tell them, quietly, in one or two plain sentences and never more than twenty-two words in all. Start with what they are, in the words a friend would use: her elder brother, the priest from the first night, the town where he grew up, the animals they ride. Choose the most telling detail the reader has learned by now. When a narrator speaks in the first person, their story can continue for pages without repeating their name.
+        Use only the excerpts in order through the name under their finger. Favor what the latest passages establish over a first impression. Never hint at anything beyond them, even if you know the book. If there's little to go on yet, say little.
         Be sure it's this one you're describing, and not someone they're talking to or about.
         If it's a real person from outside the book, say in a few words who they were and why the author brings them up.
         Don't start with the name or repeat it. No headings, no lists, no quotation marks around the answer.
