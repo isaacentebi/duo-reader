@@ -9,6 +9,8 @@ nonisolated enum Lettering {
         guard let doc = PDFDocument(url: file), doc.pageCount > 0,
               (0..<doc.pageCount).allSatisfy({ (doc.page(at: $0)?.numberOfCharacters ?? 0) < 8 }) else { return nil }
         let out = file.deletingLastPathComponent().appending(path: "lettered-\(file.lastPathComponent)")
+        var complete = false
+        defer { if !complete { try? FileManager.default.removeItem(at: out) } }
         guard let pdf = CGContext(out as CFURL, mediaBox: nil, doc.documentAttributes.map { a in
             [kCGPDFContextTitle: a[PDFDocumentAttribute.titleAttribute], kCGPDFContextAuthor: a[PDFDocumentAttribute.authorAttribute]].compactMapValues { $0 } as CFDictionary } ?? nil) else { return nil }
         var found = false
@@ -27,8 +29,8 @@ nonisolated enum Lettering {
             }
         }
         pdf.closePDF()
-        if !found { try? FileManager.default.removeItem(at: out); return nil }
-        return out
+        complete = found
+        return found ? out : nil
     }
 
     struct Word { let text: String, box: CGRect }

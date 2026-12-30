@@ -79,7 +79,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var id: String { item.id }
     private(set) var text: [SectionText] = [] {
         didSet {
-            bookMap = text.isEmpty ? nil : Task.detached(priority: .utility) { [text] in ReadingMemory.Map(text) }
+            offsets = BookOffsets(text)
+            bookMap = ReadingMemory.Map(text)
         }
     }
     private(set) var pages: (any Pages)!
@@ -181,8 +182,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// The book's plain text, read in the background so opening it waits for nothing.
     func loaded() async {
         if reading == nil {
-            let file = item.folder.appending(path: "text.json")
-            reading = Task.detached(priority: .userInitiated) { (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: file))) ?? [] }
+            let folder = item.folder
+            reading = Task.detached(priority: .userInitiated) { (try? SectionText.read(in: folder)) ?? [] }
         }
         let mine = reading, found = await mine!.value
         if text.isEmpty, mine == reading {
@@ -203,7 +204,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     func divided(_ names: [String]) {
         item.spine = names; item.lengths = nil; item.contents = []
         text = []; numbers = nil; reading = Task { [] }
-        for old in ["text.json", "pages.json"] { try? FileManager.default.removeItem(at: item.folder.appending(path: old)) }
+        for old in ["text.json", "text.lzfse", "pages.json"] { try? FileManager.default.removeItem(at: item.folder.appending(path: old)) }
     }
     /// Whatever stood at a place in the whole of it goes to the same words in one of the parts.
     func settle(from was: Item) {
@@ -276,12 +277,12 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func unsettled() { setting += 1; laid = .zero; chosen = nil; pages.view.hide() }
 
-    @ObservationIgnored private(set) var bookMap: Task<ReadingMemory.Map, Never>?
+    @ObservationIgnored private(set) var bookMap = ReadingMemory.Map([])
+    private(set) var offsets = BookOffsets([])
     private func measure() {
-        let total = text.reduce(0) { $0 + $1.text.utf16.count }
-        guard total > 0 else { return }
+        guard offsets.total > 0 else { return }
         let last = item.place.section == text.count - 1 && end >= length
-        item.progress = last ? 1 : Double(text.prefix(item.place.section).reduce(0) { $0 + $1.text.utf16.count } + item.place.offset) / Double(total)
+        item.progress = last ? 1 : along(item.place.section, item.place.offset)
     }
 
     func indexed(_ sections: [String], contents: [Item.Heading]) {
@@ -334,27 +335,20 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     /// Where the main chapters begin, from 0 to 1 through the book.
     var joints: [Double] {
-        let sizes = text.map { $0.text.utf16.count }, total = Double(sizes.reduce(0, +))
-        guard total > 0 else { return [] }
+        guard offsets.total > 0 else { return [] }
         // The outermost level that really divides the book up: some nest every chapter under the book's own title.
         for depth in 0...3 {
-            let at = item.contents.filter { $0.depth == depth && text.indices.contains($0.section) }.map { Double(sizes.prefix($0.section).reduce(0, +) + $0.offset) / total }
+            let at = item.contents.filter { $0.depth == depth && text.indices.contains($0.section) }.map { along($0.section, $0.offset) }
             if at.count > 2, zip([0] + at, at + [1]).allSatisfy({ $1 - $0 < 0.45 }) { return at }
         }
         return []
     }
     /// What lies at a point in the book: its chapter and, once pages are counted, its number.
     func spot(at fraction: Double) -> (chapter: String, page: Int?) {
-        var left = Int(Double(text.reduce(0) { $0 + $1.text.utf16.count }) * fraction)
-        for (i, s) in text.enumerated() {
-            let n = s.text.utf16.count
-            if left < n || i == text.count - 1 {
-                let page = fraction == 1 ? last : numbers.flatMap { $0.cols.indices.contains(i) ? number(section: i, col: Int(Double($0.cols[i]) * Double(left) / Double(max(1, n)))) : nil }
-                return (item.chapter(at: .init(section: i, offset: left)), item.kind == .pdf ? i + 1 : original ? leaf(of: .init(section: i, offset: left)) : page)
-            }
-            left -= n
-        }
-        return (item.title, nil)
+        guard let (i, left, n) = offsets.locate(fraction) else { return (item.title, nil) }
+        let page = fraction == 1 ? last : numbers.flatMap { $0.cols.indices.contains(i) ? number(section: i, col: Int(Double($0.cols[i]) * Double(left) / Double(max(1, n)))) : nil }
+        let place = Item.Place(section: i, offset: left)
+        return (item.chapter(at: place), item.kind == .pdf ? i + 1 : original ? leaf(of: place) : page)
     }
 
     // MARK: Being touched
@@ -405,15 +399,14 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var chapter: String { item.chapter(at: item.place) }
     /// How far through the book a place is, 0 to 1.
     func along(_ section: Int, _ offset: Int) -> Double {
-        let sizes = text.map { $0.text.utf16.count }, total = Double(sizes.reduce(0, +))
-        return total > 0 ? Double(sizes.prefix(section).reduce(0, +) + offset) / total : 0
+        offsets.fraction(section, offset)
     }
     /// Your highlights, along the line of the whole book.
     var stretches: [BookLine.Stretch] { item.marks.compactMap { m in m.shade.map { let a = along(m.section, m.start); return .init(at: a...max(a, along(m.section, m.end)), hue: $0) } } }
     var minutesLeft: Int {
         let next = item.contents.first { $0.depth == 0 && $0.section == item.place.section && $0.offset > item.place.offset }
         // Of the chapter, in a book. Of all of it, in anything else.
-        let left = item.kind == .book ? (next?.offset ?? length) - item.place.offset : length - item.place.offset + text.dropFirst(item.place.section + 1).reduce(0) { $0 + $1.text.utf16.count }
+        let left = item.kind == .book ? (next?.offset ?? length) - item.place.offset : length - item.place.offset + offsets.total - offsets.start(item.place.section + 1)
         return max(1, Int((Double(left) / pace).rounded(.up)))
     }
 
@@ -439,12 +432,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     /// Jump to a point in the whole book, 0 to 1.
     func scrub(to fraction: Double) async {
-        var left = Int(Double(text.reduce(0) { $0 + $1.text.utf16.count }) * fraction)
-        for (i, s) in text.enumerated() {
-            let n = s.text.utf16.count
-            if left < n || i == text.count - 1 { return await pages.go(i, min(left, max(0, n - 1))) }
-            left -= n
-        }
+        if let (i, left, n) = offsets.locate(fraction) { await pages.go(i, min(left, max(0, n - 1))) }
     }
 
     // MARK: Marks

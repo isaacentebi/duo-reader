@@ -14,7 +14,21 @@ nonisolated struct ReadingMemory {
 
     private static let common = Set("this that with from have what where when does about could would should there their them these those they some into more than which your just like explain please really think author book passage example deeper another reading situate connect closely philosophically simpler esto para como porque pero esta este sobre donde cuando libro autor".split(separator: " ").map(String.init))
     static func terms(_ s: String) -> Set<String> {
-        Set(s.lowercased().split { !$0.isLetter }.lazy.filter { $0.count > 3 }.map(String.init)).subtracting(common)
+        // Split cheaply at ASCII separators. Leave accented words and other scripts
+        // intact for Swift to split and count by character.
+        let lower = s.lowercased()
+        var result = Set<String>()
+        for token in lower.utf8.split(whereSeparator: { $0 < 128 && !(97...122).contains($0) }) where token.count > 3 {
+            let word = String(decoding: token, as: UTF8.self)
+            if token.allSatisfy({ $0 < 128 }) {
+                if !common.contains(word) { result.insert(word) }
+            } else {
+                for part in word.split(whereSeparator: { !$0.isLetter }) where part.count > 3 {
+                    if !common.contains(String(part)) { result.insert(String(part)) }
+                }
+            }
+        }
+        return result
     }
 
     let entries: [Entry]
@@ -61,26 +75,69 @@ nonisolated struct ReadingMemory {
             }
         }
         var memory = Self(entries: entries)
-        memory.discussed = counts
+        memory.discussed = counts.filter { $0.value > 1 }
         return memory
     }
 
-    struct Map {
-        struct Paragraph { let section, end: Int, entry: Entry }
-        let paragraphs: [Paragraph]
-        init(_ text: [SectionText]) {
-            paragraphs = text.enumerated().flatMap { i, section in
+    /// Build the index only as questions reach new sections. A later jump back
+    /// still uses the exact end of each paragraph as the spoiler boundary.
+    actor Map {
+        private struct Paragraph { let section, end: Int, line: Substring }
+        private let text: [SectionText]
+        private var next = 0
+        private var paragraphs: [Paragraph] = []
+        private var postings: [String: [Int]] = [:]
+
+        init(_ text: [SectionText]) { self.text = text }
+
+        // A chat in another book can finish in the background. Atomic saves
+        // replace its file, so that change also refreshes the reader's memory.
+        private struct Source: Equatable {
+            let id, title: String
+            let notes: [String]
+            let file: UInt64?
+            let modified: Date?
+        }
+        private var history: (sources: [Source], memory: ReadingMemory)?
+        func memory(_ books: [Item], open: Item) -> ReadingMemory {
+            let sources = ([open] + books.filter { $0.id != open.id }).map { book in
+                let attributes = book.id == open.id ? nil : try? FileManager.default.attributesOfItem(atPath: book.folder.appending(path: "talk.json").path)
+                return Source(id: book.id, title: book.title, notes: book.marks.compactMap(\.thought),
+                              file: attributes?[.systemFileNumber] as? UInt64, modified: attributes?[.modificationDate] as? Date)
+            }
+            if let history, history.sources == sources { return history.memory }
+            let memory = ReadingMemory.reader(books, open: open)
+            history = (sources, memory)
+            return memory
+        }
+
+        func earlier(_ query: String, section: Int, offset: Int) -> String {
+            let wanted = ReadingMemory.terms(query)
+            guard wanted.count >= 2 else { return "" }
+            while next < text.count, next <= section {
                 var end = 0
-                return section.text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+                for line in text[next].text.split(separator: "\n", omittingEmptySubsequences: false) {
                     end += line.utf16.count
-                    defer { end += 1 }
-                    return Paragraph(section: i, end: end, entry: Entry("Section \(i), \(section.title), ending at \(end)", String(line)))
+                    for term in ReadingMemory.terms(String(line)) { postings[term, default: []].append(paragraphs.count) }
+                    paragraphs.append(Paragraph(section: next, end: end, line: line))
+                    end += 1
+                }
+                next += 1
+            }
+            var hits = [Int: Int](), best = Int.max, score = 1
+            for term in wanted {
+                guard let ids = postings[term] else { continue }
+                for id in ids {
+                    let p = paragraphs[id]
+                    guard (p.section, p.end) <= (section, offset) else { break }
+                    hits[id, default: 0] += 1
+                    let count = hits[id]!
+                    if count > score || (count == score && count > 1 && id < best) { best = id; score = count }
                 }
             }
-        }
-        func earlier(_ query: String, section: Int, offset: Int) -> String {
-            let prior = paragraphs.prefix { ($0.section, $0.end) <= (section, offset) }
-            return ReadingMemory(entries: prior.map(\.entry)).recall(query)
+            guard best != Int.max else { return "" }
+            let p = paragraphs[best]
+            return "[Section \(p.section), \(text[p.section].title), ending at \(p.end)] \(p.line.prefix(500))"
         }
     }
 }

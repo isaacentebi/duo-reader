@@ -5,14 +5,15 @@ import SwiftUI
 /// The picture each thing is known by: a book's own cover, a PDF's first page, an article's first picture.
 final class Covers {
     static let shared = Covers()
-    private var ready: [String: UIImage] = [:], none: Set<String> = []
-    func known(_ item: Item) -> UIImage? { ready[item.id] }
+    private let ready = NSCache<NSString, UIImage>()
+    private var none: Set<String> = []
+    func known(_ item: Item) -> UIImage? { ready.object(forKey: item.id as NSString) }
 
     func load(_ item: Item) async -> UIImage? {
-        if let here = ready[item.id] { return here }
+        if let here = known(item) { return here }
         guard !none.contains(item.id) else { return nil }
         let found = await Self.find(item)
-        if let found { ready[item.id] = found } else { none.insert(item.id) }
+        if let found { ready.setObject(found, forKey: item.id as NSString) } else { none.insert(item.id) }
         return found
     }
 
@@ -64,7 +65,7 @@ struct Cover: View {
         }
         .frame(width: width, height: height).clipShape(shape).overlay { shape.strokeBorder(desk.look.ink.color.opacity(0.12), lineWidth: 0.5) }
         .background { shape.fill(desk.look.sheet.color).shadow(color: .black.opacity(width > 80 ? 0.2 : 0), radius: 7, y: 4) }
-        .task(id: item.id) { if Covers.shared.known(item) == nil { late = await Covers.shared.load(item) } }
+        .task(id: item.id) { late = await Covers.shared.load(item) }
         .accessibilityHidden(true)
     }
 }

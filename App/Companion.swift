@@ -81,8 +81,14 @@ enum AnswerLength: String, CaseIterable {
         load()
         if let before = Self.writers[reader.item.id] { busy = true; Task { await before.value; load(); busy = false } }
     }
+    @ObservationIgnored private var wireLoaded = false
     private func load() {
+        wireLoaded = false
         turns = (try? JSONDecoder().decode([Turn].self, from: Data(contentsOf: turnsFile))) ?? []
+    }
+    private func loadWire() {
+        guard !wireLoaded else { return }
+        wireLoaded = true
         if let saved = try? JSONSerialization.jsonObject(with: Data(contentsOf: wireFile)) as? JSON {
             wire = saved["messages"] as? [JSON] ?? []; wireBrain = saved["brain"] as? String ?? ""; given = saved["given"] as? [String: Int] ?? [:]
         }
@@ -100,10 +106,12 @@ enum AnswerLength: String, CaseIterable {
     func moved(_ to: (Passage) -> Passage) {
         guard !turns.isEmpty else { return }
         for i in turns.indices { turns[i].passage = turns[i].passage.map(to) }
-        given = [:]; save()
+        loadWire(); given = [:]; saveWire(); save()
     }
     private func save() {
         try? JSONEncoder().encode(turns).write(to: turnsFile, options: .atomic)
+    }
+    private func saveWire() {
         try? JSONSerialization.data(withJSONObject: ["brain": wireBrain, "messages": wire, "given": given]).write(to: wireFile, options: .atomic)
     }
 
@@ -151,7 +159,7 @@ enum AnswerLength: String, CaseIterable {
     }
 
     func forget() {
-        work?.cancel(); turns = []; wire = []; given = [:]; save()
+        work?.cancel(); turns = []; wire = []; given = [:]; wireLoaded = true; saveWire(); save()
         reader?.hushMarks()
     }
 
@@ -214,6 +222,7 @@ enum AnswerLength: String, CaseIterable {
         do {
             guard let brain = Accounts.shared.conversation(deeper: question.text == "Go deeper") else { throw BrainError("Connect ChatGPT or Claude first.") }
             await reader.known()
+            loadWire()
             if wireBrain != brain.id {
                 // A different mind takes over: hand it the conversation so far in plain words.
                 wire = turns.dropLast(2).filter { !$0.failed && !$0.text.isEmpty }.map { t in
@@ -228,8 +237,8 @@ enum AnswerLength: String, CaseIterable {
             let query = (question.passage?.text ?? parent?.text ?? "") + " " + question.text
             let anchor = question.passage
             let (memory, recall) = await Task.detached(priority: .userInitiated) { [books = reader.library.all, open = reader.item, map = reader.bookMap, place = reader.item.place] in
-                let memory = ReadingMemory.reader(books, open: open)
-                let earlier = await map?.value.earlier(query, section: anchor?.section ?? place.section, offset: anchor?.start ?? place.offset) ?? ""
+                let memory = await map.memory(books, open: open)
+                let earlier = await map.earlier(query, section: anchor?.section ?? place.section, offset: anchor?.start ?? place.offset)
                 return (memory, [memory.recall(query), memory.familiar(query), earlier].filter { !$0.isEmpty }.joined(separator: "\n"))
             }.value
             try Task.checkCancellation()
@@ -253,12 +262,12 @@ enum AnswerLength: String, CaseIterable {
             update { $0.text = writing.trimmingCharacters(in: .whitespacesAndNewlines); $0.suggestions = ideas }
             // It has looked. The words are enough to go on with.
             if draft.indices.contains(wire.count) { draft[wire.count] = brain.you(request) }
-            wire = draft; given.merge(now) { max($0, $1) }
+            wire = draft; given.merge(now) { max($0, $1) }; saveWire()
         } catch {
             // Keep what was said. If it was cut short, the provider's transcript gets the plain version so nothing is lost.
             empty()
             let said = writing.trimmingCharacters(in: .whitespacesAndNewlines), stopped = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-            if !said.isEmpty, stopped, let brain = Accounts.shared.brain { wire += [brain.you(question.text), brain.them(said)] }
+            if !said.isEmpty, stopped, let brain = Accounts.shared.brain { loadWire(); wire += [brain.you(question.text), brain.them(said)]; saveWire() }
             if stopped, said.isEmpty { turns.removeAll { $0.id == id } }
             else { update { $0.text = said; if !stopped { $0.failed = true; $0.problem = Self.plain(error) } } }
         }
@@ -278,7 +287,7 @@ enum AnswerLength: String, CaseIterable {
     // MARK: What the companion knows
 
     /// A book short enough to be handed over whole.
-    private func short(_ reader: Reader) -> Bool { let whole = reader.text.reduce(0) { $0 + $1.text.utf16.count }; return whole > 0 && whole < 120_000 }
+    private func short(_ reader: Reader) -> Bool { let whole = reader.offsets.total; return whole > 0 && whole < 120_000 }
 
     /// What's in front of the reader: what led up to the page, the page, a little of what follows, and the words they've
     /// stopped at, marked where they stand. And how much of the book that is.

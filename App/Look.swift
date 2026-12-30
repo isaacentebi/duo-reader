@@ -157,6 +157,7 @@ final class Lamp {
         if before == nil { before = scene.screen.brightness }
         scene.screen.brightness = max(light, Self.steady)
         let dim = light < Self.steady ? max(0.12, light / Self.steady) : 1       // already in the screen's own gamma
+        if dim == 1 { shade?.isHidden = true; return }
         if shade == nil {
             let w = UIWindow(windowScene: scene)
             w.windowLevel = .alert + 1; w.isUserInteractionEnabled = false; w.backgroundColor = .clear
@@ -164,7 +165,7 @@ final class Lamp {
             shade = w
         }
         shade?.rootViewController?.view.alpha = 1 - dim
-        shade?.isHidden = dim == 1
+        shade?.isHidden = false
     }
     /// Hands the iPhone its own brightness back.
     func off() {

@@ -249,6 +249,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
 
     func arrange(_ look: Look, _ sheet: Sheet) {
         guard ear.pages === self else { return }
+        // Brightness belongs to the screen and changes nothing in the document.
+        var look = look
+        look.light = nil
         guard look != self.look || sheet != self.sheet || !opened else { return }
         stopTurn()
         if sheet.screen != self.sheet.screen { reader?.chosen = nil }
@@ -277,7 +280,8 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         defer { mine.end(); if study === mine { study = nil } }
         await mine.js("await F.study(book, look)", ["book": volume, "look": style])
         if new { await index { await mine.js($0, $1) } }
-        let places = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.map(\.offset) }
+        let headings = Dictionary(grouping: reader.item.contents, by: \.section)
+        let places = reader.item.spine.indices.map { headings[$0]?.map(\.offset) ?? [] }
         guard let found = await mine.js("return await F.count(places)", ["places": places]) as? [String: Any], study === mine, let cols = found["cols"] as? [Int], let at = found["at"] as? [[Int]] else { return }
         reader.number(.init(shape: shape, cols: cols, places: at))
     }

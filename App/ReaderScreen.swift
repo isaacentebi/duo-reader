@@ -78,8 +78,8 @@ struct ReaderScreen: View {
         .modifier(Typing(height: $keyboard))
         .foregroundStyle(desk.look.ink.color)
         .preferredColorScheme(desk.look.night ? .dark : .light)
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
+        .onAppear { UserDefaults.standard.set(reader.item.id, forKey: "reading") }
+        .onDisappear { Lamp.shared.off() }
         .onChange(of: Accounts.shared.using) { reader.guide.start(reader); Task { await reader.whisper.learn() } }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { was, now in

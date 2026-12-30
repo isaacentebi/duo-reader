@@ -106,7 +106,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? []
         let books = Mutex(Array<Item?>(repeating: nil, count: folders.count))
         DispatchQueue.concurrentPerform(iterations: folders.count) { i in
-            let item = try? JSONDecoder().decode(Item.self, from: Data(contentsOf: folders[i].appending(path: "item.json")))
+            let item = try? Bookmark.read(in: folders[i])
             books.withLock { $0[i] = item }
         }
         all = books.withLock { $0.compactMap { $0 } }
@@ -116,12 +116,9 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
             UserDefaults.standard.set(true, forKey: "gift")
             Task { await add(file: gift) }
         }
-        // Reza Negarestani and Keith Tilford's comic, from its publisher. It's tried again next time if it didn't come through.
-        let comic = URL(string: "https://viewer.antikythera.org/api/pdf/j57afwf4dt8ch4zb1222qp6dyd8m50ax.pdf")!
-        if !UserDefaults.standard.bool(forKey: "comic") {
-            Task { if all.contains(where: { $0.link == comic }) { UserDefaults.standard.set(true, forKey: "comic") } else if await add(link: comic) != nil { UserDefaults.standard.set(true, forKey: "comic") } }
-        }
     }
+
+    static let sampleComic = URL(string: "https://viewer.antikythera.org/api/pdf/j57afwf4dt8ch4zb1222qp6dyd8m50ax.pdf")!
 
     /// Last opened first; something new goes in front until you open something else.
     private func arrange() {
@@ -144,7 +141,8 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         if let i { all[i] = item } else { all.append(item) }
         if (old?.marks ?? []) != item.marks || (!item.marks.isEmpty && (old?.gone != item.gone || old?.contents != item.contents)) { marksChanged?() }
         arrange()
-        keep(item)
+        latest[item.id] = item
+        Self.disk.async { try? Bookmark.save(item) }
     }
 
     /// Books that came in before we knew how long they were.
@@ -162,11 +160,11 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
     /// Writes it down without disturbing anything on screen. This is what happens on every page turn.
     func keep(_ item: Item) {
         latest[item.id] = item
-        Self.disk.async { try? JSONEncoder().encode(item).write(to: item.folder.appending(path: "item.json"), options: .atomic) }
+        Self.disk.async { try? JSONEncoder().encode(Bookmark(item)).write(to: item.folder.appending(path: "bookmark.json"), options: .atomic) }
     }
 
     func index(_ text: [SectionText], for item: Item) {
-        Self.disk.async { try? JSONEncoder().encode(text).write(to: item.folder.appending(path: "text.json"), options: .atomic) }
+        Self.disk.async { try? SectionText.save(text, in: item.folder) }
     }
 
     /// Takes a book off the shelf. If you marked anything in it, the marks are kept.
@@ -361,7 +359,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
         if let lettered { try FileManager.default.moveItem(at: lettered, to: item.files.appending(path: "document.pdf")) } else { try FileManager.default.copyItem(at: file, to: item.files.appending(path: "document.pdf")) }
         item.comic = Lettering.drawn(first) ? true : nil
         let pages = (0..<doc.pageCount).map { SectionText(title: "Page \($0 + 1)", text: doc.page(at: $0)?.string ?? "") }
-        try JSONEncoder().encode(pages).write(to: item.folder.appending(path: "text.json"))
+        try SectionText.save(pages, in: item.folder)
         item.lengths = pages.map(\.text.count)
         func visit(_ node: PDFOutline, _ depth: Int) {
             for i in 0..<node.numberOfChildren {
@@ -396,7 +394,7 @@ struct Arrival: Identifiable, Equatable { let id = UUID().uuidString; let name: 
 
     /// Counts the letters in each part of a book without laying any of it out.
     @concurrent nonisolated static func lengths(_ item: Item) async -> [Int] {
-        if item.kind == .pdf { return (try? JSONDecoder().decode([SectionText].self, from: Data(contentsOf: item.folder.appending(path: "text.json"))))?.map(\.text.count) ?? [] }
+        if item.kind == .pdf { return (try? SectionText.read(in: item.folder))?.map(\.text.count) ?? [] }
         return item.spine.map { file in
             guard let data = try? Data(contentsOf: item.files.appending(path: file)) else { return 0 }
             return data.withUnsafeBytes { bytes in

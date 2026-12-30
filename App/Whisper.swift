@@ -255,7 +255,7 @@ import SwiftUI
     /// You're putting the book down. It's written now, so that it's there the moment you're back.
     func farewell() {
         guard let reader, let leaf, reader.item.shelf == .books, let brain = Accounts.shared.brain, !Self.writing.contains(reader.item.id) else { return }
-        let place = reader.item.place, all = reader.text, before = all.prefix(place.section).reduce(0) { $0 + $1.text.utf16.count } + place.offset, id = reader.item.id
+        let place = reader.item.place, all = reader.text, before = reader.offsets.start(place.section) + place.offset, id = reader.item.id
         guard before > 6000, reader.item.progress < 1 else { return }
         if let old = try? JSONDecoder().decode(Lines.self, from: Data(contentsOf: leaf)), old.section == place.section, abs(old.offset - place.offset) < 3000 { return }
         let item = reader.item, asked = reader.companion.exchanges.suffix(6).map { e in "\(e.question.passage.map { "“\($0.text.prefix(200))” " } ?? "")\(e.question.text)" }.joined(separator: "\n")

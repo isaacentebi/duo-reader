@@ -154,11 +154,11 @@ struct Rail: View {
 
 /// Where each cover stands on the screen, so its book can open out of it. Nothing is redrawn when it changes.
 private final class Places { var at: [String: CGRect] = [:] }
-private extension EnvironmentValues { @Entry var places = Places() }
+private extension EnvironmentValues { @Entry var places: Places? }
 private struct Stands: ViewModifier {
     @Environment(\.places) private var places
     let item: Item
-    func body(content: Content) -> some View { content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { places.at[item.id] = $0 } }
+    func body(content: Content) -> some View { content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { places?.at[item.id] = $0 } }
 }
 
 /// How far you've got.
@@ -262,6 +262,11 @@ private struct AddForm: View {
                 }
                 .padding(.top, 10)
                 Text("Searches arXiv, Project Gutenberg and Standard Ebooks.").font(.small).foregroundStyle(desk.look.faint.color).padding(.top, 14)
+                if words.isEmpty, !library.items.contains(where: { $0.link == Library.sampleComic }) {
+                    Button { add(Library.sampleComic) } label: {
+                        Label("Download sample comic · 562 MB", systemImage: "arrow.down.circle").font(.small).frame(minHeight: 44)
+                    }.buttonStyle(Press())
+                }
                 Spacer(minLength: 0)
             } else { results }
         }
