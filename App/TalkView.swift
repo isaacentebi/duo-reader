@@ -120,7 +120,7 @@ struct TalkView: View {
                     ZStack(alignment: .top) {
                         // Room under the newest question, so it can sit at the top while its answer is written below it.
                         if last { Color.clear.containerRelativeFrame(.vertical) }
-                        ExchangeView(exchange: e, last: last, reader: reader, finder: finder, settings: { withAnimation(Motion.settle) { settings = true } }, jump: jump, ask: ask)
+                        ExchangeView(exchange: e, last: last, reader: reader, finder: finder, settings: { withAnimation(Motion.settle) { settings = true } }, jump: jump, dismissKeyboard: { typing = false })
                             .padding(.bottom, last ? Gap.near : Gap.wide)
                     }
                 }
@@ -238,7 +238,7 @@ struct Wrapped: Layout {
 private struct ExchangeView: View {
     @Environment(Desk.self) private var desk
     let exchange: Companion.Exchange, last: Bool, reader: Reader, finder: Finder?
-    let settings: () -> Void, jump: (Passage) -> Void, ask: (String) -> Void
+    let settings: () -> Void, jump: (Passage) -> Void, dismissKeyboard: () -> Void
     @State private var looking: URL?
 
     private var companion: Companion { reader.companion }
@@ -284,15 +284,14 @@ private struct ExchangeView: View {
     }
 
     private func followUps(_ question: Companion.Turn, _ answer: Companion.Turn?) -> some View {
-        let literary = reader.item.shelf == .books
-        let choices = literary ? ["Situate this", "Read closely", "Philosophically", "Another reading", "Simpler", "An example"] : ["An example", "Simpler", "Another reading", "Read closely"]
+        let choices = ["Situate this", "The author", "Philosophically", "Read closely", "Connect this", "Another reading", "Simpler", "An example"]
         var ideas = ["Go deeper"]
         for idea in (answer?.suggestions ?? []) + choices where idea != question.text && !ideas.contains(idea) && ideas.count < 3 {
             ideas.append(idea)
         }
         func follow(_ idea: String) {
-            if last && idea != Companion.show { ask(idea) }
-            else { companion.ask(idea, about: question.passage) }
+            dismissKeyboard()
+            companion.ask(idea, about: question.passage, following: answer)
         }
         return Wrapped(spacing: Gap.near) {
             if question.text != Companion.show {
