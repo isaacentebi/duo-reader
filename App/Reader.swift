@@ -77,7 +77,11 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     let library: Library
     private(set) var item: Item
     var id: String { item.id }
-    private(set) var text: [SectionText] = []
+    private(set) var text: [SectionText] = [] {
+        didSet {
+            bookMap = text.isEmpty ? nil : Task.detached(priority: .utility) { [text] in ReadingMemory.Map(text) }
+        }
+    }
     private(set) var pages: (any Pages)!
     private(set) var companion: Companion!
     private(set) var whisper: Whisper!
@@ -268,6 +272,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func unsettled() { setting += 1; laid = .zero; chosen = nil; pages.view.hide() }
 
+    @ObservationIgnored private(set) var bookMap: Task<ReadingMemory.Map, Never>?
     private func measure() {
         let total = text.reduce(0) { $0 + $1.text.utf16.count }
         guard total > 0 else { return }

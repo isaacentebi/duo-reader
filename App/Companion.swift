@@ -225,9 +225,18 @@ enum AnswerLength: String, CaseIterable {
             let parent = question.follows.flatMap { id in turns.first { $0.id == id } }
             let context = parent.map { "Follow up on this answer: \($0.text)\n\n" } ?? ""
             let request = scene + context + question.text
-            var draft = wire + [brain.you(request, seeing: await reader.pages.sight())]
+            let query = (question.passage?.text ?? parent?.text ?? "") + " " + question.text
+            let anchor = question.passage
+            let (memory, recall) = await Task.detached(priority: .userInitiated) { [books = reader.library.all, open = reader.item, map = reader.bookMap, place = reader.item.place] in
+                let memory = ReadingMemory.reader(books, open: open)
+                let earlier = await map?.value.earlier(query, section: anchor?.section ?? place.section, offset: anchor?.start ?? place.offset) ?? ""
+                return (memory, [memory.recall(query), earlier].filter { !$0.isEmpty }.joined(separator: "\n"))
+            }.value
+            try Task.checkCancellation()
+            let background = recall.isEmpty ? "" : "<possible_context>\n\(recall)\n</possible_context>\n"
+            var draft = wire + [brain.you(background + request, seeing: await reader.pages.sight())]
             var suggestions = ""
-            try await brain.answer(&draft, system: system(reader), tools: tools(reader), book: reader.item.id) { piece in
+            try await brain.answer(&draft, system: system(reader), tools: tools(reader, memory), book: reader.item.id) { piece in
                 if suggestions.isEmpty, let separator = piece.firstIndex(of: "✦") {
                     pour(String(piece[..<separator]))
                     suggestions = String(piece[separator...])
@@ -306,6 +315,7 @@ enum AnswerLength: String, CaseIterable {
         }
 
         var s = "<where chapter=\"\(item.whereabouts(.init(section: section, offset: offset)))\" section=\"\(section)\" through=\"\(Int(item.progress * 100))%\"/>\n"
+        if let page = reader.number { s += "Displayed page: \(page)\n" }
         s += "<before>\n\(before)\n</before>\n<page>\n\(shown)\n</page>\n<after note=\"they haven't read this yet\">\n\(after)\n</after>\n\n"
         if let p { s += here ? "They stopped at the words between << and >>.\n\n" : "<passage section=\"\(p.section)\">\n\(p.text)\n</passage>\n\n" }
         return (s, now)
@@ -339,7 +349,7 @@ enum AnswerLength: String, CaseIterable {
 
         After the answer append one or two short questions the reader might ask next, each prefixed with ✦. Use their language and a specific detail from the passage. For example: ✦Why does Gregor worry about work?✦Who locks the door? These appear as separate buttons. Skip them for picture requests.
 
-        This is one conversation that runs through the whole book, so remember what you've worked out together. Only this book is open. What they marked in other books, and what you said about it there, is kept apart; the commonplace tool looks it up when they ask what else they've read that speaks to this. Don't bring those books in unless they do.
+        Remember what you worked out together in this book. Possible context is background evidence only. Ignore weak matches. Use an earlier scene or a reader note only when it clarifies this line, within the same brief answer. Questions show curiosity, not agreement. Never attribute the author's or your words to the reader. When their interests or earlier views matter, search readerMemory using distinctive terms and synonyms. For "Connect this" also search commonplace for marked passages. Identify the source of a connection naturally. Never invent a memory.
         """
         if short(reader) {
             s += "\n\nThe complete text:\n\n" + reader.text.enumerated().map { "<section number=\"\($0)\" title=\"\($1.title)\">\n\($1.text)\n</section>" }.joined(separator: "\n")
@@ -349,7 +359,7 @@ enum AnswerLength: String, CaseIterable {
         return s
     }
 
-    private func tools(_ reader: Reader) -> [Tool] {
+    private func tools(_ reader: Reader, _ memory: ReadingMemory) -> [Tool] {
         let picture = Tool(name: "picture", description: "Make a picture for the reader, when they ask to see something. It's drawn from the scene you describe and kept in this conversation.", input: ["scene": "What's in the picture, in two or three plain sentences for a painter who hasn't read the book: who is there and what they look like, what they're doing, the place, the light, the period. Take it from the book as far as they've read, and look it up if you aren't sure. Describe people, don't name them. No writing in the picture."]) { [self] in
             paint($0["scene"] as? String ?? "")
             return "It's being drawn and will appear above your answer. Add a few words at most."
@@ -379,6 +389,10 @@ enum AnswerLength: String, CaseIterable {
                 let marks = reader.item.marks.sorted { ($0.section, $0.start) < ($1.section, $1.start) }
                 return marks.isEmpty ? "Nothing yet." : marks.map { "[section \($0.section), \(reader.item.whereabouts(.init(section: $0.section, offset: $0.start)))\($0.talk ? ", asked about" : "")] \($0.text)" }.joined(separator: "\n\n")
             },
+            Tool(name: "readerMemory", description: "Find the reader's own notes and past questions across books. Use topic words and related terms in the reader's language.", input: ["words": "Topic words"]) { input in
+                let found = memory.recall(input["words"] as? String ?? "", explicit: true)
+                return found.isEmpty ? "No matching reader notes or questions." : found
+            },
             Tool(name: "commonplace", description: "Search what the reader has marked in their other books, articles and papers, with their notes and what you told them about it. For when they ask about something else they've read. Finds passages by their words, not their meaning, so give several words the passage might use, including near synonyms. The best matches come first.", input: ["words": "Several words, separated by spaces"]) { [reader] in
                 Commonplace.search($0["words"] as? String ?? "", in: reader.library, besides: reader.item)
             },
@@ -389,6 +403,7 @@ enum AnswerLength: String, CaseIterable {
         switch tool {
         case "search": "Looking for “\(input["words"] as? String ?? "")”"
         case "read": "Reading further"
+        case "readerMemory": "Remembering what you read"
         case "commonplace": "Looking through your other books"
         case "picture": "Setting the scene"
         default: "Looking through your highlights"
