@@ -42,6 +42,8 @@ nonisolated struct Item: Codable, Identifiable, Hashable {
     var opened: Date?
     var turned: Date?               // when you last turned a page
     var finished: Date?
+    struct ReturnPoint: Codable, Hashable { var place: Place, name: String }
+    var returnPoint: ReturnPoint?
     var place = Place()
     var leaf: Int?                  // the page that's on, if the pages were the authors' own
     var progress = 0.0

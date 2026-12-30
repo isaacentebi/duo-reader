@@ -395,6 +395,17 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
         await follow("/item/\(reader.item.id)/\(reader.item.spine[h.section].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")#\(anchor)")
     }
     func follow(_ href: String) async { await js("await F.link(h)", ["h": href]) }
+    /// Briefly mark the exact words the answer discusses, without moving the reader.
+    func notice(_ p: Passage, in answer: String) {
+        let phrases = answer.matches(of: /[“"]([^”"\n]+)[”"]/).map { String($0.1) }
+        guard !phrases.isEmpty, !UIAccessibility.isReduceMotionEnabled else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(340))
+            guard reader?.talking == false else { return }
+            await js("F.notice(i, a, b, phrases)", ["i": p.section, "a": p.start, "b": p.end, "phrases": phrases])
+        }
+    }
+
     func flash(_ p: Passage) async { await js("await F.flash(s, a, b)", ["s": p.section, "a": p.start, "b": p.end]) }
     func paint(_ marks: [Item.Mark]) { Task { await js("F.marks(m)", ["m": encode(marks)]) } }
     private func encode(_ marks: [Item.Mark]) -> [[String: Any]] { marks.map { ["id": $0.id, "section": $0.section, "start": $0.start, "end": $0.end, "hue": $0.shade?.rawValue ?? NSNull(), "note": $0.thought?.isEmpty == false] } }

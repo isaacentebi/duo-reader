@@ -133,6 +133,7 @@ struct PieceView: View {
     @State private var paused = false               // nothing new for a moment, so what's there is drying
     @State private var dry: Bool
     @State private var place: Passage?
+    @State private var surrounding: Finder.Hit?
 
     init(piece: Prose.Piece, before: Prose.Piece.Kind?, wet: Bool, live: Bool, finder: Finder?, jump: @escaping (Passage) -> Void) {
         self.piece = piece; self.before = before; self.wet = wet; self.finder = finder; self.jump = jump
@@ -182,17 +183,44 @@ struct PieceView: View {
                 ink(piece.words)
             }.padding(.leading, Double(piece.depth) * size * 1.4)
         case .quote:
-            // The book's own words, in red. Touch them to go there.
-            Button { if let place { jump(place) } } label: { ink(piece.words, quote: true).padding(.leading, 14).overlay(alignment: .leading) { Capsule().fill(desk.look.rubric.color).frame(width: 3) }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
-            .buttonStyle(Press()).disabled(place == nil).accessibilityHint(place == nil ? "" : "Goes to this place in the book")
-            .task(id: wet || finder == nil ? nil : piece.words) {
-                guard !wet, place == nil else { return }
-                let found = await finder?.place(of: String(piece.words.characters))
-                if !Task.isCancelled { place = found }
+            VStack(alignment: .leading, spacing: Gap.near) {
+                Button {
+                    guard let place else { return }
+                    if surrounding != nil { withAnimation(Motion.touch) { surrounding = nil } }
+                    else { Task {
+                        let hit = await finder?.context(for: place)
+                        withAnimation(Motion.touch) { surrounding = hit }
+                    } }
+                } label: {
+                    Group {
+                        if let hit = surrounding {
+                            Text(context(hit))
+                                .font(Font(desk.look.type(size + 1))).lineHeight(.exact(points: line)).multilineTextAlignment(.leading)
+                        } else { ink(piece.words, quote: true) }
+                    }
+                    .padding(.leading, 14).overlay(alignment: .leading) { Capsule().fill(desk.look.rubric.color).frame(width: 3) }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(Press()).disabled(place == nil).accessibilityHint(surrounding == nil ? "Show the sentence here" : "Collapse the sentence")
+                .task(id: wet || finder == nil ? nil : piece.words) {
+                    place = nil; surrounding = nil
+                    guard !wet else { return }
+                    let found = await finder?.place(of: String(piece.words.characters))
+                    if !Task.isCancelled { place = found }
+                }
+                if surrounding != nil, let place {
+                    Button { jump(place) } label: { Label("Go to passage", systemImage: "arrow.turn.up.right").font(.small).frame(minHeight: 44) }.buttonStyle(Press())
+                }
             }
         case .code: ink(piece.words, code: true).padding(.leading, size * 1.4)
         case .rule: Rule()
         }
+    }
+
+    private func context(_ hit: Finder.Hit) -> AttributedString {
+        var middle = AttributedString(hit.words)
+        middle.foregroundColor = desk.look.rubric.color
+        return AttributedString(hit.before) + middle + AttributedString(hit.after)
     }
 
     @ViewBuilder private func ink(_ words: AttributedString, title: Bool = false, code: Bool = false, quote: Bool = false) -> some View {

@@ -48,8 +48,13 @@ private struct Rows<Words: View>: View {
 /// What you can do with the words you've chosen.
 struct ChoiceBar: View {
     let reader: Reader
+    @State private var meaning: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if reader.word != nil, let meaning {
+                Text(meaning).font(.small).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 19).padding(.top, 14).frame(width: 290, alignment: .leading)
+            }
             // Hold a name, and there's who it is.
             if let name = reader.name { WhoLines(reader: reader, name: name.text).padding(.horizontal, 19).padding(.top, 14).frame(width: 398) }
             Rows(on: reader.under.first?.shade, pick: { reader.act(.mark($0)) }, remove: reader.under.isEmpty ? nil : { reader.act(.remove) }) {
@@ -65,6 +70,11 @@ struct ChoiceBar: View {
             }
         }
         .fixedSize(horizontal: true, vertical: true).modifier(Bar())
+        .task(id: reader.word) {
+            meaning = nil
+            guard let word = reader.word, let value = await reader.whisper.definition(word), !Task.isCancelled else { return }
+            withAnimation(Motion.touch) { meaning = value }
+        }
     }
 }
 

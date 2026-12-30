@@ -1121,7 +1121,7 @@ function rest() {
 const inks = document.head.appendChild(document.createElement('style'))
 function fades(ink, paper) {
   const [a, b] = [ink, paper].map(c => c.match(/[\d.]+/g).map(Number)), mix = t => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join()})`
-  inks.textContent = Array.from({ length: BACK }, (_, k) => `::highlight(back${k + 1}) { color: ${mix((k + 1) / BACK * .78)} }`).join('\n')
+  inks.textContent = `::highlight(notice) { background-color: ${mix(.82)} }` + Array.from({ length: BACK }, (_, k) => `::highlight(back${k + 1}) { color: ${mix((k + 1) / BACK * .78)} }`).join('\n')
 }
 
 const reach = () => [...placed.keys()].map(i => ready.get(i)).filter(Boolean)
@@ -1204,6 +1204,28 @@ function paint() {
     }
     s.under.replaceChildren(out)
   }
+}
+
+F.notice = (i, start, end, phrases) => {
+  const s = ready.get(i)
+  if (!s || i !== here.section) return
+  const a = Math.max(start, firstIn(s, here.col)), b = Math.min(end, firstIn(s, here.col + up))
+  if (a >= b) return
+  const selected = words(s).slice(a, b), hits = []
+  for (const phrase of phrases) {
+    const needle = phrase.trim()
+    if (!needle) continue
+    let at = selected.indexOf(needle)
+    while (at >= 0) {
+      const left = selected[at - 1] || '', right = selected[at + needle.length] || ''
+      if (!/[\p{L}\p{N}]/u.test(left + right)) hits.push(range(s, a + at, a + at + needle.length))
+      at = selected.indexOf(needle, at + needle.length)
+    }
+  }
+  if (!hits.length) return
+  const mark = new Highlight(...hits)
+  CSS.highlights.set('notice', mark)
+  setTimeout(() => { if (CSS.highlights.get('notice') === mark) CSS.highlights.delete('notice') }, 1900)
 }
 
 F.flash = async (i, start, end) => {

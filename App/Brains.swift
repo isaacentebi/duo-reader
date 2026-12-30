@@ -41,6 +41,7 @@ private func post(_ url: String, _ headers: [String: String], _ body: JSON) thro
 struct Claude: Brain {
     static var host: String { UserDefaults.standard.string(forKey: "claudeHost") ?? "https://api.anthropic.com" }
     let key: String, model: String
+    var effort = "low"
     var id: String { "claude" }
     func you(_ text: String, seeing picture: Data?) -> JSON {
         ["role": "user", "content": (picture.map { [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": $0.base64EncodedString()]] as JSON] } ?? []) + [["type": "text", "text": text]]]
@@ -57,7 +58,7 @@ struct Claude: Brain {
                 "cache_control": ["type": "ephemeral"],
                 // What Claude thought earlier only counts while its instructions are word for word the same. When a new version
                 // of Folio changes them, those thoughts are let go and the conversation carries on.
-                "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]], "output_config": ["effort": "low"],
+                "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]], "output_config": ["effort": effort],
                 "context_management": ["edits": [["type": "compact_20260112"]]],
                 "messages": messages,
             ].merging(tools.isEmpty ? [:] : ["tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema] }]) { $1 })
@@ -94,11 +95,14 @@ struct Claude: Brain {
             let content = blocks.sorted { $0.key < $1.key }.map(\.value)
             messages.append(["role": "assistant", "content": content])
             guard stop == "tool_use" else { return }
-            messages.append(["role": "user", "content": content.filter { $0["type"] as? String == "tool_use" }.map { use -> JSON in
+            var results = [JSON]()
+            for use in content where use["type"] as? String == "tool_use" {
                 let name = use["name"] as? String ?? "", input = use["input"] as? JSON ?? [:]
                 doing(Companion.describe(name, input))
-                return ["type": "tool_result", "tool_use_id": use["id"] ?? "", "content": tools.first { $0.name == name }?.run(input) ?? "No such tool."]
-            }])
+                let result = await tools.first { $0.name == name }?.run(input) ?? "No such tool."
+                results.append(["type": "tool_result", "tool_use_id": use["id"] ?? "", "content": result])
+            }
+            messages.append(["role": "user", "content": results])
         }
     }
 }
@@ -108,6 +112,7 @@ struct Claude: Brain {
 struct ChatGPT: Brain {
     static let api = "https://api.openai.com/v1"
     let model: String
+    var effort = "low"
     private static var unhurried: Set<String> = []      // models your plan won't put in the fast lane
     var id: String { "chatgpt" }
     func you(_ text: String, seeing picture: Data?) -> JSON {
@@ -119,7 +124,7 @@ struct ChatGPT: Brain {
         while true {
             var body: JSON = [
                 "model": model, "instructions": system, "input": messages, "store": false, "stream": true,
-                "include": ["reasoning.encrypted_content"], "reasoning": ["effort": "low"], "prompt_cache_key": book,
+                "include": ["reasoning.encrypted_content"], "reasoning": ["effort": effort], "prompt_cache_key": book,
                 "context_management": [["type": "compaction", "compact_threshold": 200_000]],
             ]
             if !tools.isEmpty { body["tools"] = [["type": "namespace", "name": "book", "description": "Look things up in the book being read.",
@@ -146,10 +151,11 @@ struct ChatGPT: Brain {
             messages += output
             let calls = output.filter { $0["type"] as? String == "function_call" }
             guard !calls.isEmpty else { return }
-            messages += calls.map { call in
+            for call in calls {
                 let name = call["name"] as? String ?? "", input = (try? JSONSerialization.jsonObject(with: Data((call["arguments"] as? String ?? "{}").utf8)) as? JSON) ?? [:]
                 doing(Companion.describe(name, input))
-                return ["type": "function_call_output", "call_id": call["call_id"] ?? "", "output": tools.first { $0.name == name }?.run(input) ?? "No such tool."]
+                let result = await tools.first { $0.name == name }?.run(input) ?? "No such tool."
+                messages.append(["type": "function_call_output", "call_id": call["call_id"] ?? "", "output": result])
             }
         }
     }
@@ -194,12 +200,34 @@ enum OpenAI {
     private var session: ASWebAuthenticationSession?
 
     var chatGPTEmail: String? { pass?.email }
-    var brain: (any Brain)? {
-        switch using {
-        case .claude: claudeKey.map { Claude(key: $0, model: claudeModel) }
-        case .chatgpt: pass == nil ? nil : ChatGPT(model: chatGPTModel)
+    var brain: (any Brain)? { conversation(deeper: false) }
+    func conversation(deeper: Bool) -> (any Brain)? {
+        let effort = deeper ? "medium" : "low"
+        return switch using {
+        case .claude: claudeKey.map { Claude(key: $0, model: claudeModel, effort: effort) }
+        case .chatgpt: pass == nil ? nil : ChatGPT(model: chatGPTModel, effort: effort)
         case nil: nil
         }
+    }
+
+    // Only the small, independent lookups switch models. Never change the book's conversation.
+    private let lookupModel = "gpt-6.2-sol"
+    func prepareLookups() async {
+        if using == .chatgpt, chatGPTModel.hasSuffix("-astra"), chatGPTModels.isEmpty {
+            try? await loadChatGPTModels(selectDefault: false)
+        }
+    }
+    func lookup(_ prompt: String, system: String, book: String, say: (String) -> Void) async throws {
+        guard let selected = brain else { throw BrainError("Connect ChatGPT or Claude in Settings.") }
+        func answer(_ model: any Brain) async throws {
+            var messages = [model.you(prompt)]
+            try await model.answer(&messages, system: system, tools: [], book: book, say: say, doing: { _ in })
+        }
+        if using == .chatgpt, chatGPTModel.hasSuffix("-astra"), chatGPTModels.contains(where: { $0.id == lookupModel }) {
+            do { return try await answer(ChatGPT(model: lookupModel)) }
+            catch let error as BrainError where error.about == "model" { try Task.checkCancellation() }
+        }
+        try await answer(selected)
     }
 
     // Claude
@@ -303,7 +331,7 @@ enum OpenAI {
         return try await task.value
     }
 
-    func loadChatGPTModels() async throws {
+    func loadChatGPTModels(selectDefault: Bool = true) async throws {
         var r = URLRequest(url: URL(string: "\(ChatGPT.api)/models")!)
         r.setValue("Bearer \(try await chatGPTToken())", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: r)
@@ -311,7 +339,7 @@ enum OpenAI {
         let found = list.filter { $0["visibility"] as? String == "list" }.map { Model(id: $0["slug"] as? String ?? "", name: $0["display_name"] as? String ?? "") }
         guard (response as? HTTPURLResponse)?.statusCode == 200, !found.isEmpty else { throw BrainError("ChatGPT isn’t answering just now. Try again in a minute.") }
         chatGPTModels = found
-        if !chatGPTModels.contains(where: { $0.id == chatGPTModel }) { chatGPTModel = chatGPTModels.first?.id ?? "" }
+        if selectDefault, !chatGPTModels.contains(where: { $0.id == chatGPTModel }) { chatGPTModel = chatGPTModels.first?.id ?? "" }
     }
 
     func disconnectChatGPT() async {

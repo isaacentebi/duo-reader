@@ -172,7 +172,7 @@ import SwiftUI
         let known = told[key]?.lazy.filter { $0.page <= here }.max { $0.page < $1.page }
         said = known?.text ?? ""
         guard known?.page != here else { return }
-        guard let brain = Accounts.shared.brain else {
+        guard Accounts.shared.brain != nil else {
             if known == nil { said = "Connect ChatGPT or Claude in Settings, and Folio can tell you." }
             return
         }
@@ -181,14 +181,14 @@ import SwiftUI
         asking = Task { [weak self] in
             let places = await Task.detached(priority: .userInitiated) { Names.context(who, spots, in: all, section: p.section, start: p.start, end: p.end) }.value
             guard !Task.isCancelled else { return }
-            var talk = [brain.you("\(places)\n\nWho or what is \(p.text)?")], answer = ""
+            var answer = ""
             defer { if !Task.isCancelled { self?.asked = nil } }
             do {
-                try await brain.answer(&talk, system: Self.friend(item), tools: [], book: item.id) { piece in
+                try await Accounts.shared.lookup("\(places)\n\nWho or what is \(p.text)?", system: Self.friend(item), book: item.id) { piece in
                     guard !Task.isCancelled else { return }
                     answer += piece
                     if known == nil { self?.said = answer }
-                } doing: { _ in }
+                }
                 guard !Task.isCancelled, let self else { return }
                 answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !answer.isEmpty else { throw BrainError("Empty answer") }
@@ -208,6 +208,27 @@ import SwiftUI
         If it's a real person from outside the book, say in a few words who they were and why the author brings them up.
         Don't start with the name or repeat it. No headings, no lists, no quotation marks around the answer.
         """
+    }
+
+    @ObservationIgnored private lazy var meanings: [String: String] = read("meanings.json") ?? [:]
+    func definition(_ p: Passage) async -> String? {
+        guard let reader, reader.text.indices.contains(p.section), Accounts.shared.brain != nil else { return nil }
+        let key = "\(p.section):\(p.start):\(p.text)"
+        if let saved = meanings[key] { return saved }
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let prompt = "\(reader.item.title)\n\(reader.around(p, 210))\nWord: \(p.text)"
+            var answer = ""
+            try await Accounts.shared.lookup(prompt, system: """
+                Give the meaning of the selected word in this sentence, in the reader's language. A short phrase usually suffices. Use the local sense, including figurative, historical or technical usage. No headword, list of other senses, question or follow-up.
+                """, book: reader.item.id) { answer += $0 }
+            try Task.checkCancellation()
+            answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !answer.isEmpty else { return nil }
+            meanings[key] = answer
+            write(meanings, "meanings.json")
+            return answer
+        } catch { return nil }
     }
 
     // MARK: Where were we?

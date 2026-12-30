@@ -73,6 +73,10 @@ actor Finder {
         return nil
     }
 
+    func context(for passage: Passage) -> Hit {
+        sentence(passage.section, NSRange(location: passage.start, length: passage.end - passage.start))
+    }
+
     private func chapter(_ section: Int, _ offset: Int) -> Int {
         var low = 0, high = places.count
         while low < high { let mid = (low + high) / 2; if (places[mid].section, places[mid].offset) <= (section, offset) { low = mid + 1 } else { high = mid } }

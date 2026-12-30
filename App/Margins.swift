@@ -21,12 +21,16 @@ struct Foot: View {
                     .lineLimit(1).frame(maxWidth: sheet.screen.width / (sheet.pages == 2 ? 4 : 2) - 35, alignment: .leading).padding(.leading, 14)
                 }
             }
-            // After a jump, the way back, until you turn the page. Or an answer that finished while you were reading on. Or, after
-            // some days away, where you were.
             .overlay(alignment: .trailing) {
                 Group {
-                    if reader.unread { word(reader.companion.busy ? "Answering" : "Read the answer", "bubble.left") { reader.reopen() } }
-                    else if let back = reader.back { word("Back to \(back.name)", "arrow.uturn.backward") { reader.goBack() } }
+                    if let back = reader.back {
+                        HStack(spacing: 0) {
+                            word("Back to \(back.name)", "arrow.uturn.backward") { reader.goBack() }
+                            Button(action: reader.dismissReturn) { Image(systemName: "xmark").font(.small).frame(width: 44, height: 44).contentShape(.rect) }
+                                .buttonStyle(.plain).accessibilityLabel("Dismiss return")
+                        }
+                    }
+                    else if reader.unread { word(reader.companion.busy ? "Answering" : "Read the answer", "bubble.left") { reader.reopen() } }
                     else if let last = table.trail.last { word("Back to \(last.title)", "arrow.uturn.backward", table.returnToPaper).frame(maxWidth: sheet.screen.width / (sheet.pages == 2 ? 4 : 2) - 35, alignment: .trailing) }
                     else if let lines = reader.whisper.offer { word("Where were we?", "clock") { reader.whisper.forget(); reader.note = .init(text: lines.text, href: "", ours: true) } }
                 }

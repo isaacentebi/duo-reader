@@ -115,8 +115,8 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     var idea: Entry?
     var term: Term?
     struct Term: Identifiable { let id: String }
-    /// Where you were before you jumped somewhere else, until you turn a page there.
-    private(set) var back: (place: Item.Place, name: String)?
+    var back: Item.ReturnPoint? { item.returnPoint }
+    private(set) var word: Passage?
     var talking = false { didSet { if !talking { Self.lowerKeyboard() } } }     // the conversation is open
     /// You closed the conversation while an answer was being written, or haven't read it yet.
     var unread = false
@@ -166,6 +166,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         whisper = Whisper(self)
         whisper.welcome(since: item.turned)
         library.save(record)
+        Task { await Accounts.shared.prepareLookups() }
         Task { await loaded(); await whisper.learn() }
     }
 
@@ -229,6 +230,10 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         let place = now(was.place.offset)
         item.place = .init(section: place.part, offset: place.offset)
         for i in item.marks.indices { let p = moved(item.marks[i].passage); (item.marks[i].section, item.marks[i].start, item.marks[i].end) = (p.section, p.start, p.end) }
+        if let point = back {
+            let at = now(point.place.offset)
+            item.returnPoint?.place = .init(section: at.part, offset: at.offset)
+        }
         companion.moved(moved)
         measure(); library.save(record)
     }
@@ -236,7 +241,6 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     // MARK: Where you are
 
     func arrived(section: Int, offset: Int, end: Int, length: Int, col: Int, cols: Int, up: Int, opens: Bool = false, turned byHand: Bool = false, reflow: Bool = false, leaf: Int? = nil) {
-        if byHand, back != nil { withAnimation(Motion.touch) { back = nil } }
         if !reflow { if (section, offset) != (item.place.section, item.place.offset) { whisper.forget() }; item.turned = .now }
         if let turned, section == item.place.section, offset == turned.end {
             let minutes = Date.now.timeIntervalSince(turned.at) / 60, read = Double(end - offset)
@@ -415,13 +419,23 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
 
     /// Goes somewhere else in the book, remembering the way back.
     func leap(_ go: @escaping () async -> Void) {
-        let from = back ?? (item.place, number.map { "\($0)" } ?? "\(Int(item.progress * 100))%"), section = item.place.section, page = col
+        let from = back ?? .init(place: item.place, name: number.map { "\($0)" } ?? "\(Int(item.progress * 100))%"), section = item.place.section, page = col
         Task {
             await go()
-            if item.place.section != section || col != page { withAnimation(Motion.settle) { back = from } }
+            if back == nil, item.place.section != section || col != page {
+                withAnimation(Motion.settle) { item.returnPoint = from }
+                library.keep(record)
+            }
         }
     }
-    func goBack() { guard let to = back?.place else { return }; withAnimation(Motion.touch) { back = nil }; Task { await pages.go(to.section, to.offset) } }
+    func dismissReturn() {
+        withAnimation(Motion.touch) { item.returnPoint = nil }
+        library.keep(record)
+    }
+    func goBack() {
+        guard let to = back?.place else { return }
+        Task { await pages.go(to.section, to.offset); dismissReturn() }
+    }
 
     /// Jump to a point in the whole book, 0 to 1.
     func scrub(to fraction: Double) async {
@@ -443,6 +457,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     func choose(_ p: Passage, at spot: CGRect) {
         name = whisper.name(in: p)
+        word = name == nil && p.text.contains(where: \.isLetter) && !p.text.contains(where: \.isWhitespace) ? p : nil
         name.map(whisper.who)
         under = marks(under: p)
         withAnimation(Motion.touch) { held = nil; chrome = false; chosen = spot }
@@ -517,7 +532,15 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
     }
     /// Puts the conversation away. An answer still being written goes on, and says so at the foot of the page.
-    func shut() { companion.voice.stop(); companion.attached = nil; companion.showing = nil; withAnimation(Motion.carry) { talking = false; unread = companion.busy } }
+    func shut() {
+        let exchange = companion.showing.flatMap { id in companion.exchanges.first { $0.id == id } } ?? companion.exchanges.last
+        companion.voice.stop(); companion.attached = nil; companion.showing = nil
+        withAnimation(Motion.carry) { talking = false; unread = companion.busy }
+        if let passage = exchange?.question.passage, let answer = exchange?.answer, !answer.failed, !companion.busy,
+           let page = pages as? WebPages {
+            page.notice(passage, in: answer.text)
+        }
+    }
 
     /// What's marked in these words already, the one with most of them first.
     private func marks(under p: Passage) -> [Item.Mark] {

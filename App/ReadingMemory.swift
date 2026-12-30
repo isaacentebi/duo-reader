@@ -28,9 +28,24 @@ nonisolated struct ReadingMemory {
         return matches.prefix(explicit ? 5 : 1).map { "[\($0.1.source)] \($0.1.words.prefix(500))" }.joined(separator: "\n")
     }
 
-    struct Message: Decodable { let you: Bool, text: String, follows: String? }
+    // Repeated explanations are evidence of prior discussion, never of agreement or mastery.
+    private var discussed: [String: Int] = [:]
+    private static func phrases(_ text: String) -> Set<String> {
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        return Set(zip(words, words.dropFirst()).compactMap { a, b in
+            guard a.count > 2, b.count > 2, !common.contains(a), !common.contains(b) else { return nil }
+            return a + " " + b
+        })
+    }
+    func familiar(_ query: String) -> String {
+        let seen = Self.phrases(query).filter { discussed[$0, default: 0] > 1 }
+        return seen.isEmpty ? "" : "Discussed before: " + seen.sorted().joined(separator: ", ")
+    }
+    init(entries: [Entry]) { self.entries = entries }
+
+    struct Message: Decodable { let you: Bool, text: String, follows: String?, failed: Bool? }
     static func reader(_ books: [Item], open: Item) -> Self {
-        var entries = [Entry]()
+        var entries = [Entry](), counts = [String: Int]()
         for book in [open] + books.filter({ $0.id != open.id }) {
             for mark in book.marks {
                 if let note = mark.thought { entries.append(Entry("Reader note in \(book.title)", note)) }
@@ -38,11 +53,16 @@ nonisolated struct ReadingMemory {
             guard book.id != open.id,
                   let data = try? Data(contentsOf: book.folder.appending(path: "talk.json")),
                   let turns = try? JSONDecoder().decode([Message].self, from: data) else { continue }
+            for turn in turns where !turn.you && turn.failed != true {
+                for phrase in phrases(turn.text) { counts[phrase, default: 0] += 1 }
+            }
             for turn in turns where turn.you && turn.follows == nil && turn.text != "Explain this to me." && turn.text != "Picture this" {
                 entries.append(Entry("Reader asked in \(book.title)", turn.text))
             }
         }
-        return Self(entries: entries)
+        var memory = Self(entries: entries)
+        memory.discussed = counts
+        return memory
     }
 
     struct Map {

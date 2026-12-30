@@ -61,7 +61,10 @@ struct TalkView: View {
         }
     }
 
-    private func jump(_ passage: Passage) { reader.leap { await reader.pages.flash(passage) } }
+    private func jump(_ passage: Passage) {
+        if !beside { close?() }
+        reader.leap { await reader.pages.flash(passage) }
+    }
 
     // MARK: Before anything is said
 
