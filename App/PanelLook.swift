@@ -18,7 +18,7 @@ struct LookPanel: View {
                     if !original { group {
                         HStack(spacing: Gap.step) {
                             step("Smaller", "textformat.size.smaller", -1)
-                            Slider(value: $desk.look.size, in: 13...34, step: 1).accessibilityLabel("Size").accessibilityValue("\(Int(desk.look.size)) points")
+                            Slider(value: $desk.look.size, in: 13...34, step: 1).accessibilityLabel("Size").accessibilityValue("\(Int(desk.readingLook.size)) points")
                             step("Larger", "textformat.size.larger", 1)
                         }.frame(height: 48)
                         Rule()

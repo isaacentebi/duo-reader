@@ -19,6 +19,7 @@ struct ReaderScreen: View {
             let edge = geo.safeAreaInsets
             let size = CGSize(width: geo.size.width + edge.leading + edge.trailing, height: geo.size.height + edge.top + edge.bottom)
             let inner = width == .regular
+            let look = desk.readingLook
             let wide = inner && size.width > size.height
             let fold = geo.reservedRegions(kind: .division).first?.frame
             // Set down like a laptop, the page stands above the fold and the conversation lies below it.
@@ -36,7 +37,7 @@ struct ReaderScreen: View {
 
             ZStack(alignment: .topLeading) {
                 Ground()
-                PageHost(pages: reader.pages, look: desk.look, sheet: sure ? sheet : nil)
+                PageHost(pages: reader.pages, look: look, sheet: sure ? sheet : nil)
                     .frame(width: page.width, height: page.height)
                     .opacity(reader.done ? 0 : 1)
                 Foot(reader: reader, sheet: sheet) { panel = .contents }.frame(width: page.width, height: sheet.bottom).offset(y: page.height - sheet.bottom).opacity(above && !reader.chrome ? 1 : 0)
@@ -78,8 +79,8 @@ struct ReaderScreen: View {
         .modifier(Typing(height: $keyboard))
         .foregroundStyle(desk.look.ink.color)
         .preferredColorScheme(desk.look.night ? .dark : .light)
-        .onAppear { UserDefaults.standard.set(reader.item.id, forKey: "reading") }
-        .onDisappear { Lamp.shared.off() }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true; UserDefaults.standard.set(reader.item.id, forKey: "reading") }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Lamp.shared.off() }
         .onChange(of: Accounts.shared.using) { reader.guide.start(reader); Task { await reader.whisper.learn() } }
         .onChange(of: desk.look.light, initial: true) { Lamp.shared.set(desk.look.light) }
         .onChange(of: phase) { was, now in
@@ -104,12 +105,11 @@ struct ReaderScreen: View {
 
     private func close() { reader.close(); UserDefaults.standard.removeObject(forKey: "reading"); dismiss() }
 
-    /// The page: a comfortable line, in the middle of its half of the phone. Both screens set the same line whatever its margins,
-    /// so folding the phone doesn't move a single word.
+    /// Keep the same bookmark when the text reflows on the other display.
     private func sheet(page: CGSize, edge: EdgeInsets, camera: Double?, inner: Bool, wide: Bool, stacked: Bool) -> Sheet {
         let across = wide ? page.width / 2 : page.width
         // A line much past 34 ems is hard to follow back, so extra width becomes margin.
-        let side = max(35.25 * max(desk.look.margin, 0.7) + (wide ? 4.75 : inner ? 14.75 : 0), (across - desk.look.size * 34) / 2)
+        let side = max(35.25 * max(desk.look.margin, 0.7) + (wide ? 4.75 : inner ? 14.75 : 0), (across - desk.readingLook.size * 34) / 2)
         let top = (inner ? 48 : camera.map { $0 + 6 } ?? edge.top + 48).rounded(.up), bottom = stacked ? 36 : max(edge.bottom, 14) + (inner ? 32 : 26)
         return Sheet(screen: page, pages: wide ? 2 : 1, left: side, width: across - side * 2, gap: side * 2, top: top, height: page.height - top - bottom, bottom: bottom, clear: inner ? 0 : 66, open: inner && !stacked)
     }

@@ -104,6 +104,13 @@ nonisolated extension Hue {
 }
 
 @Observable final class Desk {
+    var folded = false
+    var readingLook: Look {
+        var page = look
+        if folded { page.size -= 1 }
+        return page
+    }
+
     /// Books and articles are set one way and papers another, each as you last left it. This is whichever is in front of you.
     var look: Look { didSet { Self.keep(look, papers); follow() } }
     private(set) var papers = false

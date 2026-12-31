@@ -7,6 +7,11 @@ import SwiftUI
     private let commonplace: Commonplace
     private(set) var reader: Reader?
     var volume: Volume?
+    var bookChat: Reader?
+    func discuss(_ item: Item) {
+        guard let current = library.item(item.id) else { return }
+        bookChat = Reader(current, library: library, chat: commonplace)
+    }
     var notebook = false
     var selectedIdea: Entry?
     /// The cover you touched, and where it was, while it's growing into the page.
@@ -48,6 +53,7 @@ import SwiftUI
             return
         }
         guard let item = library.item(item.id) else { return }
+        bookChat = nil
         library.reading = true
         desk.turn(to: item.shelf == .papers || item.comic == true)
         lift = still ? nil : cover.map { (item, $0) }
@@ -106,6 +112,10 @@ struct Folio: View {
         }
         .foregroundStyle(desk.look.ink.color)
         .statusBarHidden().persistentSystemOverlays(.hidden)
+        .onHingeChange { _, state in
+            let closed = state.hinge?.status == .closed
+            if desk.folded != closed { desk.folded = closed }
+        }
         .onAppear {
             // Come back to the page you left, like picking a book up again.
             if table.reader == nil, let item = UserDefaults.standard.string(forKey: "reading").flatMap(library.item) { table.open(item, still: true) }

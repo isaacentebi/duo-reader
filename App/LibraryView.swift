@@ -21,6 +21,7 @@ struct LibraryView: View {
     private static let rail = 84.0
 
     var body: some View {
+        @Bindable var table = table
         let shelf = library.shelf, now = library.now, rest = shelf.items.filter { $0.id != now?.id }
         let books = rest.filter { $0.shelf == .books }, papers = rest.filter { $0.shelf == .papers }, articles = rest.filter { $0.shelf == .articles }, coming = !shelf.arriving.isEmpty || dropping
         let edge = span.spread ? 40.0 : Gap.side, wide = span.size.width - edge - Self.rail
@@ -71,6 +72,10 @@ struct LibraryView: View {
         .ignoresSafeArea()
         .onDrop(of: [.epub, .pdf, .url, .plainText], isTargeted: Binding { dropping } set: { on in withAnimation(Motion.settle) { dropping = on } }) { library.take($0) }
         .over($adding, gone: { asked = Asked() }) { _, close in VStack(spacing: 0) { Head("Add", close: close); AddForm(asked: $asked, done: close).padding(.horizontal, Gap.side) } }
+        .over($table.bookChat) { reader, _, close in
+            TalkView(reader: reader, beside: false, close: close)
+                .onDisappear { reader.companion.voice.stop() }
+        }
         .over($settings) { SettingsView(close: $1) }
         // What's first has changed: the book you've just put down, or something on its way in.
         .onChange(of: now?.id) { top.scrollTo(edge: .top) }
@@ -170,24 +175,32 @@ private struct Far: View {
 
 /// The book you're in the middle of.
 private struct Now: View {
+    @Environment(Table.self) private var table
     @Environment(Desk.self) private var desk
     let item: Item, open: (Item) -> Void
     var body: some View {
-        Button { open(item) } label: {
-            HStack(alignment: .top, spacing: 18) {
-                Cover(item: item, width: 100, height: 150).modifier(Stands(item: item))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.opened == nil ? "Start" : "Continue").font(.ui(13, .semibold)).foregroundStyle(desk.look.rubric.color)
-                    Text(item.title).font(.ui(20, .semibold)).lineLimit(3).multilineTextAlignment(.leading)
-                    Text(item.writers.isEmpty ? item.site : item.writers).font(.small).foregroundStyle(desk.look.faint.color).lineLimit(1)
-                    Spacer(minLength: Gap.near)
-                    if item.progress > 0.005 { Far(progress: item.progress) }
-                    Text(item.standing).font(.fine).foregroundStyle(desk.look.faint.color).lineLimit(1).padding(.top, 3)
-                }.frame(height: 150)
+        VStack(alignment: .leading, spacing: 8) {
+            Button { open(item) } label: {
+                HStack(alignment: .top, spacing: 18) {
+                    Cover(item: item, width: 100, height: 150).modifier(Stands(item: item))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.opened == nil ? "Start" : "Continue").font(.ui(13, .semibold)).foregroundStyle(desk.look.rubric.color)
+                        Text(item.title).font(.ui(20, .semibold)).lineLimit(3).multilineTextAlignment(.leading)
+                        Text(item.writers.isEmpty ? item.site : item.writers).font(.small).foregroundStyle(desk.look.faint.color).lineLimit(1)
+                        Spacer(minLength: Gap.near)
+                        if item.progress > 0.005 { Far(progress: item.progress) }
+                        Text(item.standing).font(.fine).foregroundStyle(desk.look.faint.color).lineLimit(1).padding(.top, 3)
+                    }.frame(height: 150)
+                }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(desk.look.well.color, in: .rect(cornerRadius: 22, style: .continuous)).contentShape(.rect)
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(desk.look.well.color, in: .rect(cornerRadius: 22, style: .continuous)).contentShape(.rect)
+            .buttonStyle(Press()).modifier(Held(item: item)).accessibilityLabel("Continue \(item.title)").accessibilityValue(item.standing)
+            Button { table.discuss(item) } label: {
+                Label("Chat with this book", systemImage: "bubble.left.and.bubble.right").font(.label)
+                    .foregroundStyle(desk.look.rubric.color).frame(maxWidth: .infinity, minHeight: 46)
+                    .background(desk.look.well.color, in: .capsule)
+            }.buttonStyle(Press())
         }
-        .buttonStyle(Press()).modifier(Held(item: item)).accessibilityLabel("Continue \(item.title)").accessibilityValue(item.standing)
     }
 }
 
@@ -210,10 +223,12 @@ private struct Line: View {
 
 /// Hold anything for what you can do with it.
 private struct Held: ViewModifier {
+    @Environment(Table.self) private var table
     @Environment(Library.self) private var library
     let item: Item
     func body(content: Content) -> some View {
         content.contextMenu {
+            Button("Chat with this book", systemImage: "bubble.left.and.bubble.right") { table.discuss(item) }
             if item.kind == .article, let link = item.link {
                 let site = item.writer ?? link.site, name = item.site.isEmpty ? site : item.site
                 if library.writers[site] != nil {

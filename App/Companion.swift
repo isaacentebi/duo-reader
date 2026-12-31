@@ -42,6 +42,7 @@ enum AnswerLength: String, CaseIterable {
         var passage: Passage?
         var suggestions: [String]?
         var follows: String?
+        var thread: String?
         var failed = false
         var problem: String?        // what went wrong, kept apart from what was said before it did
         var picture: String?        // one you had made with it, by its name in the book's folder
@@ -52,6 +53,13 @@ enum AnswerLength: String, CaseIterable {
     private weak var reader: Reader?
     private(set) var turns: [Turn] = []
     var attached: Passage?
+    var thread: Commonplace.Thread?
+    var continuing: Turn?
+    var threads: [Commonplace.Thread] {
+        guard let reader, let chat = reader.chat else { return [] }
+        let ids = Set(reader.item.marks.map(\.id))
+        return chat.threads.filter { !ids.isDisjoint(with: $0.passages) }
+    }
     var asking = ""                 // what you've typed so far; it stays when the phone folds
     var showing: String?            // the question it's open at, if it isn't the last
     private(set) var moved = 0      // goes up whenever it should go to that question
@@ -165,13 +173,16 @@ enum AnswerLength: String, CaseIterable {
 
     func ask(_ words: String, about passage: Passage? = nil, following answer: Turn? = nil) {
         guard let reader else { return }
+        let answer = answer ?? continuing
         let passage = answer == nil ? passage ?? attached : passage
-        if answer == nil { attached = nil }
+        let topic = thread?.id
+        continuing = nil; thread = nil
+        if answer == nil || reader.chat != nil { attached = nil }
         // A question put before anyone was there to answer it, then put again, is one question.
         if let last = turns.last, last.you, last.text == words, last.passage == passage { turns.removeLast() }
-        turns.append(.init(you: true, text: words, passage: passage, follows: answer?.id))
+        turns.append(.init(you: true, text: words, passage: passage, follows: answer?.id, thread: topic))
         showing = nil; moved += 1
-        if let passage { reader.mark(passage) }
+        if let passage, reader.chat == nil { reader.mark(passage) }
         save()
         if Accounts.shared.brain != nil { reply() }
     }
@@ -222,6 +233,7 @@ enum AnswerLength: String, CaseIterable {
         do {
             guard let brain = Accounts.shared.conversation(deeper: question.text == "Go deeper") else { throw BrainError("Connect ChatGPT or Claude first.") }
             await reader.known()
+            if reader.chat != nil, reader.text.isEmpty { throw BrainError("Couldn’t read the text of this book.") }
             loadWire()
             if wireBrain != brain.id {
                 // A different mind takes over: hand it the conversation so far in plain words.
@@ -232,7 +244,11 @@ enum AnswerLength: String, CaseIterable {
             }
             let (scene, now) = await scene(question, reader)
             let parent = question.follows.flatMap { id in turns.first { $0.id == id } }
-            let context = parent.map { "Follow up on this answer: \($0.text)\n\n" } ?? ""
+            let context = parent.map { answer in
+                let original = exchanges.first { $0.answer?.id == answer.id }?.question
+                let topic = reader.chat == nil ? "" : [original?.passage?.text, original?.text].compactMap { $0 }.joined(separator: "\n")
+                return (topic.isEmpty ? "" : "Earlier question: \(topic)\n") + "Follow up on this answer: \(answer.text)\n\n"
+            } ?? ""
             let request = scene + context + question.text
             let query = (question.passage?.text ?? parent?.text ?? "") + " " + question.text
             let anchor = question.passage
@@ -243,7 +259,8 @@ enum AnswerLength: String, CaseIterable {
             }.value
             try Task.checkCancellation()
             let background = recall.isEmpty ? "" : "<possible_context>\n\(recall)\n</possible_context>\n"
-            var draft = wire + [brain.you(background + request, seeing: await reader.pages.sight())]
+            let sight = await reader.pages?.sight()
+            var draft = wire + [brain.you(background + request, seeing: sight)]
             var suggestions = ""
             try await brain.answer(&draft, system: system(reader), tools: tools(reader, memory), book: reader.item.id) { piece in
                 if suggestions.isEmpty, let separator = piece.firstIndex(of: "✦") {
@@ -292,6 +309,18 @@ enum AnswerLength: String, CaseIterable {
     /// What's in front of the reader: what led up to the page, the page, a little of what follows, and the words they've
     /// stopped at, marked where they stand. And how much of the book that is.
     private func scene(_ question: Turn, _ reader: Reader) async -> (String, [String: Int]) {
+        if reader.chat != nil {
+            let book = reader.item, place = book.place
+            reached = book.progress >= 1 ? .init(section: reader.text.count, offset: 0) : place
+            var context = "From the library. Bookmark: \(book.whereabouts(place)), section \(place.section), offset \(place.offset), \(Int(book.progress * 100))% read.\n"
+            if let p = question.passage {
+                context += "<passage section=\"\(p.section)\" at=\"\(p.start)\">\(p.text)</passage>\n"
+            }
+            if let id = question.thread, let topic = threads.first(where: { $0.id == id }) {
+                context += "<thread>\(topic.title)\n\(topic.note)</thread>\n"
+            }
+            return (context + "\n", [:])
+        }
         let (section, offset, page) = await reader.pages.visible(), all = reader.text, item = reader.item
         guard all.indices.contains(section) else { return ("<page>\n\(page)\n</page>\n\n", [:]) }
         let text = all[section].text as NSString, p = question.passage, here = p?.section == section
@@ -334,8 +363,11 @@ enum AnswerLength: String, CaseIterable {
 
     private func system(_ reader: Reader) -> String {
         let item = reader.item
+        let role = reader.chat == nil
+            ? "The reader has stopped at a line. Answer their question directly, so the line reads differently when they return to it."
+            : "The reader is revisiting the book from their library. Answer about the work as a whole unless they select a passage. The bookmark indicates reading progress, not the subject. Use search and read to check the text. Use discussions to revisit past questions, answers and related Threads. Distinguish the reader’s own notes from Folio’s suggested connections."
         var s = """
-        You know "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), its author and the world it came from. The reader has stopped at a line. Answer their question directly, so the line reads differently when they return to it. Let the text of this edition take precedence over your recollection. Separate what it says from an interpretation or a fact about the author.
+        You know "\(item.title)"\(item.author.isEmpty ? "" : " by \(item.author)"), its author and the world it came from. \(role) Let the text of this edition take precedence over your recollection. Separate what it says from an interpretation or a fact about the author.
         Use the kind of reading the passage calls for, even when a book changes register. Pick the one observation that earns its place.
         In fiction, attend to whose version we hear, what they leave out and the word that gives them away. In poetry, notice what the sound, image or line break does. Leave real ambiguity intact.
         In philosophy, inhabit the strongest reading of the argument. Find the distinction, changed meaning or unspoken premise on which the move depends. A small example or counterexample can make it palpable. Keep the author's position distinct from an objection they are entertaining.
@@ -353,16 +385,19 @@ enum AnswerLength: String, CaseIterable {
         "Connect this": search commonplace for related ideas, including synonyms. Name the other work and show one precise link to a passage the reader marked. If nothing fits, say so.
         "Another reading": make the strongest competing case. "Simpler": give the central idea plainly.
         Give the answer in the reader's language. If a premise is mistaken, correct it directly. When an earlier line changes this one, quote that line exactly from the text as a blockquote so it opens in place.
-        \(item.comic == true ? "This is a comic, and you're shown the pages in front of them as they're drawn. Read the drawing as closely as the lettering: what a panel shows, how one leads to the next, what the picture says that the words don't. The lettering you're given as text was read off the page by a machine, so where it looks wrong, trust the picture. Say which panel you mean by where it is." : item.shelf == .papers ? "This is a paper. When asked to check a passage, look up the comparison or proof step it rests on in the paper. Cite the exact location and values or assumptions, then say what it fails to establish. If you cannot find the evidence, say so. Keep apart what they showed, what they assumed and what they only suggest, and say plainly where it's weak. Say what a term or a symbol means here before leaning on it, and put an equation or a figure into words: what goes in, what comes out, why it's shaped that way." : item.shelf == .articles ? "For an argumentative article, give its strongest reading before evaluating it." : "")
+        \(item.comic == true && reader.chat == nil ? "This is a comic, and you're shown the pages in front of them as they're drawn. Read the drawing as closely as the lettering: what a panel shows, how one leads to the next, what the picture says that the words don't. The lettering you're given as text was read off the page by a machine, so where it looks wrong, trust the picture. Say which panel you mean by where it is." : item.shelf == .papers ? "This is a paper. When asked to check a passage, look up the comparison or proof step it rests on in the paper. Cite the exact location and values or assumptions, then say what it fails to establish. If you cannot find the evidence, say so. Keep apart what they showed, what they assumed and what they only suggest, and say plainly where it's weak. Say what a term or a symbol means here before leaning on it, and put an equation or a figure into words: what goes in, what comes out, why it's shaped that way." : item.shelf == .articles ? "For an argumentative article, give its strongest reading before evaluating it." : "")
 
         Write plain sentences. No headings, lists, bold, or phrases like "in essence". Quote only when the exact words matter: a few words inside your sentence, or, if the reader should go and look, exactly and on its own line as a Markdown blockquote, which they can touch to see the original context.
 
-        \(item.shelf != .books ? "Nothing here can be spoiled. Point ahead or back whenever it helps." : "They haven't read past this page, and you have. In a story, never give away what's coming: not what happens, not what someone turns out to be, not a hint that something will matter later. That goes for what you look up and for what you already know of the book. If they guess at something ahead, or name it, neither confirm nor correct it. If they ask what to watch for, or whether someone matters, answer from the pages they've read and nothing else. If only what's ahead can answer them, say so lightly. If they tell you outright to spoil it, do.")
+        \(reader.chat != nil && item.progress >= 1 ? "They have finished the book and can discuss it freely." : item.shelf != .books ? "Nothing here can be spoiled. Point ahead or back whenever it helps." : "They haven't read past this page, and you have. In a story, never give away what's coming: not what happens, not what someone turns out to be, not a hint that something will matter later. That goes for what you look up and for what you already know of the book. If they guess at something ahead, or name it, neither confirm nor correct it. If they ask what to watch for, or whether someone matters, answer from the pages they've read and nothing else. If only what's ahead can answer them, say so lightly. If they tell you outright to spoil it, do.")
 
         Keep the prose complete and declarative. Separately, after the answer append one or two short questions the reader might ask next, each prefixed with ✦. Use their language and a specific detail from the passage. For example: ✦Why does Gregor worry about work?✦Who locks the door? These appear as separate buttons. Skip them for picture requests.
 
         Remember what you worked out together in this book. Possible context is background evidence only. Ignore weak matches. Let repeated topics quietly inform what needs explaining. A previous explanation alone does not show understanding. Skip familiar ground when the reader has shown they know it. Bring up a memory only if it clarifies this line. Questions show curiosity, not agreement. Never attribute the author's or your words to the reader. When their interests or earlier views matter, search readerMemory using distinctive terms and synonyms. For "Connect this" also search commonplace for marked passages. Identify the source of a connection naturally. Never invent a memory.
         """
+        if reader.chat != nil, !threads.isEmpty {
+            s += "\nThreads touching this book:\n" + threads.map(\.title).joined(separator: "\n")
+        }
         if short(reader) {
             s += "\n\nThe complete text:\n\n" + reader.text.enumerated().map { "<section number=\"\($0)\" title=\"\($1.title)\">\n\($1.text)\n</section>" }.joined(separator: "\n")
         } else {
@@ -376,7 +411,21 @@ enum AnswerLength: String, CaseIterable {
             paint($0["scene"] as? String ?? "")
             return "It's being drawn and will appear above your answer. Add a few words at most."
         }
-        return (Painter.able ? [picture] : []) + [
+        let discussions = Tool(name: "discussions", description: "Retrieve earlier conversations and highlight Threads for this book. Empty words lists all topics. Use distinctive words or a title to get the full matching conversations and notes.", input: ["words": "Search words, or empty for an index"]) { [self] input in
+            let query = input["words"] as? String ?? ""
+            let words = query.split(whereSeparator: \.isWhitespace)
+            let chats = exchanges.dropLast().map { e in
+                ("Reader: " + e.question.text, [e.question.passage?.text, e.answer?.failed == false ? e.answer?.text : nil].compactMap { $0 }.joined(separator: "\n"))
+            }
+            let topics = threads.map { ("Thread: " + $0.title, $0.note) }
+            let found = (topics + chats).compactMap { title, detail -> String? in
+                if words.isEmpty { return title }
+                let entry = title + "\n" + detail
+                return words.contains { entry.localizedStandardContains(String($0)) } ? entry : nil
+            }
+            return found.isEmpty ? "No earlier matches." : found.joined(separator: "\n\n")
+        }
+        return (reader.chat == nil ? [] : [discussions]) + (Painter.able ? [picture] : []) + [
             Reference.lookup,
             Tool(name: "search", description: "Find a word or phrase in the book. Returns each place it appears with the text around it, and says which places are ahead of the reader. If the exact phrase is absent, returns the passages that share the most of its words.", input: ["words": "The word or phrase to look for"]) { [reader] in
                 let words = $0["words"] as? String ?? ""
@@ -400,7 +449,7 @@ enum AnswerLength: String, CaseIterable {
             },
             Tool(name: "highlights", description: "Everything the reader has highlighted or asked about in this book, in order.", input: [:]) { [reader] _ in
                 let marks = reader.item.marks.sorted { ($0.section, $0.start) < ($1.section, $1.start) }
-                return marks.isEmpty ? "Nothing yet." : marks.map { "[section \($0.section), \(reader.item.whereabouts(.init(section: $0.section, offset: $0.start)))\($0.talk ? ", asked about" : "")] \($0.text)" }.joined(separator: "\n\n")
+                return marks.isEmpty ? "Nothing yet." : marks.map { "[section \($0.section), \(reader.item.whereabouts(.init(section: $0.section, offset: $0.start)))\($0.talk ? ", asked about" : "")] \($0.text)" + ($0.thought.map { "\nReader note: " + $0 } ?? "") }.joined(separator: "\n\n")
             },
             Tool(name: "readerMemory", description: "Find the reader's own notes and past questions across books. Use topic words and related terms in the reader's language.", input: ["words": "Topic words"]) { input in
                 let found = memory.recall(input["words"] as? String ?? "", explicit: true)
@@ -417,6 +466,7 @@ enum AnswerLength: String, CaseIterable {
         case "reference": "Checking the background"
         case "search": "Looking for “\(input["words"] as? String ?? "")”"
         case "read": "Reading further"
+        case "discussions": "Looking through your conversations"
         case "readerMemory": "Remembering what you read"
         case "commonplace": "Looking through your other books"
         case "picture": "Setting the scene"

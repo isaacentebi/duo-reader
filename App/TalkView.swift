@@ -10,6 +10,8 @@ struct TalkView: View {
     let beside: Bool
     /// Puts it away. Nothing, when it lies below the fold with the page standing above it.
     let close: (() -> Void)?
+    @State private var browsing: Bool
+    @State private var preview: Passage?
     @State private var moreBelow = false
     @State private var settings = false
     @State private var finder: Finder?
@@ -18,6 +20,7 @@ struct TalkView: View {
 
     init(reader: Reader, beside: Bool, close: (() -> Void)? = nil) {
         self.reader = reader
+        _browsing = State(initialValue: reader.chat != nil)
         self.beside = beside
         self.close = close
         let id = reader.companion.showing ?? reader.companion.turns.last(where: \.you)?.id
@@ -30,8 +33,18 @@ struct TalkView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                Head("Chat", close: close) {
-                    if !companion.turns.isEmpty {
+                Head(reader.chat == nil ? "Chat" : reader.item.title, close: close) {
+                    if reader.chat != nil {
+                        if !browsing {
+                            RoundButton("Search and revisit", "magnifyingglass") {
+                                companion.continuing = nil; browsing = true; typing = false
+                            }
+                        } else if !companion.turns.isEmpty {
+                            RoundButton("Latest conversation", "bubble.left.and.bubble.right") {
+                                if let last = companion.exchanges.last { revisit(last) }
+                            }
+                        }
+                    } else if !companion.turns.isEmpty {
                         if moreBelow {
                             RoundButton("Jump to latest", "arrow.down") {
                                 withAnimation(Motion.carry) { position.scrollTo(edge: .bottom) }
@@ -42,7 +55,10 @@ struct TalkView: View {
                 }
                 let alone = Accounts.shared.brain == nil
                 // What's been said can always be read again, whoever is connected.
-                if alone, !companion.turns.contains(where: { !$0.you }) { invitation } else {
+                if browsing {
+                    BookChat(reader: reader, revisit: revisit, select: jump, ask: ask)
+                    if alone { reconnect } else { composer }
+                } else if reader.chat == nil, alone, !companion.turns.contains(where: { !$0.you }) { invitation } else {
                     if companion.turns.isEmpty { openings.transition(.opacity) } else { conversation.transition(.opacity) }
                     if alone { reconnect } else { composer }
                 }
@@ -51,17 +67,60 @@ struct TalkView: View {
             if settings { SettingsView { withAnimation(Motion.settle) { settings = false } }.background(desk.look.sheet.color).transition(.opacity) }
         }
         .foregroundStyle(desk.look.ink.color).tint(desk.look.rubric.color)
-        .onChange(of: companion.moved) { typing = false }
+        .onChange(of: companion.moved) {
+            typing = false
+            if browsing {
+                browsing = false
+                if let id = companion.exchanges.last?.id { position = ScrollPosition(id: id, anchor: .top) }
+            }
+        }
+        .sheet(isPresented: Binding { preview != nil } set: { if !$0 { preview = nil } }) {
+            if let p = preview {
+                VStack(spacing: 0) {
+                    Head(reader.item.cited(.init(section: p.section, offset: p.start)), close: { preview = nil })
+                    ScrollView {
+                        excerpt(p)
+                            .font(.book(21)).lineSpacing(4).textSelection(.enabled).padding(.horizontal, Gap.side)
+                    }
+                    if Accounts.shared.brain != nil {
+                        InkButton("Ask about this passage") {
+                            companion.thread = nil; companion.continuing = nil
+                            companion.attached = p; preview = nil
+                        }.padding()
+                    }
+                }.foregroundStyle(desk.look.ink.color).background(desk.look.sheet.color).presentationDetents([.medium, .large])
+            }
+        }
         .onChange(of: settings) { if !settings { Reader.lowerKeyboard() } }
         .onAppear { voice.said = { [weak reader] in reader?.companion.ask($0) } }
         .task(id: reader.text.isEmpty) { finder = await companion.finder() }
         .onChange(of: Accounts.shared.brain == nil) { _, alone in
             // Whatever you asked before there was anyone to ask is answered now.
-            if !alone { withAnimation(Motion.settle) { settings = false }; if companion.turns.last?.you == true { companion.retry() } }
+            if !alone { withAnimation(Motion.settle) { settings = false }; if !browsing, companion.turns.last?.you == true { companion.retry() } }
         }
     }
 
+    private func excerpt(_ p: Passage) -> Text {
+        guard reader.text.indices.contains(p.section) else { return Text(p.text) }
+        let s = reader.text[p.section].text as NSString
+        guard p.start >= 0, p.end >= p.start, p.end <= s.length else { return Text(p.text) }
+        let start = max(0, p.start - 125), end = min(s.length, p.end + 420)
+        let before = s.substring(with: s.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: p.start - start)))
+        let after = s.substring(with: s.rangeOfComposedCharacterSequences(for: NSRange(location: p.end, length: end - p.end)))
+        return Text("\(start == 0 ? "" : "…")\(before)\(Text(p.text).foregroundStyle(desk.look.rubric.color))\(after)\(end == s.length ? "" : "…")")
+    }
+
+    private func revisit(_ exchange: Companion.Exchange) {
+        companion.thread = nil; companion.attached = nil
+        companion.continuing = exchange.answer?.failed == false ? exchange.answer : nil
+        browsing = false
+        companion.show(exchange)
+        position = ScrollPosition(id: exchange.id, anchor: .top)
+        Reader.lowerKeyboard()
+    }
+
     private func jump(_ passage: Passage) {
+        if reader.chat != nil { preview = passage; return }
         if !beside { close?() }
         reader.leap { await reader.pages.flash(passage) }
     }
@@ -160,6 +219,13 @@ struct TalkView: View {
             }
             if voice.on { VoiceStrip(voice: voice).transition(.opacity) } else {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let topic = companion.thread?.title ?? companion.continuing?.text {
+                        HStack {
+                            Text(topic).font(.fine).lineLimit(1)
+                            Spacer()
+                            RoundButton("Clear context", "xmark") { companion.thread = nil; companion.continuing = nil }
+                        }.padding(.leading, 16)
+                    }
                     if let p = companion.attached {
                         HStack(alignment: .top, spacing: 0) {
                             Quoted(p.text, lines: 3).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
@@ -168,7 +234,7 @@ struct TalkView: View {
                         .padding(.leading, 16)
                     }
                     HStack(alignment: .bottom, spacing: 0) {
-                        TextField("", text: $companion.asking, prompt: Text(companion.attached == nil ? "Ask anything" : "Ask about this passage").foregroundStyle(desk.look.faint.color), axis: .vertical)
+                        TextField("", text: $companion.asking, prompt: Text(companion.attached == nil ? (reader.chat != nil ? "Ask about the book" : "Ask anything") : "Ask about this passage").foregroundStyle(desk.look.faint.color), axis: .vertical)
                             .font(.text).lineLimit(1...6).focused($typing).submitLabel(.send).padding(.vertical, 13).padding(.leading, 18).writes($typing)
                             .onSubmit(send)
                             // Return sends. A box that grows would rather start a new line.

@@ -47,13 +47,23 @@ private struct Rows<Words: View>: View {
 
 /// What you can do with the words you've chosen.
 struct ChoiceBar: View {
+    @Environment(Desk.self) private var desk
     let reader: Reader
-    @State private var meaning: String?
+    @State private var definition: (word: Passage, meaning: String?)?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if reader.word != nil, let meaning {
-                Text(meaning).font(.small).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 19).padding(.top, 14).frame(width: 290, alignment: .leading)
+            if let word = reader.word, Accounts.shared.brain != nil {
+                Group {
+                    if let definition, definition.word == word {
+                        Text(definition.meaning ?? "Couldn’t get a definition.").fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        HStack(spacing: 9) {
+                            ProgressView().controlSize(.small).tint(desk.look.paper.color).accessibilityHidden(true)
+                            Text("Defining “\(word.text)”…").lineLimit(1)
+                        }
+                    }
+                }
+                .font(.small).padding(.horizontal, 19).padding(.top, 14).frame(width: 290, alignment: .leading)
             }
             // Hold a name, and there's who it is.
             if let name = reader.name { WhoLines(reader: reader, name: name.text).padding(.horizontal, 19).padding(.top, 14).frame(width: 398) }
@@ -71,9 +81,11 @@ struct ChoiceBar: View {
         }
         .fixedSize(horizontal: true, vertical: true).modifier(Bar())
         .task(id: reader.word) {
-            meaning = nil
-            guard let word = reader.word, let value = await reader.whisper.definition(word), !Task.isCancelled else { return }
-            withAnimation(Motion.touch) { meaning = value }
+            definition = nil
+            guard let word = reader.word else { return }
+            let value = await reader.whisper.definition(word)
+            guard !Task.isCancelled, word == reader.word else { return }
+            withAnimation(Motion.touch) { definition = (word, value) }
         }
     }
 }

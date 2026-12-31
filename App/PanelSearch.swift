@@ -3,7 +3,7 @@ import SwiftUI
 /// Looks for words in a whole book, away from the main thread, so typing never waits.
 actor Finder {
     /// A place the words appear, with the sentence around them.
-    struct Hit: Identifiable, Hashable { let passage: Passage, before: String, words: String, after: String; var id: Int { passage.section << 32 | passage.start } }
+    struct Hit: Identifiable, Hashable { let passage: Passage, excerpt: Range<Int>, before: String, words: String, after: String; var id: Int { passage.section << 32 | passage.start } }
     struct Chapter: Identifiable, Hashable { let id: Int, title: String; var hits: [Hit] }
     struct Found { var chapters: [Chapter] = [], count = 0 }
 
@@ -96,7 +96,7 @@ actor Finder {
         func tidy(_ a: Int, _ b: Int) -> String { s.substring(with: NSRange(location: a, length: b - a)).split(omittingEmptySubsequences: false, whereSeparator: \.isWhitespace).reduce(into: "") { $0 += $1.isEmpty ? "" : ($0.isEmpty ? "" : " ") + $1 } }
         let front = tidy(from, r.location).trimmingCharacters(in: CharacterSet(charactersIn: " ”’)")), back = tidy(r.upperBound, to)
         let gap = r.location > 0 && [0x20, 0x0A, 0xA0].contains(s.character(at: r.location - 1)), after = r.upperBound < s.length && [0x20, 0x0A, 0xA0].contains(s.character(at: r.upperBound))
-        return Hit(passage: .init(section: i, start: r.location, end: r.upperBound, text: s.substring(with: r)),
+        return Hit(passage: .init(section: i, start: r.location, end: r.upperBound, text: s.substring(with: r)), excerpt: from..<to,
                    before: (cutFront ? "…" : "") + front + (gap && !front.isEmpty ? " " : ""), words: tidy(r.location, r.upperBound), after: (after && !back.isEmpty ? " " : "") + back + (cutBack ? "…" : ""))
     }
 }

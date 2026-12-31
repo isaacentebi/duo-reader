@@ -155,10 +155,26 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     /// The book as it was, if you only came to look something up, and what you came for.
     private let visit: (was: Item, at: Item.Place)?
 
-    init(_ item: Item, library: Library, at spot: Item.Place? = nil) {
+    let chat: Commonplace?
+    private(set) var preparing = false
+    @ObservationIgnored private var preparation: Task<Void, Never>?
+
+    init(_ item: Item, library: Library, at spot: Item.Place? = nil, chat: Commonplace? = nil) {
+        self.chat = chat
         self.library = library
         self.item = item
         visit = spot.map { (item, $0) }
+        // A library conversation has no displayed page, reading session or bookmark writes.
+        if chat != nil {
+            companion = Companion(self)
+            preparing = true
+            preparation = Task {
+                await loaded()
+                if text.isEmpty, !item.spine.isEmpty { await WebPages.indexForChat(self) }
+                preparing = false
+            }
+            return
+        }
         if let spot { self.item.place = spot }
         self.item.opened = .now
         self.item.begun = item.begun ?? .now
@@ -187,7 +203,9 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         }
         let mine = reading, found = await mine!.value
         if text.isEmpty, mine == reading {
-            text = found; measure()
+            text = found
+            if chat != nil { return }
+            measure()
             // The library draws the same line, so it goes by the same count.
             let sizes = found.map { $0.text.utf16.count }
             if !sizes.isEmpty, item.lengths != sizes { item.lengths = sizes }
@@ -196,6 +214,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
     }
     /// The same, for a book so new it's still being read through.
     func known() async {
+        if let preparation { await preparation.value; return }
         await loaded()
         for _ in 0..<300 where text.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
     }
@@ -289,6 +308,7 @@ nonisolated struct Passage: Codable, Hashable { var section: Int, start: Int, en
         item.contents = contents
         text = sections.enumerated().map { i, s in SectionText(title: item.whereabouts(.init(section: i, offset: contents.first { $0.section == i }?.offset ?? 0)), text: s) }
         item.lengths = sections.map(\.utf16.count)
+        if chat != nil { return }
         library.index(text, for: item)
         if laid != .zero { guide.start(self) }
         measure()

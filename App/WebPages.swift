@@ -287,6 +287,9 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
     }
     private var volume: [String: Any] {
         guard let item = reader?.item else { return [:] }
+        return Self.volume(item)
+    }
+    private static func volume(_ item: Item) -> [String: Any] {
         return ["base": "/item/\(item.id)/", "spine": item.spine.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }, "web": item.kind != .book, "paper": item.shelf == .papers, "lang": item.language]
     }
 
@@ -373,7 +376,21 @@ final class WebPages: NSObject, Pages, WKScriptMessageHandler, UIScrollViewDeleg
 
     private func index(_ ask: (String, [String: Any]) async -> Any?) async {
         guard let reader else { return }
-        let anchors = reader.item.spine.indices.map { i in reader.item.contents.filter { $0.section == i }.compactMap(\.anchor) }
+        await Self.index(reader, ask)
+    }
+
+    /// An unopened EPUB has no saved text yet. Use the same extraction as the
+    /// reader, without taking over its web view or laying out a single page.
+    static func indexForChat(_ reader: Reader) async {
+        let study = Study(in: UIView(frame: CGRect(x: 0, y: 0, width: 669, height: 951)))
+        defer { study.end() }
+        await study.js("F.take(book)", ["book": volume(reader.item)])
+        await index(reader) { await study.js($0, $1) }
+    }
+
+    private static func index(_ reader: Reader, _ ask: (String, [String: Any]) async -> Any?) async {
+        let headings = Dictionary(grouping: reader.item.contents, by: \.section)
+        let anchors = reader.item.spine.indices.map { headings[$0]?.compactMap(\.anchor) ?? [] }
         guard let found = await ask("return await F.text(anchors)", ["anchors": anchors]) as? [[String: Any]] else { return }
         func n(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }
         var contents = reader.item.contents.filter { found.indices.contains($0.section) }.map { h in
